@@ -1048,7 +1048,14 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     f"reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0."
                 )
                 sid = start_session("researcher", prompt)
-                rc, out = run_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=40)
+                # Phase A-3 (2026-04-21): direct-code researcher workflow has
+                # more steps than the template era (explore data → write Strategy
+                # class → run bridge sanity-check → populate prelim_backtest.json
+                # → write signal.json → submit). First validation run showed
+                # max_turns=40 was not enough — sessions hit error_max_turns after
+                # writing the strategy class but before completing the bridge
+                # sanity check. Raising to 60.
+                rc, out = run_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
                 tokens = _parse_claude_tokens(out)
                 end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
                 from orchestrator import record_token_usage
