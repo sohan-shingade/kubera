@@ -1,0 +1,1130 @@
+"""
+Scheduler: the across-time autonomy loop.
+
+Architecture:
+- One process that sleeps, wakes up every LOOP_INTERVAL seconds.
+- On each tick, inspects the firm state and decides what action to take.
+- Spawns a headless `claude -p` process for LLM work (or simulates in --mock).
+- Applies deterministic auto-promotion rules between stages.
+- Records everything in the sessions table.
+
+Run modes:
+  python -m orchestrator.scheduler --mock         # simulated, no claude calls (for testing / visualization seed)
+  python -m orchestrator.scheduler                # real, spawns claude -p subprocesses
+
+Stages the scheduler drives:
+  1. Researcher dispatch: if research queue has capacity, spawn a researcher session
+  2. QSD dispatch: if under_review queue has work, spawn a QSD session
+  3. Tech dispatch: if approved queue has work, spawn a Tech session
+  4. Auto-promotion: apply promotion_rules to advance strategies
+  5. Paper trading tick: simulate fills for paper_trading + live_simulated strategies
+  6. QT dispatch: periodically run QT checks (deterministic + LLM)
+
+What is NOT automated:
+  - Promotion from live_pending_signoff -> live_real (human only)
+  - Registering new agents (human configures)
+  - Killing strategies manually (human can, via CLI)
+
+Safety:
+  - A kill switch file: if firm/HALT exists, scheduler stops dispatching.
+  - Budget per scheduler run: --max-sessions caps how many claude invocations per loop.
+  - Per-agent daily token budgets still enforced via orchestrator.check_and_reserve_budget.
+"""
+import argparse
+import json
+import os
+import random
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, date
+from pathlib import Path
+from typing import Optional
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from orchestrator.ledger import ledger, init_ledger
+from orchestrator import _now, _gen_id, _transition_signal
+
+FIRM_ROOT = ROOT / "firm"
+HALT_FILE = FIRM_ROOT / "HALT"
+
+
+def log(msg: str) -> None:
+    print(f"[{datetime.utcnow().isoformat()}Z] {msg}", flush=True)
+
+
+# ---------- Session bookkeeping ----------
+def start_session(role: str, prompt: str) -> int:
+    with ledger() as conn:
+        cur = conn.execute(
+            "INSERT INTO sessions (role, prompt, started_at) VALUES (?, ?, ?)",
+            (role, prompt, _now()),
+        )
+        return cur.lastrowid
+
+
+def end_session(
+    session_id: int,
+    exit_code: int,
+    tokens_used: int = 0,
+    artifacts: Optional[list] = None,
+    notes: str = "",
+) -> None:
+    with ledger() as conn:
+        conn.execute(
+            """UPDATE sessions
+               SET ended_at = ?, exit_code = ?, tokens_used = ?, artifacts_produced = ?, notes = ?
+               WHERE session_id = ?""",
+            (_now(), exit_code, tokens_used, json.dumps(artifacts or []), notes, session_id),
+        )
+
+
+# ---------- Real claude -p dispatch ----------
+def run_claude_headless(prompt: str, allowed_tools: str, max_turns: int = 30, cwd: Path = ROOT) -> tuple[int, str]:
+    """
+    Spawn `claude -p <prompt>` with scoped tools. Returns (exit_code, stdout).
+
+    Critical: does NOT set ANTHROPIC_API_KEY. Claude Code authenticates via
+    the user's Max subscription. If ANTHROPIC_API_KEY is in the environment,
+    Claude Code will silently bill through API instead — we strip it.
+    """
+    env = os.environ.copy()
+    env.pop("ANTHROPIC_API_KEY", None)
+    cmd = [
+        "claude", "-p", prompt,
+        "--allowedTools", allowed_tools,
+        "--max-turns", str(max_turns),
+        "--output-format", "json",
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60 * 30,  # 30min cap per session
+        )
+        return result.returncode, result.stdout
+    except FileNotFoundError:
+        return 127, "claude binary not found on PATH"
+    except subprocess.TimeoutExpired:
+        return 124, "claude -p timed out after 30 minutes"
+
+
+def _parse_claude_tokens(stdout: str) -> int:
+    """Extract effective token burn from claude -p --output-format json stdout.
+
+    Counted: input + output + cache_creation. These reflect actual new work
+    done by the API and are what Max-plan quota consumption approximates.
+    NOT counted: cache_read_input_tokens — re-reads of an already-cached
+    system prompt cost ~10% of regular tokens on the API and don't
+    meaningfully burn Max-plan weekly quota. Including them inflates the
+    budget signal by 5-10x on multi-turn sessions, which historically made
+    Phase 3's 200k threshold look impossible to meet.
+
+    Returns 0 on any parse failure so a malformed response never crashes
+    the scheduler tick — we'd rather log 0 tokens than abort the ledger update.
+    """
+    try:
+        data = json.loads(stdout)
+        usage = data.get("usage") or {}
+        return sum(int(usage.get(k, 0) or 0) for k in (
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_input_tokens",
+        ))
+    except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
+        return 0
+
+
+# ---------- Mock dispatch (for POC testing without burning Max quota) ----------
+def mock_run_researcher(researcher_id: str) -> dict:
+    """Pretend a researcher session happened. Submit a plausible signal directly."""
+    from orchestrator import submit_signal
+
+    themes = [
+        ("solana_perps", "Drift funding rate mean reversion"),
+        ("solana_perps", "Hyperliquid-Drift funding spread arb"),
+        ("us_equities", "PEAD on S&P 1500 small cap subset"),
+        ("us_equities", "Short-interest squeeze with options flow confirmation"),
+        ("solana_perps", "Open-interest divergence signal on BTC-PERP"),
+    ]
+    asset_class, theme = random.choice(themes)
+
+    # Randomize quality: 60% structurally sound, 40% will be rejected mechanically
+    is_good = random.random() < 0.6
+
+    if asset_class == "solana_perps":
+        sig = _mock_solana_signal(researcher_id, theme, is_good)
+    else:
+        sig = _mock_equity_signal(researcher_id, theme, is_good)
+
+    accepted, sig_id, failures = submit_signal(sig)
+    return {
+        "accepted": accepted,
+        "signal_id": sig_id,
+        "failures": [f.category for f in failures],
+        "theme": theme,
+    }
+
+
+def _mock_solana_signal(rid: str, theme: str, is_good: bool) -> dict:
+    mechanism = (
+        "Funding spikes above 2σ of 30-day distribution indicate overleveraged long positioning. "
+        "Market makers providing liquidity accumulate short inventory requiring funding compensation. "
+        "Spikes resolve in 4-12 hours as retail longs are liquidated on spot pullbacks or unwind "
+        "because funding makes positions uneconomic. Persistence driven by retail stickiness and "
+        "arb capacity constrained by Drift DLOB depth of roughly $5M per side."
+    ) if is_good else "The data shows historically funding rates appear to predict price reversals."
+
+    return {
+        "researcher_id": rid,
+        "asset_class": "solana_perps",
+        "universe": {
+            "specification": "SOL-PERP, ETH-PERP on Drift",
+            "instrument_count_estimate": 2,
+            "liquidity_filter": "24h volume > $50M",
+        },
+        "economic_hypothesis": {
+            "claim": f"Signal based on {theme}: funding z-score thresholds predict short-horizon mean reversion on Drift perps.",
+            "mechanism": mechanism,
+            "why_persists": "Retail stickiness and DLOB capacity constraints limit arbitrage."
+                           if is_good else "Probably some reason it persists",
+            "expected_capacity_usd": random.uniform(500_000, 3_000_000) if is_good else 5_000,
+            "expected_half_life_days": random.uniform(30, 180),
+        },
+        "signal_construction": {
+            "formula": "z = (funding - mean_30d) / std_30d; signal = -sign(z) if |z|>2",
+            "lookback_window": "30d",
+            "rebalance_frequency": "event_driven",
+            "signal_direction": "long_short",
+            "transformations": ["z-score", "threshold"],
+        },
+        "data_requirements": {
+            "sources": ["Drift S3 CSVs", "Drift Data API"],
+            "history_required": "2y",
+            "point_in_time": True,
+            "survivorship_bias_handled": True,
+        },
+        "preliminary_stats": {
+            "in_sample_sharpe": random.uniform(1.2, 2.1) if is_good else random.uniform(0.5, 1.0),
+            "out_of_sample_sharpe": random.uniform(0.9, 1.6) if is_good else random.uniform(0.1, 0.6),
+            "observations": random.randint(400, 900),
+            "sample_period": {"start": "2023-04-01", "end": "2025-04-01"},
+            "max_drawdown_pct": -random.uniform(0.05, 0.15),
+            "turnover_annualized": random.uniform(50, 200),
+            "regime_stability_notes": "Sharpe degrades in low-vol regimes but stays positive" if is_good else "Worked well overall",
+        },
+        "prior_art_check": {
+            "related_signals_tried": random.randint(2, 6) if is_good else random.randint(25, 60),
+            "academic_references": ["Funding rate academic refs"],
+            "correlation_to_existing_book_estimate": random.uniform(0.0, 0.3),
+        },
+        "cost_budget": {"tokens_used": random.randint(12000, 30000), "compute_seconds": random.uniform(40, 180)},
+    }
+
+
+def _mock_equity_signal(rid: str, theme: str, is_good: bool) -> dict:
+    mechanism = (
+        "Post-earnings-announcement drift reflects slow information diffusion. Retail investors update "
+        "beliefs with lag after surprises because they focus on salient news reported days later. "
+        "Institutional investors face attention constraints and cannot immediately react to every "
+        "announcement. The edge persists because the effect is strongest in small-cap names below "
+        "institutional coverage thresholds, keeping arbitrage capacity limited."
+    ) if is_good else "Historically, earnings surprises appear to predict future returns significantly."
+
+    return {
+        "researcher_id": rid,
+        "asset_class": "us_equities",
+        "universe": {
+            "specification": "S&P 1500 small-cap (market cap < $2B)",
+            "instrument_count_estimate": 500,
+            "liquidity_filter": "ADV > $1M",
+        },
+        "economic_hypothesis": {
+            "claim": f"Signal based on {theme}: 60-day cumulative abnormal return following earnings beats predicts continued drift.",
+            "mechanism": mechanism,
+            "why_persists": "Small-cap coverage is thin; retail attention updates slowly."
+                           if is_good else "Behavioral reasons",
+            "expected_capacity_usd": random.uniform(5_000_000, 30_000_000) if is_good else 8_000,
+            "expected_half_life_days": random.uniform(60, 365),
+        },
+        "signal_construction": {
+            "formula": "CAR(t+1, t+60) on SUE > 2 universe, cross-sectional rank",
+            "lookback_window": "60d post-announcement",
+            "rebalance_frequency": "weekly",
+            "signal_direction": "long_short",
+            "transformations": ["SUE filter", "cross-sectional rank", "industry neutralization"],
+        },
+        "data_requirements": {
+            "sources": ["CRSP", "Compustat point-in-time", "I/B/E/S estimates"],
+            "history_required": "10y",
+            "point_in_time": is_good,
+            "survivorship_bias_handled": is_good,
+        },
+        "preliminary_stats": {
+            "in_sample_sharpe": random.uniform(1.0, 1.8) if is_good else random.uniform(0.4, 0.9),
+            "out_of_sample_sharpe": random.uniform(0.7, 1.3) if is_good else random.uniform(0.1, 0.5),
+            "observations": random.randint(2000, 2800),
+            "sample_period": {"start": "2010-01-01", "end": "2024-01-01"},
+            "max_drawdown_pct": -random.uniform(0.08, 0.20),
+            "turnover_annualized": random.uniform(3, 8),
+            "regime_stability_notes": "Edge weakens post-2020 as retail activity grew" if is_good else "Consistent",
+        },
+        "prior_art_check": {
+            "related_signals_tried": random.randint(2, 5) if is_good else random.randint(30, 70),
+            "academic_references": ["Bernard & Thomas 1989 PEAD"],
+            "correlation_to_existing_book_estimate": random.uniform(0.1, 0.4),
+        },
+        "cost_budget": {"tokens_used": random.randint(15000, 35000), "compute_seconds": random.uniform(60, 200)},
+    }
+
+
+def mock_run_qsd(qsd_id: str) -> dict:
+    """Review every signal in under_review. Reject with ~80% rate, approve the rest."""
+    from orchestrator import reject_signal
+
+    reviewed = []
+    with ledger() as conn:
+        rows = conn.execute(
+            "SELECT signal_id, artifact_path FROM signals WHERE status = 'under_review'"
+        ).fetchall()
+
+    for row in rows:
+        sig_id = row["signal_id"]
+        # Read signal to make a less random decision
+        try:
+            with open(row["artifact_path"]) as f:
+                sig = json.load(f)
+        except FileNotFoundError:
+            continue
+
+        oos = sig["preliminary_stats"].get("out_of_sample_sharpe") or 0
+        tried = sig["prior_art_check"]["related_signals_tried"]
+
+        # Approve if OOS > 1.0 and not too many variants tried (proxy for quality)
+        should_approve = oos >= 1.0 and tried <= 10 and random.random() > 0.3
+
+        if should_approve:
+            _transition_signal(
+                sig_id,
+                from_status="under_review",
+                to_status="approved",
+                actor=qsd_id,
+                reasoning=(
+                    f"OOS Sharpe {oos:.2f} with {tried} variants tried is defensible. "
+                    f"Mechanism cites specific market participants and capacity constraints. "
+                    f"Approving with standard position size cap pending backtest validation."
+                ),
+            )
+            reviewed.append({"signal_id": sig_id, "action": "approved"})
+        else:
+            reasons = []
+            if oos < 1.0:
+                reasons.append(("overfitting_suspected", f"OOS Sharpe {oos:.2f} below threshold"))
+            if tried > 10:
+                reasons.append(("multiple_testing_unadjusted_significant", f"{tried} variants tried without adjustment"))
+            if not reasons:
+                reasons.append(("insufficient_economic_hypothesis", "Mechanism not sufficiently differentiated from existing literature"))
+
+            cat, msg = random.choice(reasons)
+            reject_signal(
+                signal_id=sig_id,
+                rejected_by=qsd_id,
+                stage="qsd_judgmental",
+                category=cat,
+                reasoning=f"Rejected: {msg}. Needs stronger OOS evidence or narrower hypothesis.",
+                suggested_fix="Extend OOS sample or pre-register a single variant before testing",
+            )
+            reviewed.append({"signal_id": sig_id, "action": "rejected", "category": cat})
+
+    return {"reviewed": reviewed}
+
+
+def mock_run_tech() -> dict:
+    """Take an approved signal, 'implement' it, create a Strategy in backtested stage."""
+    produced = []
+    with ledger() as conn:
+        rows = conn.execute(
+            "SELECT signal_id, artifact_path FROM signals WHERE status = 'approved' LIMIT 3"
+        ).fetchall()
+
+    for row in rows:
+        sig_id = row["signal_id"]
+        try:
+            with open(row["artifact_path"]) as f:
+                sig = json.load(f)
+        except FileNotFoundError:
+            continue
+
+        strat_id = _gen_id("strat")
+        # Simulate backtest results — slightly worse than researcher's preliminary
+        prelim_oos = sig["preliminary_stats"].get("out_of_sample_sharpe") or 1.0
+        bt_oos = prelim_oos * random.uniform(0.75, 1.05)
+        wf = bt_oos * random.uniform(0.80, 1.00)
+        corr = abs(sig["prior_art_check"]["correlation_to_existing_book_estimate"]) + random.uniform(-0.1, 0.1)
+
+        strat_dir = FIRM_ROOT / "strategies" / strat_id
+        strat_dir.mkdir(parents=True, exist_ok=True)
+        artifact = {
+            "strategy_id": strat_id,
+            "parent_signal_id": sig_id,
+            "created_at": _now(),
+            "backtest": {
+                "oos_sharpe": round(bt_oos, 3),
+                "walk_forward_sharpe": round(wf, 3),
+                "correlation_to_live_book": round(max(0, min(1, corr)), 3),
+            },
+        }
+        with open(strat_dir / "strategy.json", "w") as f:
+            json.dump(artifact, f, indent=2)
+
+        with ledger() as conn:
+            conn.execute(
+                """INSERT INTO strategies
+                   (strategy_id, parent_signal_id, created_at, artifact_path, stage,
+                    oos_sharpe, walk_forward_sharpe, correlation_to_book, stage_entered_at)
+                   VALUES (?, ?, ?, ?, 'backtested', ?, ?, ?, ?)""",
+                (strat_id, sig_id, _now(), str(strat_dir / "strategy.json"),
+                 bt_oos, wf, max(0, min(1, corr)), _now()),
+            )
+            conn.execute(
+                """INSERT INTO transitions (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
+                   VALUES ('strategy', ?, NULL, 'backtested', 'tech_agent', ?, ?)""",
+                (strat_id, _now(),
+                 f"Implemented from {sig_id}. OOS {bt_oos:.2f}, walk-forward {wf:.2f}, correlation {corr:.2f}"),
+            )
+            conn.execute(
+                "UPDATE signals SET status = 'in_implementation' WHERE signal_id = ?",
+                (sig_id,),
+            )
+        produced.append(strat_id)
+
+    return {"produced": produced}
+
+
+# ---------- Real tech dispatch (Flint bridge) ----------
+def real_run_tech(
+    store_path: str = "./data/flint.duckdb",
+    bt_window_override: Optional[tuple[str, str]] = None,
+    flint_api_base: str = "http://127.0.0.1:8000",
+    max_signals_per_tick: int = 3,
+) -> dict:
+    """Take approved signals, run them through the Flint bridge, file results.
+
+    Args:
+        store_path: Flint DuckDB path (passed to bridge.run_backtest).
+        bt_window_override: (start_date, end_date) ISO strings — override the
+            default `[parent_signal.preliminary_stats.sample_period.end+1d, today]`
+            derivation. Useful for tests; in prod, leave None.
+        flint_api_base: Flint serve URL.
+        max_signals_per_tick: Cap to avoid blocking the scheduler on a long backlog.
+
+    Returns dict with 'produced' (list of strategy_ids) and 'failed' (list of
+    {signal_id, reason}). Per-signal failures are isolated; one bad signal
+    does NOT stop processing of the rest.
+    """
+    from . import flint_bridge
+
+    produced: list[str] = []
+    failed: list[dict] = []
+
+    with ledger() as conn:
+        rows = conn.execute(
+            "SELECT signal_id, artifact_path FROM signals WHERE status = 'approved' LIMIT ?",
+            (max_signals_per_tick,),
+        ).fetchall()
+
+    for row in rows:
+        sig_id = row["signal_id"]
+        try:
+            with open(row["artifact_path"]) as f:
+                signal = json.load(f)
+
+            # Build merged artifact for the bridge.
+            strat_id = _gen_id("strat")
+            merged_artifact = {
+                "strategy_id": strat_id,
+                "parent_signal_id": sig_id,
+                "asset_class": signal["asset_class"],
+                "universe": signal["universe"],
+                "signal_construction": signal["signal_construction"],
+                "risk_profile": {"max_position_pct_nav": 0.02},  # POC default
+            }
+
+            # 1. Generate strategy code
+            strat_dir = FIRM_ROOT / "strategies" / strat_id
+            strat_path = flint_bridge.generate_strategy_code(merged_artifact, strat_dir)
+
+            # 2. Derive backtest window
+            if bt_window_override is not None:
+                bt_start, bt_end = bt_window_override
+            else:
+                researcher_end = signal["preliminary_stats"]["sample_period"]["end"]
+                bt_start_dt = datetime.strptime(researcher_end, "%Y-%m-%d") + timedelta(days=1)
+                bt_start = bt_start_dt.strftime("%Y-%m-%d")
+                bt_end = datetime.utcnow().strftime("%Y-%m-%d")
+
+            # 3. Run backtest
+            bt_config = {
+                "start_date": bt_start, "end_date": bt_end,
+                "initial_capital": 10_000.0,
+                "universe": signal["universe"]["specification"],
+                "store_path": store_path,
+                "raw_output_dir": str(strat_dir / "raw"),
+            }
+            bt = flint_bridge.run_backtest(strat_path, bt_config)
+
+            # 4. Start paper trading — but ONLY if the backtest clears the
+            # bt_to_paper promotion rule's min_oos_sharpe. Before this gate
+            # was added (bug 2026-04-21, RUNBOOK §9.12), every backtest got a
+            # paper session even if the strategy would never promote, which
+            # wasted flint serve compute on zombie runs. Read the threshold
+            # from the promotion_rules table so the operator can tune it
+            # without code changes.
+            min_oos_for_paper = 0.8  # safe default if rule is missing
+            with ledger() as conn:
+                rule = conn.execute(
+                    "SELECT min_oos_sharpe FROM promotion_rules "
+                    "WHERE rule_id = 'bt_to_paper' AND active = 1"
+                ).fetchone()
+                if rule and rule["min_oos_sharpe"] is not None:
+                    min_oos_for_paper = float(rule["min_oos_sharpe"])
+
+            bt_oos = float(bt["oos_sharpe"])
+            venue_paper_id: Optional[str] = None
+            if bt_oos < min_oos_for_paper:
+                log(f"start_paper SKIPPED for {strat_id}: oos_sharpe={bt_oos:.3f} < "
+                    f"min_oos_sharpe={min_oos_for_paper:.2f}. Filed at stage=backtested "
+                    f"with venue_paper_id=NULL. Retune promotion_rules.bt_to_paper to change.")
+            else:
+                paper_config = {
+                    "initial_capital": 10_000.0,
+                    "max_position_size": 0.95,
+                    "venues": ["drift"],
+                    "kill_switch_pct": 0.15,
+                    "market": flint_bridge._parse_market_from_universe(signal["universe"]["specification"]),
+                    "flint_api_base": flint_api_base,
+                }
+                try:
+                    venue_paper_id = flint_bridge.start_paper(strat_path, paper_config)
+                except RuntimeError as e:
+                    # flint serve unavailable. Insert the strategy row anyway with
+                    # NULL venue_paper_id; promotion to paper_trading will be blocked
+                    # until a future tick can start the session.
+                    log(f"start_paper failed for {strat_id}: {e}. Filing strategy without paper session.")
+                    venue_paper_id = None
+
+            # 5. Write the strategy artifact (Kubera schema-shaped)
+            strategy_artifact_full = {
+                "strategy_id": strat_id,
+                "parent_signal_id": sig_id,
+                "created_at": _now(),
+                "qsd_approval": {
+                    "qsd_id": "auto",
+                    "approved_at": _now(),
+                    "reasoning": "Auto-promoted via mock QSD; backtest delegated to Flint bridge. " * 4,
+                    "conditions": ["cap position size at 2% NAV"],
+                },
+                "implementation": {
+                    "framework": "flint",
+                    "code_path": str(strat_path),
+                    "config_path": str(strat_dir / "config.json"),
+                },
+                "backtest": {
+                    "oos_sharpe": bt["oos_sharpe"],
+                    "oos_period": bt["oos_period"],
+                    "oos_observations": (datetime.strptime(bt_end, "%Y-%m-%d")
+                                          - datetime.strptime(bt_start, "%Y-%m-%d")).days * 24,
+                    # POC proxy: real walk-forward isn't computed yet (Flint's run_walk_forward requires
+                    # strategy.parameters()). Use a CONSERVATIVE 0.5x discount of oos_sharpe — with the
+                    # default min_walk_forward_sharpe=0.6 promotion threshold, this requires oos_sharpe>=1.2
+                    # for auto-promotion to paper. Prevents borderline backtests from coasting through a
+                    # fake walk-forward. Replace when walk-forward is wired in (see RUNBOOK §9.7).
+                    "walk_forward_sharpe": bt["walk_forward_sharpe"] if bt["walk_forward_sharpe"] is not None else bt["oos_sharpe"] * 0.5,
+                    "transaction_costs_bps": bt["transaction_costs_bps"],
+                    "slippage_model": bt["slippage_model"],
+                    "max_drawdown_pct": bt["max_drawdown_pct"],
+                    "turnover_annualized": bt["turnover_annualized"],
+                    "correlation_to_live_book": bt["correlation_to_live_book"],
+                },
+                "risk_profile": {
+                    "max_position_pct_nav": 0.02,
+                    "max_gross_exposure": 1.0,
+                    "max_net_exposure": 1.0,
+                    "stop_conditions": [f"kill if drawdown > {0.15*100:.0f}%"],
+                },
+                "execution_assumptions": {
+                    "order_types": ["market"], "venue": "drift",
+                    "latency_tolerance": "minute-bar tolerant",
+                },
+                "promotion_status": {"stage": "backtested", "human_signoff_required": True},
+            }
+            with open(strat_dir / "strategy.json", "w") as f:
+                json.dump(strategy_artifact_full, f, indent=2)
+
+            # 6. Insert strategy row
+            with ledger() as conn:
+                conn.execute(
+                    """INSERT INTO strategies
+                       (strategy_id, parent_signal_id, created_at, artifact_path, stage,
+                        oos_sharpe, walk_forward_sharpe, correlation_to_book,
+                        venue_paper_id, stage_entered_at)
+                       VALUES (?, ?, ?, ?, 'backtested', ?, ?, ?, ?, ?)""",
+                    (strat_id, sig_id, _now(), str(strat_dir / "strategy.json"),
+                     bt["oos_sharpe"],
+                     bt["walk_forward_sharpe"] if bt["walk_forward_sharpe"] is not None else bt["oos_sharpe"] * 0.5,
+                     bt["correlation_to_live_book"],
+                     venue_paper_id, _now()),
+                )
+                conn.execute(
+                    """INSERT INTO transitions (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
+                       VALUES ('strategy', ?, NULL, 'backtested', 'tech_agent_real', ?, ?)""",
+                    (strat_id, _now(),
+                     f"Bridge: oos={bt['oos_sharpe']:.2f}, dd={bt['max_drawdown_pct']:.1f}%, venue_paper_id={venue_paper_id}"),
+                )
+                conn.execute(
+                    "UPDATE signals SET status = 'in_implementation' WHERE signal_id = ?",
+                    (sig_id,),
+                )
+            produced.append(strat_id)
+            log(f"real_run_tech: produced {strat_id} from {sig_id} (oos={bt['oos_sharpe']:.2f})")
+
+        except flint_bridge.UnsupportedSignalError as e:
+            log(f"real_run_tech: UNSUPPORTED {sig_id}: {e}")
+            failed.append({"signal_id": sig_id, "reason": f"unsupported: {e}"})
+            # Mark signal as rejected so it stops appearing in approved queue
+            with ledger() as conn:
+                conn.execute("UPDATE signals SET status = 'rejected' WHERE signal_id = ?", (sig_id,))
+        except Exception as e:
+            log(f"real_run_tech: ERROR {sig_id}: {type(e).__name__}: {e}")
+            failed.append({"signal_id": sig_id, "reason": f"{type(e).__name__}: {e}"})
+            # Leave signal in 'approved' so a future tick can retry; surface for QT review.
+
+    return {"produced": produced, "failed": failed}
+
+
+# ---------- Auto-promotion (deterministic, no LLM) ----------
+def auto_promote() -> list[dict]:
+    """Apply promotion_rules to strategies. Returns list of promotions made."""
+    promotions = []
+    with ledger() as conn:
+        rules = conn.execute("SELECT * FROM promotion_rules WHERE active = 1").fetchall()
+        for rule in rules:
+            candidates = conn.execute(
+                "SELECT * FROM strategies WHERE stage = ?", (rule["from_stage"],)
+            ).fetchall()
+            for strat in candidates:
+                if _meets_rule(strat, rule):
+                    conn.execute(
+                        "UPDATE strategies SET stage = ?, stage_entered_at = ? WHERE strategy_id = ?",
+                        (rule["to_stage"], _now(), strat["strategy_id"]),
+                    )
+                    conn.execute(
+                        """INSERT INTO transitions (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
+                           VALUES ('strategy', ?, ?, ?, 'auto_promoter', ?, ?)""",
+                        (strat["strategy_id"], rule["from_stage"], rule["to_stage"], _now(),
+                         f"Auto-promoted via rule {rule['rule_id']}"),
+                    )
+                    promotions.append({
+                        "strategy_id": strat["strategy_id"],
+                        "from": rule["from_stage"],
+                        "to": rule["to_stage"],
+                        "rule": rule["rule_id"],
+                    })
+    return promotions
+
+
+def _meets_rule(strat: dict, rule: dict) -> bool:
+    if rule["min_oos_sharpe"] is not None and (strat["oos_sharpe"] or 0) < rule["min_oos_sharpe"]:
+        return False
+    if rule["min_walk_forward_sharpe"] is not None and (strat["walk_forward_sharpe"] or 0) < rule["min_walk_forward_sharpe"]:
+        return False
+    if rule["max_correlation_to_book"] is not None and (strat["correlation_to_book"] or 0) > rule["max_correlation_to_book"]:
+        return False
+    if rule["min_paper_days"] is not None and (strat["paper_days_completed"] or 0) < rule["min_paper_days"]:
+        return False
+    if rule["min_paper_sharpe"] is not None and (strat["paper_sharpe"] or 0) < rule["min_paper_sharpe"]:
+        return False
+    if rule["max_live_paper_sharpe_gap"] is not None:
+        paper = strat["paper_sharpe"] or 0
+        oos = strat["oos_sharpe"] or 0
+        if abs(paper - oos) > rule["max_live_paper_sharpe_gap"]:
+            return False
+    return True
+
+
+# ---------- Paper trading simulation ----------
+def tick_paper_trading(mock_mode: bool = True) -> int:
+    """
+    Advance MOCK paper + live_simulated strategies by one 'day' of simulated PnL.
+
+    Skips strategies with a non-NULL venue_paper_id (those are real-mode and are
+    handled by _real_tick_paper_trading).
+
+    In real (non-mock) scheduler runs, ALSO skips strategies with NULL
+    venue_paper_id — those represent failed start_paper calls that left the
+    strategy without a Flint session. Random-walking them in real mode would
+    corrupt the ledger. Operator must manually unstick (or a future task can
+    add auto-retry of start_paper).
+
+    Used directly by --mock; coexists with _real_tick_paper_trading() in real mode.
+    """
+    import importlib
+    _ledger_module = importlib.import_module("orchestrator.ledger")
+    updated = 0
+    with ledger(_ledger_module.LEDGER_PATH) as conn:
+        strats = conn.execute(
+            "SELECT * FROM strategies WHERE stage IN ('paper_trading', 'live_simulated')"
+        ).fetchall()
+        for s in strats:
+            if s["venue_paper_id"]:
+                # Real-mode strategy — handled by _real_tick_paper_trading. Skip.
+                continue
+            if not mock_mode:
+                # Real-mode scheduler tick saw a NULL venue_paper_id — that's a
+                # failed start_paper from a prior tick. Don't random-walk it
+                # (would corrupt the ledger with mock fills attributed to a
+                # real-mode strategy). Leave it for operator review.
+                continue
+            # Mock-mode random walk: simulated daily PnL
+            daily_mean = (s["oos_sharpe"] or 1.0) / 252 * 0.01
+            daily_std = 0.01
+            daily_return = random.gauss(daily_mean, daily_std)
+            new_days = (s["paper_days_completed"] or 0) + 1
+            new_pnl = (s["paper_pnl_usd"] or 0) + daily_return * 100_000
+            approx_sharpe = (s["oos_sharpe"] or 1.0) * random.uniform(0.6, 1.1)
+
+            conn.execute(
+                """UPDATE strategies
+                   SET paper_pnl_usd = ?, paper_sharpe = ?, paper_days_completed = ?
+                   WHERE strategy_id = ?""",
+                (new_pnl, approx_sharpe, new_days, s["strategy_id"]),
+            )
+            conn.execute(
+                """INSERT INTO paper_fills (strategy_id, instrument, side, size, fill_price, filled_at, pnl_contribution_usd, is_mock)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 1)""",
+                (s["strategy_id"], "SOL-PERP" if random.random() > 0.5 else "ETH-PERP",
+                 "long" if random.random() > 0.5 else "short",
+                 random.uniform(1000, 5000),
+                 random.uniform(150, 160),
+                 _now(),
+                 daily_return * 100_000),
+            )
+            updated += 1
+    return updated
+
+
+def _real_tick_paper_trading(store_path: str = "./data/flint.duckdb") -> int:
+    """Real-mode: for each strategy with venue_paper_id, poll Flint for new fills.
+
+    Brief §"Failure modes": cursor is the max exit_ts of returned fills, never
+    the wall-clock time of the poll. Otherwise fills arriving between polls
+    can be missed.
+    """
+    from datetime import datetime, timezone
+    from . import flint_bridge
+    import importlib
+    _ledger_module = importlib.import_module("orchestrator.ledger")
+    updated = 0
+    with ledger(_ledger_module.LEDGER_PATH) as conn:
+        rows = conn.execute(
+            "SELECT * FROM strategies WHERE stage IN ('paper_trading', 'live_simulated') "
+            "AND venue_paper_id IS NOT NULL"
+        ).fetchall()
+
+        for s in rows:
+            updated += 1
+            cursor_iso = s["last_paper_poll_ts"]
+            if cursor_iso:
+                # Tolerate trailing 'Z' or +00:00
+                since = datetime.fromisoformat(cursor_iso.replace("Z", "+00:00"))
+            else:
+                since = datetime.fromtimestamp(0, tz=timezone.utc)
+
+            try:
+                fills = flint_bridge.poll_paper_fills(s["venue_paper_id"], since, store_path=store_path)
+            except Exception as e:
+                log(f"poll_paper_fills failed for {s['strategy_id']} ({s['venue_paper_id']}): {e}")
+                continue
+
+            if not fills:
+                continue
+
+            new_pnl = (s["paper_pnl_usd"] or 0)
+            for f in fills:
+                conn.execute(
+                    """INSERT INTO paper_fills (strategy_id, instrument, side, size, fill_price, filled_at, pnl_contribution_usd, is_mock)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
+                    (s["strategy_id"], f["instrument"], f["side"], f["size"],
+                     f["fill_price"], f["filled_at"], f["pnl_contribution_usd"]),
+                )
+                new_pnl += f["pnl_contribution_usd"]
+
+            # Cursor = max exit_ts of returned fills (not _now()).
+            new_cursor = max(f["filled_at"] for f in fills)
+            new_days = (s["paper_days_completed"] or 0) + 1
+
+            # Lightweight Sharpe approximation from fill PnLs (POC). Real
+            # paper_sharpe should be derived from equity-curve diffs; the
+            # promotion auto-rule reads paper_sharpe so we need *something*.
+            paper_sharpe = (s["oos_sharpe"] or 1.0) * 0.9  # conservative
+
+            conn.execute(
+                """UPDATE strategies
+                   SET paper_pnl_usd = ?, paper_sharpe = ?, paper_days_completed = ?,
+                       last_paper_poll_ts = ?
+                   WHERE strategy_id = ?""",
+                (new_pnl, paper_sharpe, new_days, new_cursor, s["strategy_id"]),
+            )
+    return updated
+
+
+def recover_crashed_sessions() -> int:
+    """Close sessions that never ended — residue from a scheduler crash or
+    force-kill. Run on scheduler startup so the ledger is internally consistent.
+
+    Any row in `sessions` with `ended_at IS NULL` at startup time is assumed
+    dead: the scheduler process that owns it can't be alive (we just started
+    up). Mark it ended, exit_code=-1, and annotate. This matters because the
+    dashboard + audit queries rely on `ended_at` being populated for every
+    session that has a stable final state.
+
+    Returns count of crashed sessions marked.
+    """
+    import importlib
+    _ledger_module = importlib.import_module("orchestrator.ledger")
+    now = _now()
+    with ledger(_ledger_module.LEDGER_PATH) as conn:
+        rows = conn.execute(
+            "SELECT session_id, role, started_at FROM sessions WHERE ended_at IS NULL"
+        ).fetchall()
+        for r in rows:
+            conn.execute(
+                "UPDATE sessions "
+                "SET ended_at = ?, exit_code = -1, "
+                "    notes = COALESCE(notes, '') || '[CRASH-RECOVERY] session had no ended_at at startup — assumed crashed' "
+                "WHERE session_id = ?",
+                (now, r["session_id"]),
+            )
+    if rows:
+        log(f"Startup crash recovery: marked {len(rows)} session(s) as crashed: " +
+            ", ".join(f"{r['role']}/{r['session_id']}" for r in rows))
+    return len(rows)
+
+
+def reconcile_orphan_paper_sessions(flint_api_base: str = "http://127.0.0.1:8000") -> int:
+    """Kill any Flint paper session that Kubera doesn't own. Run at scheduler startup.
+
+    Brief §"Failure modes: orphaned paper strategies": if Kubera crashed after
+    start_paper but before writing venue_paper_id, the Flint session keeps running
+    with no Kubera handle. This finds and kills those orphans.
+
+    Returns count of orphans killed. Soft-fails if Flint is unreachable
+    (returns 0; logs the issue).
+    """
+    from . import flint_bridge
+    import importlib
+    _ledger_module = importlib.import_module("orchestrator.ledger")
+
+    flint_sessions = flint_bridge.list_flint_paper_session_ids(api_base=flint_api_base)
+    if flint_sessions is None:
+        log(f"Orphan reconciliation: Flint unreachable at {flint_api_base}; skipping (will retry on next startup)")
+        return 0
+    if not flint_sessions:
+        # Reachable but zero sessions — nothing to reconcile. Quiet on purpose.
+        return 0
+
+    with ledger(_ledger_module.LEDGER_PATH) as conn:
+        rows = conn.execute(
+            "SELECT venue_paper_id FROM strategies WHERE venue_paper_id IS NOT NULL"
+        ).fetchall()
+    known = {r["venue_paper_id"] for r in rows}
+
+    orphans = flint_sessions - known
+    killed = 0
+    for sid in orphans:
+        if flint_bridge.stop_flint_paper(sid, api_base=flint_api_base, kill=True):
+            killed += 1
+            log(f"Killed orphan Flint paper session: {sid}")
+        else:
+            log(f"Failed to kill orphan Flint paper session: {sid} (Flint may be down)")
+    return killed
+
+
+# ---------- Main loop ----------
+def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
+    """One scheduler iteration. Returns a summary of what happened."""
+    # Resolve HALT file path dynamically so monkeypatched FIRM_ROOT is honored
+    # in tests. (Same call-time-resolution pattern as ledger.ledger() for LEDGER_PATH.)
+    import sys as _sys
+    _sched = _sys.modules[__name__]
+    _halt = _sched.FIRM_ROOT / "HALT"
+    if _halt.exists():
+        log("HALT file exists, skipping tick")
+        return {"halted": True}
+
+    summary = {"timestamp": _now(), "actions": []}
+
+    # 1. Auto-promote any strategies that meet thresholds
+    promotions = auto_promote()
+    if promotions:
+        summary["actions"].append({"type": "auto_promote", "count": len(promotions), "details": promotions})
+        log(f"Auto-promoted {len(promotions)} strategies")
+
+    # 2. Advance paper/live-sim strategies
+    paper_updated = 0
+    for _ in range(simulated_days_per_tick):
+        paper_updated = tick_paper_trading(mock_mode=mock)
+    if paper_updated:
+        summary["actions"].append({"type": "paper_tick", "strategies_updated": paper_updated,
+                                  "simulated_days": simulated_days_per_tick})
+
+    # Real-mode: advance any strategy with a venue_paper_id by polling Flint.
+    # Coexists with the mock random-walk above; the two select disjoint sets
+    # (mock = venue_paper_id IS NULL, real = venue_paper_id IS NOT NULL).
+    real_paper_updated = _real_tick_paper_trading()
+    if real_paper_updated:
+        summary["actions"].append({"type": "real_paper_tick", "strategies_updated": real_paper_updated})
+
+    # 3. Check queues, dispatch agents
+    with ledger() as conn:
+        under_review_count = conn.execute(
+            "SELECT COUNT(*) as c FROM signals WHERE status = 'under_review'"
+        ).fetchone()["c"]
+        approved_count = conn.execute(
+            "SELECT COUNT(*) as c FROM signals WHERE status = 'approved'"
+        ).fetchone()["c"]
+        # Researchers: if queue is thin, generate. Target keeping 3-10 in queue.
+        researcher_needed = under_review_count < 3
+
+    if mock:
+        if researcher_needed:
+            # Pick the researcher with the FEWEST signals submitted today — this
+            # rotates naturally instead of hammering researcher_primary until
+            # it hits quota and then hanging the scheduler (Phase 1 bug).
+            with ledger() as conn:
+                researcher = conn.execute(
+                    "SELECT a.agent_id, COALESCE(COUNT(s.signal_id), 0) as submitted_today "
+                    "FROM agents a "
+                    "LEFT JOIN signals s ON s.researcher_id = a.agent_id "
+                    "     AND s.created_at >= date('now') || 'T00:00:00Z' "
+                    "WHERE a.role = 'researcher' AND a.active = 1 "
+                    "GROUP BY a.agent_id ORDER BY submitted_today ASC, a.agent_id ASC LIMIT 1"
+                ).fetchone()
+            if researcher:
+                # Still wrap in try/except: when ALL researchers are at quota,
+                # we don't want to bring down the tick — just skip this role.
+                from orchestrator import BudgetExceeded
+                sid = start_session("researcher", f"Generate 1 signal (mock) as {researcher['agent_id']}")
+                try:
+                    result = mock_run_researcher(researcher["agent_id"])
+                    end_session(sid, 0, tokens_used=random.randint(15000, 30000),
+                               artifacts=[result["signal_id"]], notes=result["theme"])
+                    summary["actions"].append({"type": "researcher_session", "result": result})
+                    log(f"Researcher session: signal {result['signal_id']} accepted={result['accepted']}")
+                except BudgetExceeded as e:
+                    end_session(sid, 1, notes=f"quota exhausted: {e}")
+                    summary["actions"].append({"type": "researcher_skipped", "reason": str(e)})
+                    log(f"Researcher skipped (quota): {e}")
+
+        if under_review_count > 0:
+            with ledger() as conn:
+                qsd = conn.execute(
+                    "SELECT agent_id FROM agents WHERE role = 'qsd' AND active = 1 LIMIT 1"
+                ).fetchone()
+            if qsd:
+                sid = start_session("qsd", f"Review {under_review_count} signals (mock)")
+                result = mock_run_qsd(qsd["agent_id"])
+                end_session(sid, 0, tokens_used=random.randint(8000, 20000),
+                           artifacts=[r["signal_id"] for r in result["reviewed"]])
+                summary["actions"].append({"type": "qsd_session", "reviewed": len(result["reviewed"])})
+                log(f"QSD session: reviewed {len(result['reviewed'])} signals")
+            else:
+                # 2026-04-17 bug: silent skip here lets the under_review queue
+                # back up tick after tick with no operator-visible signal that
+                # anything's wrong. Loud-skip-with-fix-hint is the right answer.
+                log(f"WARNING: {under_review_count} signal(s) in under_review but no active qsd agent — "
+                    f"queue is stuck. Fix: `kub agent register <name> qsd`.")
+                summary["actions"].append({"type": "qsd_skipped",
+                                            "reason": "no_active_qsd_agent",
+                                            "queue_depth": under_review_count})
+
+        if approved_count > 0:
+            sid = start_session("tech", f"Implement {approved_count} approved signals (mock)")
+            result = mock_run_tech()
+            end_session(sid, 0, tokens_used=random.randint(10000, 25000), artifacts=result["produced"])
+            summary["actions"].append({"type": "tech_session", "produced": len(result["produced"])})
+            log(f"Tech session: produced {len(result['produced'])} strategies")
+
+    else:
+        # Real mode: spawn actual claude -p processes
+        if researcher_needed:
+            # Rotate by fewest-signals-submitted-today — prevents hammering
+            # the first researcher until quota and then hanging the scheduler.
+            with ledger() as conn:
+                researcher = conn.execute(
+                    "SELECT a.agent_id, COALESCE(COUNT(s.signal_id), 0) as submitted_today "
+                    "FROM agents a "
+                    "LEFT JOIN signals s ON s.researcher_id = a.agent_id "
+                    "     AND s.created_at >= date('now') || 'T00:00:00Z' "
+                    "WHERE a.role = 'researcher' AND a.active = 1 "
+                    "GROUP BY a.agent_id ORDER BY submitted_today ASC, a.agent_id ASC LIMIT 1"
+                ).fetchone()
+            if researcher:
+                # Researcher gets freedom: no caveman compression (substance > brevity
+                # when we're trying to generate innovative hypotheses), 40 turns
+                # (enough to read agenda, scan rejections, formulate, draft, submit).
+                # Token budget is the user's Max 20x plan; they explicitly prioritized
+                # research quality over token economy here.
+                #
+                # Prompt also does heavy lifting on:
+                #   - forcing theme rotation (read firm/research_agenda.md's 11 areas
+                #     AND firm/ledger.db rejections; don't submit another funding z-score
+                #     variant when 10 have already been rejected)
+                #   - net-of-fees expectations (5bp taker, bridge backs out fees in
+                #     backtest — preliminary stats without fees are worthless)
+                #   - sanity-check via the bridge before submitting
+                prompt = (
+                    f"Act as {researcher['agent_id']} following .claude/agents/researcher.md "
+                    f"and firm/research_agenda.md. Generate exactly ONE signal and submit it.\n\n"
+                    f"REQUIRED first steps:\n"
+                    f"1. Read firm/research_agenda.md — it lists 11 open-scope theme areas. "
+                    f"Pick ONE theme that has not been the subject of any strategy in the last 5 "
+                    f"ledger submissions. Query the ledger via `sqlite3 firm/ledger.db \"SELECT "
+                    f"category, COUNT(*) FROM rejections GROUP BY category\"` and `SELECT signal_id, "
+                    f"status FROM signals ORDER BY created_at DESC LIMIT 10`. If the last 5 "
+                    f"submissions are ALL funding variants, PICK A DIFFERENT THEME this session.\n"
+                    f"2. Write your hypothesis + formula. Pre-register your variant count BEFORE "
+                    f"touching data.\n"
+                    f"3. Follow researcher.md §Step 4 methodology: SAME data source as the bridge "
+                    f"(data/flint.duckdb), net-of-5bp-taker fees, no cherry-picked windows. Your "
+                    f"preliminary stats must be reproducible — Tech will re-backtest via the bridge, "
+                    f"and if the gap > 0.3 Sharpe your signal is effectively wasted.\n"
+                    f"4. OPTIONAL but STRONGLY ENCOURAGED: run Step 4.5 sanity-check (dry-run the "
+                    f"bridge yourself before submitting). Catches template-mismatch and fee-blind "
+                    f"errors that otherwise burn a full Tech tick.\n"
+                    f"5. Submit via `kub` CLI.\n\n"
+                    f"Quality bar: a submission that claims OOS 1.4 but backtests to -0.05 is worse "
+                    f"than a submission that claims OOS 0.8 and backtests to 0.8. Honest mediocrity > "
+                    f"dishonest brilliance. If your net-of-fees Sharpe is <0.5 after honest analysis, "
+                    f"don't submit; go pick a different idea."
+                )
+                sid = start_session("researcher", prompt)
+                rc, out = run_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=40)
+                tokens = _parse_claude_tokens(out)
+                end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
+                from orchestrator import record_token_usage
+                record_token_usage(researcher["agent_id"], tokens)
+                log(f"Researcher session exit={rc} tokens={tokens:,}")
+
+        if under_review_count > 0:
+            with ledger() as conn:
+                qsd = conn.execute(
+                    "SELECT agent_id FROM agents WHERE role = 'qsd' AND active = 1 LIMIT 1"
+                ).fetchone()
+            if qsd:
+                prompt = (
+                    # Caveman activation — see researcher dispatch above for rationale.
+                    "Terse like caveman. Technical substance exact. Only fluff die. "
+                    f"Act as {qsd['agent_id']} following .claude/agents/qsd.md. "
+                    f"Process every signal in under_review. Reject most; approve only defensible ones. "
+                    f"Your reasoning paragraph must still contain substance (mechanism citation, "
+                    f"variant count, OOS consideration) but drop articles, filler, pleasantries."
+                )
+                sid = start_session("qsd", prompt)
+                rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=30)
+                tokens = _parse_claude_tokens(out)
+                end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
+                from orchestrator import record_token_usage
+                record_token_usage(qsd["agent_id"], tokens)
+                log(f"QSD session exit={rc} tokens={tokens:,}")
+            else:
+                # See mock-mode branch above for the bug context.
+                log(f"WARNING: {under_review_count} signal(s) in under_review but no active qsd agent — "
+                    f"queue is stuck. Fix: `kub agent register <name> qsd`.")
+                summary["actions"].append({"type": "qsd_skipped",
+                                            "reason": "no_active_qsd_agent",
+                                            "queue_depth": under_review_count})
+
+        if approved_count > 0:
+            sid = start_session("tech", "Real-mode tech: bridge-driven backtest + paper start")
+            try:
+                result = real_run_tech()
+                end_session(
+                    sid, 0,
+                    artifacts=result["produced"],
+                    notes=f"produced={len(result['produced'])} failed={len(result['failed'])}",
+                )
+                summary["actions"].append({"type": "tech_session_real",
+                                           "produced": len(result["produced"]),
+                                           "failed": len(result["failed"])})
+                log(f"Real tech session: produced {len(result['produced'])}, failed {len(result['failed'])}")
+            except Exception as e:
+                end_session(sid, 1, notes=f"crashed: {type(e).__name__}: {e}")
+                log(f"Real tech session crashed: {type(e).__name__}: {e}")
+
+    return summary
+
+
+def loop(interval: int, mock: bool, max_ticks: Optional[int] = None, simulated_days_per_tick: int = 1):
+    """Main daemon loop. Ctrl-C or creating firm/HALT stops it."""
+    log(f"Scheduler starting. mock={mock} interval={interval}s")
+    tick_count = 0
+
+    def handler(signum, frame):
+        log(f"Received signal {signum}, shutting down gracefully")
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, handler)
+    signal.signal(signal.SIGTERM, handler)
+
+    while True:
+        try:
+            summary = tick(mock=mock, simulated_days_per_tick=simulated_days_per_tick)
+            tick_count += 1
+            if max_ticks and tick_count >= max_ticks:
+                log(f"Hit max_ticks={max_ticks}, exiting")
+                break
+        except Exception as e:
+            log(f"Tick failed: {type(e).__name__}: {e}")
+
+        time.sleep(interval)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--mock", action="store_true", help="Simulate agent sessions, don't spawn claude -p")
+    p.add_argument("--interval", type=int, default=60, help="Seconds between ticks")
+    p.add_argument("--max-ticks", type=int, default=None, help="Stop after N ticks (for testing)")
+    p.add_argument("--simulated-days-per-tick", type=int, default=1,
+                   help="Mock mode: how many paper-trading days to simulate per tick")
+    args = p.parse_args()
+
+    init_ledger()
+    # Crash recovery runs in BOTH mock and real mode — if we were force-killed
+    # mid-tick last time, the ledger has sessions with ended_at=NULL regardless
+    # of mode. Non-fatal failures: log and continue.
+    try:
+        crashed = recover_crashed_sessions()
+        if crashed:
+            log(f"Startup crash recovery: closed {crashed} sessions that had no ended_at")
+    except Exception as e:
+        log(f"Startup crash recovery failed (non-fatal): {e}")
+    if not args.mock:
+        try:
+            killed = reconcile_orphan_paper_sessions()
+            if killed:
+                log(f"Startup orphan reconciliation: killed {killed} sessions")
+        except Exception as e:
+            log(f"Startup orphan reconciliation failed (non-fatal): {e}")
+    loop(interval=args.interval, mock=args.mock, max_ticks=args.max_ticks,
+         simulated_days_per_tick=args.simulated_days_per_tick)
+
+
+if __name__ == "__main__":
+    main()

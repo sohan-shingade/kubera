@@ -1,0 +1,278 @@
+"""
+kub CLI: the toolbox Claude Code subagents operate via bash tool calls.
+
+All agent actions go through here. Nothing in this codebase hits api.anthropic.com.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from orchestrator import (
+    register_agent,
+    submit_signal,
+    reject_signal,
+    _transition_signal,
+    _now,
+    _gen_id,
+)
+from orchestrator.ledger import init_ledger, ledger, LEDGER_PATH
+
+FIRM_ROOT = ROOT / "firm"
+
+
+def _ok(msg): print(f"OK: {msg}")
+def _err(msg, code=1): print(f"ERROR: {msg}", file=sys.stderr); sys.exit(code)
+
+
+def _load_json(path):
+    p = Path(path)
+    if not p.exists(): _err(f"File not found: {path}")
+    with open(p) as f: return json.load(f)
+
+
+# ---- agent ----
+def cmd_init(args):
+    init_ledger()
+    _ok(f"Ledger initialized at {LEDGER_PATH}")
+
+
+def cmd_agent_register(args):
+    register_agent(
+        agent_id=args.agent_id, role=args.role,
+        daily_token_budget=args.token_budget, daily_signal_quota=args.signal_quota,
+    )
+    _ok(f"Registered {args.agent_id} as {args.role}")
+
+
+def cmd_agent_list(args):
+    with ledger() as conn:
+        rows = conn.execute(
+            "SELECT agent_id, role, daily_token_budget, daily_signal_quota, active FROM agents ORDER BY role, agent_id"
+        ).fetchall()
+    if not rows:
+        print("(no agents)"); return
+    print(f"{'agent_id':<28} {'role':<12} {'budget':>10} {'quota':>8} {'active':>7}")
+    for r in rows:
+        print(f"{r['agent_id']:<28} {r['role']:<12} {r['daily_token_budget']:>10} "
+              f"{str(r['daily_signal_quota'] or '-'):>8} {r['active']:>7}")
+
+
+# ---- signal ----
+def cmd_signal_submit(args):
+    signal = _load_json(args.path)
+    accepted, sig_id, failures = submit_signal(signal)
+    print(f"signal_id: {sig_id}")
+    if accepted:
+        _ok(f"Signal {sig_id} passed structural checks, status=under_review")
+    else:
+        print(f"REJECTED ({len(failures)} failure(s)):")
+        for f in failures:
+            print(f"  [{f.category}] {f.message}")
+            if f.suggested_fix: print(f"    fix: {f.suggested_fix}")
+        sys.exit(2)
+
+
+def cmd_signal_list(args):
+    with ledger() as conn:
+        q = "SELECT signal_id, researcher_id, asset_class, status, created_at FROM signals"
+        params = []
+        if args.status:
+            q += " WHERE status = ?"; params.append(args.status)
+        q += " ORDER BY created_at DESC"
+        rows = conn.execute(q, params).fetchall()
+    if not rows:
+        print("(no signals)"); return
+    print(f"{'signal_id':<20} {'status':<18} {'asset':<15} {'researcher':<22} created_at")
+    for r in rows:
+        print(f"{r['signal_id']:<20} {r['status']:<18} {r['asset_class']:<15} "
+              f"{r['researcher_id']:<22} {r['created_at']}")
+
+
+def cmd_signal_show(args):
+    with ledger() as conn:
+        row = conn.execute(
+            "SELECT artifact_path, status FROM signals WHERE signal_id = ?", (args.signal_id,)
+        ).fetchone()
+    if not row: _err(f"Signal {args.signal_id} not found")
+    path = Path(row["artifact_path"])
+    if not path.exists():
+        archived = FIRM_ROOT / "archive" / args.signal_id / "signal.json"
+        if archived.exists(): path = archived
+        else: _err(f"Artifact missing: {row['artifact_path']}")
+    with open(path) as f: print(f.read())
+
+
+def cmd_signal_approve(args):
+    with ledger() as conn:
+        row = conn.execute(
+            "SELECT status FROM signals WHERE signal_id = ?", (args.signal_id,)
+        ).fetchone()
+    if not row: _err(f"Signal {args.signal_id} not found")
+    if row["status"] != "under_review":
+        _err(f"Signal is '{row['status']}', must be 'under_review'")
+    _transition_signal(
+        args.signal_id, from_status="under_review", to_status="approved",
+        actor=args.qsd_id, reasoning=args.reasoning,
+    )
+    _ok(f"Signal {args.signal_id} approved by {args.qsd_id}")
+
+
+def cmd_signal_reject(args):
+    reject_signal(
+        signal_id=args.signal_id, rejected_by=args.rejected_by,
+        stage=args.stage, category=args.category,
+        reasoning=args.reasoning, suggested_fix=args.suggested_fix,
+    )
+    _ok(f"Signal {args.signal_id} rejected")
+
+
+# ---- strategy ----
+def cmd_strategy_list(args):
+    with ledger() as conn:
+        q = """SELECT strategy_id, parent_signal_id, stage, oos_sharpe, paper_sharpe,
+                      paper_days_completed, paper_pnl_usd FROM strategies"""
+        params = []
+        if args.stage:
+            q += " WHERE stage = ?"; params.append(args.stage)
+        q += " ORDER BY created_at DESC"
+        rows = conn.execute(q, params).fetchall()
+    if not rows:
+        print("(no strategies)"); return
+    print(f"{'strategy_id':<22} {'stage':<22} {'oos':>6} {'paper_sh':>10} {'days':>5} {'pnl_usd':>10}")
+    for r in rows:
+        oos = f"{r['oos_sharpe']:.2f}" if r['oos_sharpe'] is not None else "-"
+        psh = f"{r['paper_sharpe']:.2f}" if r['paper_sharpe'] is not None else "-"
+        pnl = f"{r['paper_pnl_usd']:.0f}" if r['paper_pnl_usd'] is not None else "-"
+        days = r['paper_days_completed'] or 0
+        print(f"{r['strategy_id']:<22} {r['stage']:<22} {oos:>6} {psh:>10} {days:>5} {pnl:>10}")
+
+
+def cmd_strategy_show(args):
+    with ledger() as conn:
+        row = conn.execute(
+            "SELECT artifact_path FROM strategies WHERE strategy_id = ?", (args.strategy_id,)
+        ).fetchone()
+    if not row: _err(f"Strategy {args.strategy_id} not found")
+    with open(row["artifact_path"]) as f: print(f.read())
+
+
+# ---- human signoff (the one gate agents cannot pass) ----
+def cmd_human_approve_live(args):
+    """Promote live_pending_signoff -> live_real. Human-only."""
+    with ledger() as conn:
+        cur = conn.execute(
+            "SELECT stage FROM strategies WHERE strategy_id = ?", (args.strategy_id,)
+        ).fetchone()
+        if not cur: _err(f"Strategy {args.strategy_id} not found")
+        if cur["stage"] != "live_pending_signoff":
+            _err(f"Strategy in stage '{cur['stage']}', not 'live_pending_signoff'")
+        conn.execute(
+            """UPDATE strategies SET stage = 'live_real',
+               human_signed_off_by = ?, human_signed_off_at = ?, stage_entered_at = ?
+               WHERE strategy_id = ?""",
+            (args.name, _now(), _now(), args.strategy_id),
+        )
+        conn.execute(
+            """INSERT INTO transitions (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
+               VALUES ('strategy', ?, 'live_pending_signoff', 'live_real', ?, ?, ?)""",
+            (args.strategy_id, f"human:{args.name}", _now(), args.notes),
+        )
+    _ok(f"Strategy {args.strategy_id} promoted to LIVE_REAL by {args.name}")
+
+
+# ---- ledger ----
+def cmd_ledger_stats(args):
+    with ledger() as conn:
+        print("=== Signals by status ===")
+        for r in conn.execute("SELECT status, COUNT(*) as c FROM signals GROUP BY status"):
+            print(f"  {r['status']}: {r['c']}")
+        print("\n=== Strategies by stage ===")
+        for r in conn.execute("SELECT stage, COUNT(*) as c FROM strategies GROUP BY stage"):
+            print(f"  {r['stage']}: {r['c']}")
+        print("\n=== Rejections by category ===")
+        for r in conn.execute(
+            "SELECT category, COUNT(*) as c FROM rejections GROUP BY category ORDER BY c DESC"
+        ):
+            print(f"  {r['category']}: {r['c']}")
+        print("\n=== Recent sessions ===")
+        for r in conn.execute(
+            "SELECT role, COUNT(*) as c, SUM(tokens_used) as tok FROM sessions GROUP BY role"
+        ):
+            print(f"  {r['role']}: {r['c']} sessions, {r['tok'] or 0} tokens")
+
+
+def cmd_ledger_transitions(args):
+    with ledger() as conn:
+        q = "SELECT entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning FROM transitions"
+        params = []
+        if args.since:
+            q += " WHERE occurred_at >= ?"; params.append(args.since)
+        q += " ORDER BY transition_id DESC LIMIT ?"
+        params.append(args.limit)
+        for r in conn.execute(q, params):
+            print(f"[{r['occurred_at']}] {r['entity_type']} {r['entity_id']}: "
+                  f"{r['from_status']} -> {r['to_status']} by {r['actor']}")
+            if r['reasoning']:
+                print(f"    {r['reasoning'][:120]}")
+
+
+# ---- parser ----
+def build_parser():
+    p = argparse.ArgumentParser(prog="kub", description="Kubera CLI")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("init").set_defaults(func=cmd_init)
+
+    pa = sub.add_parser("agent")
+    pas = pa.add_subparsers(dest="subcmd", required=True)
+    pr = pas.add_parser("register")
+    pr.add_argument("agent_id"); pr.add_argument("role", choices=["researcher", "qsd", "tech", "qt", "risk"])
+    pr.add_argument("--token-budget", type=int, default=500_000)
+    pr.add_argument("--signal-quota", type=int, default=None)
+    pr.set_defaults(func=cmd_agent_register)
+    pas.add_parser("list").set_defaults(func=cmd_agent_list)
+
+    ps = sub.add_parser("signal")
+    pss = ps.add_subparsers(dest="subcmd", required=True)
+    psub = pss.add_parser("submit"); psub.add_argument("path"); psub.set_defaults(func=cmd_signal_submit)
+    plist = pss.add_parser("list"); plist.add_argument("--status"); plist.set_defaults(func=cmd_signal_list)
+    psh = pss.add_parser("show"); psh.add_argument("signal_id"); psh.set_defaults(func=cmd_signal_show)
+    pap = pss.add_parser("approve"); pap.add_argument("signal_id")
+    pap.add_argument("--qsd-id", required=True); pap.add_argument("--reasoning", required=True)
+    pap.set_defaults(func=cmd_signal_approve)
+    prj = pss.add_parser("reject"); prj.add_argument("signal_id")
+    prj.add_argument("--rejected-by", required=True); prj.add_argument("--stage", default="qsd_judgmental")
+    prj.add_argument("--category", required=True); prj.add_argument("--reasoning", required=True)
+    prj.add_argument("--suggested-fix", default=None)
+    prj.set_defaults(func=cmd_signal_reject)
+
+    pst = sub.add_parser("strategy")
+    psts = pst.add_subparsers(dest="subcmd", required=True)
+    pstl = psts.add_parser("list"); pstl.add_argument("--stage"); pstl.set_defaults(func=cmd_strategy_list)
+    pstsh = psts.add_parser("show"); pstsh.add_argument("strategy_id"); pstsh.set_defaults(func=cmd_strategy_show)
+
+    phal = sub.add_parser("human-approve-live")
+    phal.add_argument("strategy_id"); phal.add_argument("--name", required=True)
+    phal.add_argument("--notes", required=True)
+    phal.set_defaults(func=cmd_human_approve_live)
+
+    pl = sub.add_parser("ledger")
+    pls = pl.add_subparsers(dest="subcmd", required=True)
+    pls.add_parser("stats").set_defaults(func=cmd_ledger_stats)
+    plt = pls.add_parser("transitions"); plt.add_argument("--since"); plt.add_argument("--limit", type=int, default=50)
+    plt.set_defaults(func=cmd_ledger_transitions)
+
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

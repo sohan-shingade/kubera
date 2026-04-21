@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kubera/schemas/rejection.schema.json",
+  "title": "Rejection",
+  "description": "Records why a signal or strategy was rejected. Rejection log is the most valuable learning artifact in the firm.",
+  "type": "object",
+  "required": ["rejection_id", "target_id", "target_type", "rejected_by", "rejected_at", "category", "reasoning", "stage"],
+  "properties": {
+    "rejection_id": {"type": "string", "pattern": "^rej_[a-z0-9]{12}$"},
+    "target_id": {"type": "string", "description": "signal_id or strategy_id rejected"},
+    "target_type": {"type": "string", "enum": ["signal", "strategy"]},
+    "rejected_by": {"type": "string", "description": "Agent or human who rejected"},
+    "rejected_at": {"type": "string", "format": "date-time"},
+    "stage": {
+      "type": "string",
+      "enum": ["qsd_structural", "qsd_judgmental", "tech_implementation", "qt_risk", "human_signoff"]
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "insufficient_economic_hypothesis",
+        "insufficient_oos_data",
+        "overfitting_suspected",
+        "survivorship_bias",
+        "lookahead_bias",
+        "correlation_too_high",
+        "capacity_too_low",
+        "transaction_costs_kill_edge",
+        "regime_dependent_alpha",
+        "execution_infeasible",
+        "risk_profile_unacceptable",
+        "multiple_testing_unadjusted_significant",
+        "other"
+      ]
+    },
+    "reasoning": {
+      "type": "string",
+      "minLength": 50,
+      "description": "Specific, actionable reasoning. 'Feels off' is not acceptable."
+    },
+    "suggested_fix": {
+      "type": "string",
+      "description": "If addressable, what would the researcher need to change for resubmission"
+    },
+    "resubmission_allowed": {"type": "boolean", "default": true}
+  }
+}

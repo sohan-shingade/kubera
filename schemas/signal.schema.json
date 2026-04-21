@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kubera/schemas/signal.schema.json",
+  "title": "Signal",
+  "description": "A candidate trading signal produced by a Researcher agent. This is the input to the QSD filter stage.",
+  "type": "object",
+  "required": [
+    "signal_id",
+    "created_at",
+    "researcher_id",
+    "asset_class",
+    "universe",
+    "economic_hypothesis",
+    "signal_construction",
+    "data_requirements",
+    "preliminary_stats",
+    "prior_art_check",
+    "cost_budget"
+  ],
+  "properties": {
+    "signal_id": {
+      "type": "string",
+      "pattern": "^sig_[a-z0-9]{12}$",
+      "description": "Unique identifier, format: sig_<12 alphanum>"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "researcher_id": {
+      "type": "string",
+      "description": "Which researcher agent produced this"
+    },
+    "asset_class": {
+      "type": "string",
+      "enum": ["crypto_perps", "solana_perps", "us_equities"],
+      "description": "crypto_perps is the canonical label for any perpetual with a Pyth price feed (SOL, BTC, ETH, ARB, SUI, DOGE, AVAX, LINK, OP, INJ, TIA, SEI, WIF, JUP, RENDER, BNB, XRP, etc.) tradable via Flint on Hyperliquid/Drift/CCXT. solana_perps is a deprecated alias kept for backwards compatibility with existing on-disk signals — treat identically to crypto_perps. us_equities is reserved for a future QuantConnect bridge; currently rejected at Tech time."
+    },
+    "universe": {
+      "type": "object",
+      "description": "What instruments this signal applies to",
+      "required": ["specification", "instrument_count_estimate"],
+      "properties": {
+        "specification": {
+          "type": "string",
+          "description": "E.g. 'SOL-PERP, ETH-PERP on Drift' or 'Russell 1000 ex-financials'"
+        },
+        "instrument_count_estimate": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "liquidity_filter": {
+          "type": "string",
+          "description": "E.g. 'ADV > $10M' or '24h volume > $50M on venue'"
+        }
+      }
+    },
+    "economic_hypothesis": {
+      "type": "object",
+      "description": "The mechanical filter: WHY this should predict returns. Rejected if vague.",
+      "required": ["claim", "mechanism", "why_persists", "expected_capacity_usd"],
+      "properties": {
+        "claim": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 500,
+          "description": "One-sentence claim about what predicts what. Must reference specific market participants, frictions, or behaviors."
+        },
+        "mechanism": {
+          "type": "string",
+          "minLength": 100,
+          "description": "WHY does this predict returns? What friction, behavioral bias, structural constraint, or information asymmetry drives it? If 'it just correlates', REJECT."
+        },
+        "why_persists": {
+          "type": "string",
+          "minLength": 50,
+          "description": "Why hasn't this been arbitraged away? Capacity constraint, regulatory friction, information cost, behavioral persistence?"
+        },
+        "expected_capacity_usd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Honest estimate of how much capital this can absorb before alpha decays"
+        },
+        "expected_half_life_days": {
+          "type": "number",
+          "minimum": 0,
+          "description": "How long should this signal remain predictive before decay"
+        }
+      }
+    },
+    "signal_construction": {
+      "type": "object",
+      "required": ["formula", "lookback_window", "rebalance_frequency", "signal_direction"],
+      "properties": {
+        "formula": {
+          "type": "string",
+          "description": "Pseudocode or math describing signal computation. Must be deterministic given inputs."
+        },
+        "lookback_window": {
+          "type": "string",
+          "description": "E.g. '20d', '8h', '1m'. PRE-SPECIFIED — cannot be tuned on test data."
+        },
+        "rebalance_frequency": {
+          "type": "string",
+          "enum": ["intraday", "daily", "weekly", "event_driven", "continuous"]
+        },
+        "signal_direction": {
+          "type": "string",
+          "enum": ["long_only", "short_only", "long_short", "market_neutral"]
+        },
+        "transformations": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Any normalization, winsorization, neutralization applied"
+        }
+      }
+    },
+    "data_requirements": {
+      "type": "object",
+      "required": ["sources", "history_required", "point_in_time"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "E.g. ['Drift S3 CSVs', 'CRSP daily', 'funding rates Hyperliquid API']"
+        },
+        "history_required": {
+          "type": "string",
+          "description": "Minimum history needed for fit + OOS, e.g. '3y daily'"
+        },
+        "point_in_time": {
+          "type": "boolean",
+          "description": "Is data point-in-time (no lookahead)? Required true for equities fundamentals."
+        },
+        "survivorship_bias_handled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "preliminary_stats": {
+      "type": "object",
+      "description": "Researcher's own rough backtest — QSD will verify. Honesty required.",
+      "required": ["in_sample_sharpe", "observations", "sample_period"],
+      "properties": {
+        "in_sample_sharpe": {"type": "number"},
+        "out_of_sample_sharpe": {"type": ["number", "null"]},
+        "observations": {"type": "integer", "minimum": 30},
+        "sample_period": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"type": "string", "format": "date"},
+            "end": {"type": "string", "format": "date"}
+          }
+        },
+        "max_drawdown_pct": {"type": "number"},
+        "turnover_annualized": {"type": "number"},
+        "regime_stability_notes": {"type": "string"}
+      }
+    },
+    "prior_art_check": {
+      "type": "object",
+      "description": "What has the researcher already tried in this space? Multiple-testing disclosure.",
+      "required": ["related_signals_tried", "academic_references"],
+      "properties": {
+        "related_signals_tried": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many variants of this idea did the researcher backtest before submitting this one? Used for Bonferroni-like adjustment."
+        },
+        "academic_references": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Papers, blog posts, prior work this draws on"
+        },
+        "correlation_to_existing_book_estimate": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1,
+          "description": "Researcher's guess at correlation with strategies already in firm"
+        }
+      }
+    },
+    "cost_budget": {
+      "type": "object",
+      "description": "Resources consumed generating this signal",
+      "required": ["tokens_used", "compute_seconds"],
+      "properties": {
+        "tokens_used": {"type": "integer", "minimum": 0},
+        "compute_seconds": {"type": "number", "minimum": 0}
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": ["submitted", "under_review", "rejected", "approved", "in_implementation", "live", "archived"],
+      "default": "submitted"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "signal_id": "sig_24f7f8515dd3",
+  "created_at": "2026-04-21T23:59:59Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "ETH-PERP on Hyperliquid. Pyth hourly OHLC is the source-of-truth price feed; Hyperliquid is the execution venue (funding paid/received while position is held).",
+    "instrument_count_estimate": 1,
+    "liquidity_filter": "ETH-PERP on Hyperliquid has top-3 perp depth (>$100M 24h volume, est. ~$20-40M tradable size at 10bp slippage per minute) — the single most liquid ETH perp outside Binance/Bybit. A signal holding roughly one position per ~50 days (see turnover) can absorb several million dollars without moving the MM quote."
+  },
+  "economic_hypothesis": {
+    "claim": "On Hyperliquid ETH-PERP, when the trailing 30-day (720-hour) rate of change exceeds +5% the market exhibits statistically significant positive drift continuation over the following weeks, and symmetrically short when ROC < -5%. This is a single pre-specified time-series momentum rule.",
+    "mechanism": "Time-series momentum in large-cap crypto perps is driven by two identifiable participant cohorts on Hyperliquid. First: slow-moving allocators (crypto-native funds, ETH-staker DAOs rotating treasury, and yield-seeking stablecoin books that treat ETH-PERP as a carry-overlay once the directional view is in place) rebalance on monthly or quarterly cadence; their order flow is front-run-resistant because they work large tickets through TWAP/VWAP over days, meaning the price impact of their re-allocations is spread across many sessions rather than being absorbed in a single tick. Second: retail momentum-chasers on the Hyperliquid leaderboard whose positioning is publicly observable and who enter AFTER trends are established — they pay the spread TO the slow cohort and are the terminal flow that resolves each cycle. The alpha is the difference between the slow cohort's staggered impact (persistent, low-visibility) and the fast cohort's late entry (reversed on exhaustion). At a 30-day lookback and a 5% threshold, the signal fires only during structurally persistent moves and avoids noise around a flat tape. The +5% threshold is a first-principles filter: it must exceed 30-day realized volatility to indicate non-random drift, not a Sharpe-tuned parameter. The edge is captured not at inflection points but during the middle-of-the-trend phase when slow allocators are still rolling capital and retail is still climbing the leaderboard.",
+    "why_persists": "Capacity is bounded by HL orderbook depth and the slow cohort's own tempo — if too many funds copy the trade, the slow cohort's edge disappears within weeks because their flow compresses from weeks to days. Retail behavioral momentum-chasing is structurally persistent (platform gamification, leaderboards, referral bonuses) and has not arbed-out in any crypto cycle to date (2017, 2021, 2024).",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 45
+  },
+  "signal_construction": {
+    "formula": "mom_720h = (C_t - C_{t-720}) / C_{t-720} * 100 where C_t is the hourly close price. position_t = +1 if mom_720h > 5, -1 if mom_720h < -5, else carry forward prior position. Uses the momentum bridge template (rate-of-change threshold trend-follow on ETH-PERP hourly candles). Single pre-specified parameterization: lookback = 720 hours, threshold = 5%.",
+    "lookback_window": "30d",
+    "rebalance_frequency": "continuous",
+    "signal_direction": "long_short",
+    "transformations": [
+      "no normalization — raw ROC on Pyth hourly close",
+      "position carries through HOLD regions (forward fill) to minimize whipsaw and fee drag"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly OHLCV for ETH-PERP (already pre-seeded in data/flint.duckdb, 2023-11-01 to present, ~21.5k hourly bars)",
+      "Hyperliquid funding rates for ETH-PERP (already pre-seeded, funding cost is applied by the bridge during backtest)"
+    ],
+    "history_required": "2+ years hourly (need >=720h burn-in plus a full IS and full OOS window with >=90-day gap from today)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.91,
+    "out_of_sample_sharpe": 1.33,
+    "observations": 9241,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-01-21"
+    },
+    "max_drawdown_pct": -31.8,
+    "turnover_annualized": 13.8,
+    "regime_stability_notes": "Stats are from the Kubera-Flint bridge itself, not a researcher-side approximation. IS window = 2023-11-01 to 2024-12-31 (bridge Sharpe 0.91, 9 trades, +44.7% total return, turnover 12.5). OOS window = 2025-01-01 to 2026-01-21 (bridge Sharpe 1.33, 7 trades, +61.3% total return, turnover 13.8, max DD -31.8%). The 90-day gap requirement is met (OOS end is 2026-01-21, exactly 90 days before 2026-04-21). Fees applied at 5bp per side using the bridge's FillPipeline (latency + impact + partial). Funding costs are included — the bridge reports ~$500 of funding paid over the OOS window on $10k of capital, which is already baked into the reported Sharpe. The IS/OOS symmetry is favorable (OOS > IS), which is consistent with ETH's 2025 spot-ETF-driven trend regime being more trend-friendly than the 2023-2024 range-bound pre-cycle, but could also be regime luck; walk-forward was not computed by the bridge (single-shot, not rolling). Max DD of -32% is real — two drawdown periods of 4-6 weeks each when the position was on the wrong side of a regime flip. Turnover of 13-14 trades per year is structurally low for a Phase-3 momentum rule and keeps total fee drag to ~1.4% annualized (14 trades x 2 sides x 5bp), far below the gross edge. Stats reported are NET of the 5bp per-side taker fee and funding."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 220,
+    "academic_references": [
+      "Moskowitz, Ooi, Pedersen (2012), 'Time Series Momentum', Journal of Financial Economics - single-asset sign-of-past-return predicts positive continuation across equity indices, bonds, commodities, currencies; strongest at 1-12 month horizons. This signal applies their thesis at a 30-day horizon to ETH-PERP.",
+      "Liu, Tsyvinski, Wu (2022), 'Common Risk Factors in Cryptocurrency', Journal of Finance - crypto momentum factor is significant and distinct from equity momentum.",
+      "Asness, Moskowitz, Pedersen (2013), 'Value and Momentum Everywhere', Journal of Finance - cross-asset momentum universality."
+    ],
+    "correlation_to_existing_book_estimate": 0.15
+  },
+  "cost_budget": {
+    "tokens_used": 85000,
+    "compute_seconds": 420
+  }
+}

@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kubera/schemas/strategy.schema.json",
+  "title": "Strategy",
+  "description": "A QSD-approved, Tech-implemented, backtested strategy ready for QT review. Input to promotion-to-live gate.",
+  "type": "object",
+  "required": [
+    "strategy_id",
+    "parent_signal_id",
+    "created_at",
+    "qsd_approval",
+    "implementation",
+    "backtest",
+    "risk_profile",
+    "execution_assumptions",
+    "promotion_status"
+  ],
+  "properties": {
+    "strategy_id": {
+      "type": "string",
+      "pattern": "^strat_[a-z0-9]{12}$"
+    },
+    "parent_signal_id": {
+      "type": "string",
+      "pattern": "^sig_[a-z0-9]{12}$"
+    },
+    "created_at": {"type": "string", "format": "date-time"},
+    "qsd_approval": {
+      "type": "object",
+      "required": ["qsd_id", "approved_at", "reasoning", "conditions"],
+      "properties": {
+        "qsd_id": {"type": "string"},
+        "approved_at": {"type": "string", "format": "date-time"},
+        "reasoning": {
+          "type": "string",
+          "minLength": 100,
+          "description": "Why QSD approved despite rejection pressure. Must address economic hypothesis plausibility."
+        },
+        "conditions": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "E.g. 'cap position size at 2% NAV', 'only trade during RTH'"
+        },
+        "bonferroni_adjusted_p_value": {
+          "type": "number",
+          "description": "p-value adjusted for researcher's prior_art_check.related_signals_tried"
+        }
+      }
+    },
+    "implementation": {
+      "type": "object",
+      "required": ["framework", "code_path", "config_path"],
+      "properties": {
+        "framework": {
+          "type": "string",
+          "enum": ["flint", "quantconnect"],
+          "description": "Flint for Solana perps, QuantConnect for US equities"
+        },
+        "code_path": {"type": "string"},
+        "config_path": {"type": "string"},
+        "tested_edge_cases": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      }
+    },
+    "backtest": {
+      "type": "object",
+      "required": [
+        "oos_sharpe",
+        "oos_period",
+        "oos_observations",
+        "walk_forward_sharpe",
+        "transaction_costs_bps",
+        "slippage_model"
+      ],
+      "properties": {
+        "oos_sharpe": {"type": "number"},
+        "oos_sortino": {"type": "number"},
+        "oos_period": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"type": "string", "format": "date"},
+            "end": {"type": "string", "format": "date"}
+          }
+        },
+        "oos_observations": {"type": "integer", "minimum": 60},
+        "walk_forward_sharpe": {
+          "type": "number",
+          "description": "Walk-forward is the real OOS; reject if it diverges significantly from static OOS"
+        },
+        "max_drawdown_pct": {"type": "number"},
+        "calmar_ratio": {"type": "number"},
+        "transaction_costs_bps": {
+          "type": "number",
+          "description": "Must include venue fees + funding + slippage"
+        },
+        "slippage_model": {
+          "type": "string",
+          "description": "E.g. 'linear 5bps per $1M notional' or 'square-root market impact'"
+        },
+        "turnover_annualized": {"type": "number"},
+        "capacity_estimate_usd": {"type": "number"},
+        "correlation_to_live_book": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "regime_analysis": {
+          "type": "object",
+          "description": "Performance in distinct market regimes",
+          "properties": {
+            "bull_sharpe": {"type": "number"},
+            "bear_sharpe": {"type": "number"},
+            "high_vol_sharpe": {"type": "number"},
+            "low_vol_sharpe": {"type": "number"}
+          }
+        }
+      }
+    },
+    "risk_profile": {
+      "type": "object",
+      "required": ["max_position_pct_nav", "max_gross_exposure", "max_net_exposure", "stop_conditions"],
+      "properties": {
+        "max_position_pct_nav": {"type": "number", "maximum": 0.1},
+        "max_gross_exposure": {"type": "number"},
+        "max_net_exposure": {"type": "number"},
+        "var_95_daily_pct": {"type": "number"},
+        "stop_conditions": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Circuit breakers: e.g. 'kill if 5d PnL < -3% NAV'"
+        }
+      }
+    },
+    "execution_assumptions": {
+      "type": "object",
+      "required": ["order_types", "venue", "latency_tolerance"],
+      "properties": {
+        "order_types": {
+          "type": "array",
+          "items": {"type": "string", "enum": ["market", "limit", "post_only", "twap", "vwap"]}
+        },
+        "venue": {"type": "string"},
+        "latency_tolerance": {
+          "type": "string",
+          "description": "E.g. 'sub-100ms required' or 'minute-bar tolerant'"
+        }
+      }
+    },
+    "promotion_status": {
+      "type": "object",
+      "required": ["stage", "human_signoff_required"],
+      "properties": {
+        "stage": {
+          "type": "string",
+          "enum": ["backtested", "paper_trading", "live_pending_signoff", "live", "paused", "killed"]
+        },
+        "paper_start": {"type": "string", "format": "date-time"},
+        "live_start": {"type": "string", "format": "date-time"},
+        "human_signoff_required": {
+          "type": "boolean",
+          "const": true,
+          "description": "Promotion from paper to live ALWAYS requires human signoff. Non-negotiable."
+        },
+        "human_signoff_by": {"type": "string"},
+        "human_signoff_at": {"type": "string", "format": "date-time"}
+      }
+    }
+  }
+}

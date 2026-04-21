@@ -1,0 +1,73 @@
+# Data stores (regenerable via scripts/download_*.py)
+data/*.duckdb
+data/*.duckdb.wal
+data/*.duckdb.tmp
+data/*.duckdb.snapshot
+data/*.duckdb.snapshot.wal
+
+# Ledger + run-specific artifacts
+firm/ledger.db
+firm/ledger.db-journal
+firm/ledger.db-wal
+firm/ledger.db-shm
+firm/HALT
+firm/HALT_*
+
+# Run logs / status files (regenerated each run)
+firm/phase*_*.log
+firm/phase*_*.out
+firm/phase*_status.txt
+firm/phase*_watchdog.log
+firm/manual_tick_*.out
+firm/*.log
+
+# Run-specific research artifacts (regenerable — each run starts fresh)
+firm/signals/sig_*/
+firm/strategies/strat_*/
+firm/archive/
+firm/live/
+
+# Phase B: per-desk scoping (future)
+firm/flint/ledger.db*
+firm/flint/signals/sig_*/
+firm/flint/strategies/strat_*/
+firm/flint/ops_journal.md
+firm/flint/attribution/
+firm/*/ledger.db*
+firm/*/HALT*
+firm/*/*.log
+firm/*/*.out
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Tmp
+/tmp/
+*.tmp

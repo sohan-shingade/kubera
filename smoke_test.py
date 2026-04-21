@@ -1,0 +1,190 @@
+"""
+Smoke test: does the whole orchestrator loop work end-to-end?
+
+Scenario:
+1. Init ledger
+2. Register a researcher agent
+3. Submit a vague-hypothesis signal -> should be auto-rejected
+4. Submit a well-specified signal -> should advance to under_review
+5. Verify ledger state
+"""
+import sys
+from pathlib import Path
+
+# Make the orchestrator package importable
+ROOT = Path(__file__).parent
+sys.path.insert(0, str(ROOT))
+
+from orchestrator import (
+    register_agent,
+    submit_signal,
+    pending_qsd_review,
+)
+from orchestrator.ledger import init_ledger, ledger, LEDGER_PATH
+import shutil
+
+
+def _reset_for_test():
+    """Destructive: wipe ledger and artifact dirs. Only call from __main__."""
+    if LEDGER_PATH.exists():
+        LEDGER_PATH.unlink()
+    for sub in ["signals", "archive"]:
+        d = ROOT / "firm" / sub
+        if d.exists():
+            shutil.rmtree(d)
+            d.mkdir(parents=True)
+
+def main():
+    init_ledger()
+    register_agent("researcher_alice", role="researcher", daily_signal_quota=10)
+
+    # ---- Case 1: deliberately vague hypothesis. Should be rejected mechanically.
+    bad_signal = {
+        "researcher_id": "researcher_alice",
+        "asset_class": "us_equities",
+        "universe": {
+            "specification": "S&P 500",
+            "instrument_count_estimate": 500,
+        },
+        "economic_hypothesis": {
+            "claim": "Stocks with high recent returns tend to keep going up for a while afterwards based on momentum.",
+            "mechanism": "The data shows that historically momentum has a significant relationship with future returns, and we observe this pattern emerges clearly across decades of equity market history in the United States.",
+            "why_persists": "Some behavioral reasons probably, investors are slow to update beliefs apparently",
+            "expected_capacity_usd": 50_000_000,
+            "expected_half_life_days": 30,
+        },
+        "signal_construction": {
+            "formula": "rank(returns_12m) - rank(returns_1m)",
+            "lookback_window": "12m",
+            "rebalance_frequency": "daily",
+            "signal_direction": "long_short",
+        },
+        "data_requirements": {
+            "sources": ["YFinance"],
+            "history_required": "10y daily",
+            "point_in_time": False,
+            "survivorship_bias_handled": False,
+        },
+        "preliminary_stats": {
+            "in_sample_sharpe": 1.2,
+            "observations": 2520,
+            "sample_period": {"start": "2014-01-01", "end": "2024-01-01"},
+            "max_drawdown_pct": -0.18,
+            "turnover_annualized": 4.0,
+            "regime_stability_notes": "Worked well",
+        },
+        "prior_art_check": {
+            "related_signals_tried": 45,
+            "academic_references": ["Jegadeesh Titman 1993"],
+            "correlation_to_existing_book_estimate": 0.3,
+        },
+        "cost_budget": {"tokens_used": 12000, "compute_seconds": 45},
+    }
+
+    accepted, sig_id_bad, failures_bad = submit_signal(bad_signal)
+    print(f"\n=== Case 1: vague hypothesis signal ===")
+    print(f"Signal ID: {sig_id_bad}")
+    print(f"Accepted for QSD review: {accepted}")
+    print(f"Failures ({len(failures_bad)}):")
+    for f in failures_bad:
+        print(f"  [{f.category}] {f.message}")
+        if f.suggested_fix:
+            print(f"    fix: {f.suggested_fix}")
+
+    assert not accepted, "Bad signal should have been rejected"
+    assert len(failures_bad) >= 1, "Expected at least one failure"
+    # Either schema violation (minLength on vague mechanism) or semantic rejection — both are valid kills
+    print(f"  -> Rejected on first failure category: {failures_bad[0].category}")
+
+    # ---- Case 2: well-specified signal.
+    good_signal = {
+        "researcher_id": "researcher_alice",
+        "asset_class": "solana_perps",
+        "universe": {
+            "specification": "SOL-PERP, ETH-PERP, BTC-PERP on Drift",
+            "instrument_count_estimate": 3,
+            "liquidity_filter": "24h perp volume > $50M on venue",
+        },
+        "economic_hypothesis": {
+            "claim": "Drift perp funding rates above the 95th percentile of their 30-day distribution predict 8-hour mean-reversion of the mark price, because overleveraged longs are being forced to pay shorts at unsustainable rates.",
+            "mechanism": (
+                "When perp funding spikes, it signals that longs are overextended relative to spot. "
+                "Market makers providing liquidity to longs accumulate short inventory and require "
+                "compensation via funding to hold it. Historically these spikes resolve as either "
+                "(a) retail longs get liquidated on a spot pullback or (b) funding itself makes the "
+                "position uneconomic and longs unwind. Both resolutions push mark back toward spot-implied "
+                "fair value within 4-12 hours. The specific mechanism is inventory risk compensation for "
+                "market makers combined with retail capitulation."
+            ),
+            "why_persists": (
+                "Retail on Drift is sticky — they don't close positions just because funding is expensive, "
+                "because they're directionally committed. Professional arbs exist but capacity is limited by "
+                "Drift's orderbook depth (~$5M per side) and the 8-hour funding cycle means arbs can't hold "
+                "indefinitely. The persistence is a capacity constraint, not an information gap."
+            ),
+            "expected_capacity_usd": 2_000_000,
+            "expected_half_life_days": 90,
+        },
+        "signal_construction": {
+            "formula": "z = (current_funding - mean_30d_funding) / std_30d_funding; signal = -sign(z) if abs(z) > 2 else 0",
+            "lookback_window": "30d",
+            "rebalance_frequency": "event_driven",
+            "signal_direction": "long_short",
+            "transformations": ["30d rolling z-score", "threshold at |z| > 2"],
+        },
+        "data_requirements": {
+            "sources": ["Drift S3 CSVs historical funding", "Drift Data API live funding"],
+            "history_required": "2y 8-hour funding observations",
+            "point_in_time": True,
+            "survivorship_bias_handled": True,
+        },
+        "preliminary_stats": {
+            "in_sample_sharpe": 1.8,
+            "out_of_sample_sharpe": 1.4,
+            "observations": 720,
+            "sample_period": {"start": "2023-04-01", "end": "2025-04-01"},
+            "max_drawdown_pct": -0.09,
+            "turnover_annualized": 120.0,
+            "regime_stability_notes": "Sharpe degrades in low-vol regimes (<40% annualized BTC vol) but stays positive",
+        },
+        "prior_art_check": {
+            "related_signals_tried": 3,
+            "academic_references": ["Makarov/Schoar funding rate papers", "BitMEX research notes"],
+            "correlation_to_existing_book_estimate": 0.1,
+        },
+        "cost_budget": {"tokens_used": 18500, "compute_seconds": 72},
+    }
+
+    accepted, sig_id_good, failures_good = submit_signal(good_signal)
+    print(f"\n=== Case 2: well-specified signal ===")
+    print(f"Signal ID: {sig_id_good}")
+    print(f"Accepted for QSD review: {accepted}")
+    print(f"Failures: {len(failures_good)}")
+    for f in failures_good:
+        print(f"  [{f.category}] {f.message}")
+
+    assert accepted, f"Good signal should have passed mechanical validation. Got: {[(f.category, f.message) for f in failures_good]}"
+
+    # ---- Verify ledger state
+    print(f"\n=== Ledger state ===")
+    with ledger() as conn:
+        for row in conn.execute("SELECT signal_id, status, researcher_id FROM signals"):
+            print(f"  signal {row['signal_id']}: status={row['status']} by {row['researcher_id']}")
+        print(f"\n  transitions:")
+        for row in conn.execute("SELECT entity_id, from_status, to_status, actor, reasoning FROM transitions ORDER BY transition_id"):
+            print(f"    {row['entity_id']}: {row['from_status']} -> {row['to_status']} by {row['actor']} ({row['reasoning']})")
+        print(f"\n  rejections:")
+        for row in conn.execute("SELECT target_id, category, reasoning FROM rejections"):
+            print(f"    {row['target_id']}: [{row['category']}] {row['reasoning'][:80]}...")
+
+    pending = pending_qsd_review()
+    print(f"\n  pending QSD review: {len(pending)}")
+    for p in pending:
+        print(f"    {p['signal_id']}")
+
+    print("\nSmoke test passed.")
+
+
+if __name__ == "__main__":
+    _reset_for_test()
+    main()

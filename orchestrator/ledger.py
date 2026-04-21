@@ -1,0 +1,240 @@
+"""
+Ledger: audit trail of the firm.
+
+Extended for autonomous-across-time POC:
+- sessions: every headless Claude Code invocation the scheduler spawns
+- promotion_rules: declarative thresholds for auto-promotion between stages
+- paper_fills: simulated trades when a paper/live_simulated strategy runs
+- strategy stages: backtested, paper_trading, live_simulated,
+  live_pending_signoff, live_real, paused, killed
+"""
+import sqlite3
+from pathlib import Path
+from contextlib import contextmanager
+
+LEDGER_PATH = Path(__file__).parent.parent / "firm" / "ledger.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS agents (
+    agent_id TEXT PRIMARY KEY,
+    role TEXT NOT NULL CHECK(role IN ('researcher', 'qsd', 'tech', 'qt', 'risk')),
+    created_at TEXT NOT NULL,
+    daily_token_budget INTEGER NOT NULL DEFAULT 500000,
+    daily_signal_quota INTEGER,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS signals (
+    signal_id TEXT PRIMARY KEY,
+    researcher_id TEXT NOT NULL REFERENCES agents(agent_id),
+    created_at TEXT NOT NULL,
+    asset_class TEXT NOT NULL,
+    artifact_path TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN (
+        'submitted', 'under_review', 'rejected', 'approved',
+        'in_implementation', 'live', 'archived'
+    )),
+    tokens_used INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_signals_status ON signals(status);
+CREATE INDEX IF NOT EXISTS idx_signals_researcher ON signals(researcher_id);
+
+CREATE TABLE IF NOT EXISTS strategies (
+    strategy_id TEXT PRIMARY KEY,
+    parent_signal_id TEXT NOT NULL REFERENCES signals(signal_id),
+    created_at TEXT NOT NULL,
+    artifact_path TEXT NOT NULL,
+    stage TEXT NOT NULL CHECK(stage IN (
+        'backtested',
+        'paper_trading', 'live_simulated',
+        'live_pending_signoff', 'live_real',
+        'paused', 'killed'
+    )),
+    oos_sharpe REAL,
+    walk_forward_sharpe REAL,
+    correlation_to_book REAL,
+    paper_pnl_usd REAL DEFAULT 0,
+    paper_sharpe REAL,
+    paper_days_completed INTEGER DEFAULT 0,
+    live_pnl_usd REAL DEFAULT 0,
+    live_sharpe REAL,
+    stage_entered_at TEXT,
+    human_signed_off_by TEXT,
+    human_signed_off_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_strategies_stage ON strategies(stage);
+
+CREATE TABLE IF NOT EXISTS rejections (
+    rejection_id TEXT PRIMARY KEY,
+    target_id TEXT NOT NULL,
+    target_type TEXT NOT NULL CHECK(target_type IN ('signal', 'strategy')),
+    rejected_by TEXT NOT NULL,
+    rejected_at TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    category TEXT NOT NULL,
+    reasoning TEXT NOT NULL,
+    resubmission_allowed INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_rejections_target ON rejections(target_id);
+CREATE INDEX IF NOT EXISTS idx_rejections_category ON rejections(category);
+
+CREATE TABLE IF NOT EXISTS transitions (
+    transition_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT NOT NULL CHECK(entity_type IN ('signal', 'strategy')),
+    entity_id TEXT NOT NULL,
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    occurred_at TEXT NOT NULL,
+    reasoning TEXT,
+    metadata_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_transitions_entity ON transitions(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_transitions_time ON transitions(occurred_at);
+
+CREATE TABLE IF NOT EXISTS agent_performance (
+    agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
+    signals_submitted INTEGER DEFAULT 0,
+    signals_approved INTEGER DEFAULT 0,
+    strategies_live INTEGER DEFAULT 0,
+    live_pnl_attributed_usd REAL DEFAULT 0,
+    last_computed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS token_usage (
+    agent_id TEXT NOT NULL REFERENCES agents(agent_id),
+    usage_date TEXT NOT NULL,
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (agent_id, usage_date)
+);
+
+CREATE TABLE IF NOT EXISTS positions (
+    position_id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL REFERENCES strategies(strategy_id),
+    instrument TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    side TEXT NOT NULL CHECK(side IN ('long', 'short')),
+    size REAL NOT NULL,
+    entry_price REAL NOT NULL,
+    entry_at TEXT NOT NULL,
+    current_price REAL,
+    unrealized_pnl_usd REAL,
+    last_updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_positions_strategy ON positions(strategy_id);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    exit_code INTEGER,
+    tokens_used INTEGER DEFAULT 0,
+    artifacts_produced TEXT,
+    notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_role ON sessions(role);
+CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
+
+CREATE TABLE IF NOT EXISTS promotion_rules (
+    rule_id TEXT PRIMARY KEY,
+    from_stage TEXT NOT NULL,
+    to_stage TEXT NOT NULL,
+    min_oos_sharpe REAL,
+    min_walk_forward_sharpe REAL,
+    max_correlation_to_book REAL,
+    min_paper_days INTEGER,
+    min_paper_sharpe REAL,
+    max_live_paper_sharpe_gap REAL,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS paper_fills (
+    fill_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_id TEXT NOT NULL REFERENCES strategies(strategy_id),
+    instrument TEXT NOT NULL,
+    side TEXT NOT NULL,
+    size REAL NOT NULL,
+    fill_price REAL NOT NULL,
+    filled_at TEXT NOT NULL,
+    pnl_contribution_usd REAL
+);
+CREATE INDEX IF NOT EXISTS idx_paper_fills_strategy ON paper_fills(strategy_id);
+"""
+
+
+DEFAULT_PROMOTION_RULES = [
+    {
+        "rule_id": "bt_to_paper",
+        "from_stage": "backtested",
+        "to_stage": "paper_trading",
+        "min_oos_sharpe": 0.8,
+        "min_walk_forward_sharpe": 0.6,
+        "max_correlation_to_book": 0.7,
+    },
+    {
+        "rule_id": "paper_to_livesim",
+        "from_stage": "paper_trading",
+        "to_stage": "live_simulated",
+        "min_paper_days": 14,
+        "min_paper_sharpe": 0.8,
+        "max_live_paper_sharpe_gap": 0.5,
+    },
+    {
+        "rule_id": "livesim_to_pending",
+        "from_stage": "live_simulated",
+        "to_stage": "live_pending_signoff",
+        "min_paper_days": 30,
+        "min_paper_sharpe": 1.0,
+    },
+]
+
+
+def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(SCHEMA)
+    if seed_rules:
+        for rule in DEFAULT_PROMOTION_RULES:
+            cols = ", ".join(rule.keys())
+            placeholders = ", ".join("?" for _ in rule)
+            conn.execute(
+                f"INSERT OR IGNORE INTO promotion_rules ({cols}) VALUES ({placeholders})",
+                tuple(rule.values()),
+            )
+    conn.commit()
+    conn.close()
+
+    # Bridge columns: idempotent ALTER TABLE.
+    # Imported here to avoid a circular import at module load time.
+    from .flint_bridge import apply_flint_migrations
+    apply_flint_migrations(path)
+
+
+@contextmanager
+def ledger(path: Path | None = None):
+    # Resolve LEDGER_PATH at CALL TIME (not function-definition time) so that
+    # monkeypatched `orchestrator.ledger.LEDGER_PATH` actually redirects writes.
+    # The old `path: Path = LEDGER_PATH` captured the module-level value at def
+    # time, letting pytest fixtures leak into the real ledger.
+    if path is None:
+        import sys as _sys
+        path = _sys.modules[__name__].LEDGER_PATH
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    init_ledger()
+    print(f"Ledger initialized at {LEDGER_PATH}")
