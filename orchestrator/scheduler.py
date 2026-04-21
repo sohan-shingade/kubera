@@ -435,7 +435,8 @@ def real_run_tech(
 
     with ledger() as conn:
         rows = conn.execute(
-            "SELECT signal_id, artifact_path FROM signals WHERE status = 'approved' LIMIT ?",
+            "SELECT signal_id, artifact_path, strategy_py_path FROM signals "
+            "WHERE status = 'approved' LIMIT ?",
             (max_signals_per_tick,),
         ).fetchall()
 
@@ -456,9 +457,39 @@ def real_run_tech(
                 "risk_profile": {"max_position_pct_nav": 0.02},  # POC default
             }
 
-            # 1. Generate strategy code
+            # 1. Resolve strategy code.
+            # Phase A-2 (2026-04-21): if the researcher submitted a Flint
+            # Strategy class directly (signals.strategy_py_path populated),
+            # use that — it's the researcher's intent verbatim, not a
+            # template approximation. Re-validate the AST defensively in case
+            # the file was tampered with between review and tech.
+            # If no strategy_py_path (legacy template-path signal), fall back
+            # to bridge.generate_strategy_code. Legacy path will be removed
+            # in A-4 once direct-code proves stable.
             strat_dir = FIRM_ROOT / "strategies" / strat_id
-            strat_path = flint_bridge.generate_strategy_code(merged_artifact, strat_dir)
+            strat_dir.mkdir(parents=True, exist_ok=True)
+            strategy_py_path_raw = row["strategy_py_path"] if "strategy_py_path" in row.keys() else None
+            via_direct_code = False
+            if strategy_py_path_raw and Path(strategy_py_path_raw).exists():
+                try:
+                    from flint.strategy.loader import validate_strategy_code
+                    code = Path(strategy_py_path_raw).read_text()
+                    vresult = validate_strategy_code(code)
+                except Exception as e:
+                    vresult = {"valid": False, "error": f"revalidation raised: {e}"}
+                if not vresult.get("valid"):
+                    # Tampered or newly-invalid code. Leave signal at 'approved'
+                    # (reviewer can re-examine) and surface a clear failure.
+                    log(f"real_run_tech: code_tampered for {sig_id}: {vresult.get('error')}")
+                    failed.append({"signal_id": sig_id, "reason": f"strategy.py revalidation failed: {vresult.get('error')}"})
+                    continue
+                strat_path = strat_dir / "strategy.py"
+                strat_path.write_text(code)
+                via_direct_code = True
+                log(f"real_run_tech: using researcher-submitted strategy.py for {sig_id}")
+            else:
+                strat_path = flint_bridge.generate_strategy_code(merged_artifact, strat_dir)
+                log(f"real_run_tech: using template-generated strategy for {sig_id} (legacy path)")
 
             # 2. Derive backtest window
             if bt_window_override is not None:

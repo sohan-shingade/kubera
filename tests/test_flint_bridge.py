@@ -572,6 +572,153 @@ def test_real_run_tech_skips_paper_below_promotion_threshold(tmp_path: Path, mon
     assert abs(row["oos_sharpe"] - 0.3) < 1e-9
 
 
+def test_real_run_tech_uses_direct_code_when_present(tmp_path: Path, monkeypatch) -> None:
+    """Phase A-2 (2026-04-21): when a signal's strategy_py_path column is
+    populated and the file exists + passes AST validation, real_run_tech
+    copies that file into firm/strategies/<strat_id>/strategy.py and does
+    NOT call bridge.generate_strategy_code.
+
+    Proves the researcher's intent (their Strategy class) is what runs in
+    backtest, not a template approximation.
+    """
+    import importlib
+    import sqlite3
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+    (firm_root / "strategies").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    init_ledger(ledger_path)
+
+    # Seed the researcher + an approved signal with a direct-code strategy.py.
+    from orchestrator import register_agent
+    register_agent("researcher_direct_a2", role="researcher", daily_signal_quota=10)
+
+    direct_strategy_py = '''
+from typing import List, Optional
+from flint.strategy.base import Strategy
+from flint.models import Candle, Signal
+
+
+class DirectA2Marker(Strategy):
+    """This class name is the marker we check for in the filed strategy.py."""
+
+    def __init__(self):
+        pass
+
+    @property
+    def name(self) -> str:
+        return "DirectA2Marker"
+
+    def reset(self) -> None:
+        pass
+
+    def on_candle(self, candle: Candle, history: List[Candle], ctx: Optional[object] = None) -> Signal:
+        return Signal.HOLD
+'''
+
+    # Write signal directly to ledger (skip submit_signal here — we're
+    # testing real_run_tech's reading of strategy_py_path, not the full
+    # submission-validation path which is covered elsewhere).
+    sig_id = "sig_a2_direct0"
+    sig_dir = firm_root / "signals" / sig_id
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    strategy_py_path = sig_dir / "strategy.py"
+    strategy_py_path.write_text(direct_strategy_py)
+    signal_json_path = sig_dir / "signal.json"
+    signal_json_path.write_text(_json_dumps_minimal_signal(sig_id, "researcher_direct_a2"))
+
+    conn = sqlite3.connect(ledger_path)
+    conn.execute(
+        "INSERT INTO signals (signal_id, researcher_id, created_at, asset_class, "
+        "artifact_path, status, strategy_py_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sig_id, "researcher_direct_a2", "2026-04-21T00:00:00Z", "crypto_perps",
+         str(signal_json_path), "approved", str(strategy_py_path)),
+    )
+    conn.commit()
+    conn.close()
+
+    # Stub run_backtest (we're not testing backtest; we're testing path selection)
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_backtest",
+        lambda path, config: {
+            "oos_sharpe": 0.5,  # below threshold → start_paper is skipped (separate test covers that)
+            "walk_forward_sharpe": None,
+            "max_drawdown_pct": -3.0, "turnover_annualized": 20.0,
+            "total_return_pct": 4.0, "trades_count": 8,
+            "correlation_to_live_book": None,
+            "oos_period": {"start": "2025-10-01", "end": "2026-04-15"},
+            "transaction_costs_bps": 5.0, "slippage_model": "FillPipeline",
+            "raw_flint_output_path": str(path) + ".raw",
+        },
+    )
+    # Stub generate_strategy_code to BLOW UP — if it's called, the test fails.
+    def _fail_generate(*a, **k):
+        raise AssertionError(
+            "bridge.generate_strategy_code was called but a direct-code strategy.py "
+            "was present — Phase A-2 contract violated"
+        )
+    monkeypatch.setattr("orchestrator.flint_bridge.generate_strategy_code", _fail_generate)
+
+    from orchestrator.scheduler import real_run_tech
+    result = real_run_tech(
+        store_path=str(tmp_path / "unused.duckdb"),
+        bt_window_override=("2025-10-01", "2026-04-15"),
+    )
+
+    assert len(result["produced"]) == 1, f"expected 1 produced, got {result}"
+    strat_id = result["produced"][0]
+    # Filed strategy.py is the researcher's — verify by content
+    filed = firm_root / "strategies" / strat_id / "strategy.py"
+    assert filed.exists()
+    assert "DirectA2Marker" in filed.read_text()
+
+
+def _json_dumps_minimal_signal(sig_id: str, researcher_id: str) -> str:
+    """Produce a minimal signal.json compatible with the Phase 2 schema."""
+    import json as _j
+    from datetime import datetime, timezone, timedelta
+    old_end = (datetime.now(tz=timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%d")
+    return _j.dumps({
+        "signal_id": sig_id, "researcher_id": researcher_id, "created_at": "2026-04-21T00:00:00Z",
+        "asset_class": "crypto_perps",
+        "universe": {"specification": "SOL-PERP on Hyperliquid",
+                      "instrument_count_estimate": 1, "liquidity_filter": "n/a"},
+        "economic_hypothesis": {
+            "claim": "direct-code A-2 test marker",
+            "mechanism": "test only — mechanism placeholder that is at least two hundred characters "
+                         "long so the schema's character floor passes. "
+                         "Market makers warehouse inventory for a while, then unwind. That's the idea. Stop reading.",
+            "why_persists": "test only — thirty-char stickiness rationale here",
+            "expected_capacity_usd": 100000, "expected_half_life_days": 60,
+        },
+        "signal_construction": {
+            "formula": "HOLD always — test marker only",
+            "lookback_window": "24h", "rebalance_frequency": "event_driven",
+            "signal_direction": "long_short", "transformations": [],
+        },
+        "data_requirements": {"sources": ["Pyth"], "history_required": "1y",
+                              "point_in_time": True, "survivorship_bias_handled": True},
+        "preliminary_stats": {"in_sample_sharpe": 0.0, "out_of_sample_sharpe": 0.0,
+                              "observations": 60,
+                              "sample_period": {"start": "2023-04-01", "end": old_end},
+                              "max_drawdown_pct": 0, "turnover_annualized": 0,
+                              "regime_stability_notes": ""},
+        "prior_art_check": {"related_signals_tried": 0, "academic_references": [],
+                            "correlation_to_existing_book_estimate": 0},
+        "cost_budget": {"tokens_used": 0, "compute_seconds": 0},
+    })
+
+
 def test_mock_and_real_ticks_set_is_mock_flag(tmp_path: Path, monkeypatch) -> None:
     """RUNBOOK §9.3 fix: paper_fills.is_mock must be 1 for mock random-walk rows
     and 0 for real Flint-polled rows. Without this, dashboards mix fake P&L with
