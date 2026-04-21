@@ -1021,29 +1021,31 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                 #     backtest — preliminary stats without fees are worthless)
                 #   - sanity-check via the bridge before submitting
                 prompt = (
-                    f"Act as {researcher['agent_id']} following .claude/agents/researcher.md "
-                    f"and firm/research_agenda.md. Generate exactly ONE signal and submit it.\n\n"
-                    f"REQUIRED first steps:\n"
-                    f"1. Read firm/research_agenda.md — it lists 11 open-scope theme areas. "
-                    f"Pick ONE theme that has not been the subject of any strategy in the last 5 "
-                    f"ledger submissions. Query the ledger via `sqlite3 firm/ledger.db \"SELECT "
-                    f"category, COUNT(*) FROM rejections GROUP BY category\"` and `SELECT signal_id, "
-                    f"status FROM signals ORDER BY created_at DESC LIMIT 10`. If the last 5 "
-                    f"submissions are ALL funding variants, PICK A DIFFERENT THEME this session.\n"
-                    f"2. Write your hypothesis + formula. Pre-register your variant count BEFORE "
-                    f"touching data.\n"
-                    f"3. Follow researcher.md §Step 4 methodology: SAME data source as the bridge "
-                    f"(data/flint.duckdb), net-of-5bp-taker fees, no cherry-picked windows. Your "
-                    f"preliminary stats must be reproducible — Tech will re-backtest via the bridge, "
-                    f"and if the gap > 0.3 Sharpe your signal is effectively wasted.\n"
-                    f"4. OPTIONAL but STRONGLY ENCOURAGED: run Step 4.5 sanity-check (dry-run the "
-                    f"bridge yourself before submitting). Catches template-mismatch and fee-blind "
-                    f"errors that otherwise burn a full Tech tick.\n"
-                    f"5. Submit via `kub` CLI.\n\n"
-                    f"Quality bar: a submission that claims OOS 1.4 but backtests to -0.05 is worse "
-                    f"than a submission that claims OOS 0.8 and backtests to 0.8. Honest mediocrity > "
-                    f"dishonest brilliance. If your net-of-fees Sharpe is <0.5 after honest analysis, "
-                    f"don't submit; go pick a different idea."
+                    f"Act as {researcher['agent_id']} following .claude/agents/researcher_flint.md "
+                    f"and firm/research_agenda.md. Generate exactly ONE submission.\n\n"
+                    f"YOUR OUTPUT IS THREE FILES under firm/signals/<sig_id>/:\n"
+                    f"  1. signal.json          — hypothesis + preliminary stats\n"
+                    f"  2. strategy.py          — a Flint Strategy class (real code, not pseudocode)\n"
+                    f"  3. prelim_backtest.json — what the bridge produces when YOU run it on strategy.py\n\n"
+                    f"REQUIRED steps (per researcher_flint.md):\n"
+                    f"1. Read firm/research_agenda.md + query recent ledger rejections. Pick a theme "
+                    f"   not covered by the last 5 submissions. DIVERSIFY away from funding-carry if "
+                    f"   it dominates the recent queue.\n"
+                    f"2. Pre-register your variant count and OOS window BEFORE touching data.\n"
+                    f"3. Write strategy.py — a real Flint Strategy subclass. Only whitelisted imports "
+                    f"   (flint, numpy, math, statistics, collections, dataclasses, typing, enum, abc, "
+                    f"   functools, itertools, operator).\n"
+                    f"4. Sanity-check by running YOUR strategy.py through "
+                    f"   `orchestrator.flint_bridge.run_backtest(...)`. Save the full result dict to "
+                    f"   prelim_backtest.json. That IS your preliminary stats — populate signal.json "
+                    f"   from these numbers. If bridge reports 0 trades or OOS < 0.3 net-of-fees, "
+                    f"   DON'T SUBMIT — go rethink.\n"
+                    f"5. Submit via `kub signal submit --signal-json ... --strategy-py ... --prelim-backtest ...`.\n\n"
+                    f"THE REPRODUCIBILITY GATE: reviewer will re-run strategy.py via the same bridge. "
+                    f"If their result differs from yours by > 0.3 Sharpe, you are auto-rejected "
+                    f"(category: prelim_not_reproducible). Do the sanity-check in step 4.\n\n"
+                    f"Honest mediocrity > dishonest brilliance. A submission claiming OOS 0.7 that "
+                    f"reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0."
                 )
                 sid = start_session("researcher", prompt)
                 rc, out = run_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=40)
@@ -1059,13 +1061,29 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     "SELECT agent_id FROM agents WHERE role = 'qsd' AND active = 1 LIMIT 1"
                 ).fetchone()
             if qsd:
+                # Phase A-3 (2026-04-21): QSD agents now act as "reviewer_flint" —
+                # merged qsd + qt responsibilities. They read signal.json AND
+                # strategy.py AND prelim_backtest.json per submission, and run
+                # the prelim-reproducibility gate by re-invoking run_backtest
+                # on the researcher's code. See .claude/agents/reviewer_flint.md.
+                # Agent ledger-role stays 'qsd' until A-4 (renaming migration);
+                # the prompt does the role switch.
                 prompt = (
-                    # Caveman activation — see researcher dispatch above for rationale.
-                    "Terse like caveman. Technical substance exact. Only fluff die. "
-                    f"Act as {qsd['agent_id']} following .claude/agents/qsd.md. "
-                    f"Process every signal in under_review. Reject most; approve only defensible ones. "
-                    f"Your reasoning paragraph must still contain substance (mechanism citation, "
-                    f"variant count, OOS consideration) but drop articles, filler, pleasantries."
+                    f"Act as reviewer on the Flint desk — follow "
+                    f".claude/agents/reviewer_flint.md exactly. Process every signal in "
+                    f"under_review on the Flint desk.\n\n"
+                    f"Your four gates (apply in order, fail-fast):\n"
+                    f"  A. Economic hypothesis rigor (mechanism names frictions + participants)\n"
+                    f"  B. PRELIM REPRODUCIBILITY — re-run strategy.py via orchestrator.flint_bridge."
+                    f"     run_backtest; if your re-run differs from the claimed oos_sharpe by > 0.3, "
+                    f"     reject category=prelim_not_reproducible. DO NOT SKIP THIS GATE — it is the "
+                    f"     single most valuable filter we have.\n"
+                    f"  C. Implementation faithfulness (code in strategy.py implements the stated mechanic)\n"
+                    f"  D. Methodology hygiene (multiple-testing, IS-OOS gap, fees, correlation-to-book)\n\n"
+                    f"Target approval rate 15-20%. Include code_quality_score (1-5) on every approval. "
+                    f"Rejection reasoning must cite specific numbers, not vibes.\n\n"
+                    f"Session ID for bookkeeping: agent {qsd['agent_id']} (role 'qsd' in ledger; "
+                    f"functioning as reviewer_flint per A-3)."
                 )
                 sid = start_session("qsd", prompt)
                 rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=30)

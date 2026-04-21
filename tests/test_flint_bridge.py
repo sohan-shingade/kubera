@@ -911,25 +911,24 @@ def test_recover_crashed_sessions_on_startup(tmp_path: Path, monkeypatch) -> Non
         assert "crash" in (crashed[3] or "").lower(), f"crashed session notes must mention crash: {crashed[3]!r}"
 
 
-def test_caveman_activation_on_qsd_only(_tmp_path: Path | None = None) -> None:
-    """Caveman compression stays on QSD (terse reasoning paragraphs, good).
-    Researcher got it removed — their job is to propose innovative hypotheses;
-    compressing their chain-of-thought hurts ideation more than it saves tokens.
-    User mandate: 'let the researchers be free; don't worry about tokens'.
+def test_no_caveman_compression_after_phase_a3(_tmp_path: Path | None = None) -> None:
+    """Phase A-3 (2026-04-21) merged qsd+qt into reviewer_flint, whose job now
+    includes RE-RUNNING the researcher's strategy.py and writing reasoning that
+    cites specific numbers (claimed vs reproduced Sharpe, variant count diff,
+    fee-adjusted return, etc). That reasoning needs structure, not terseness.
+    Caveman was a Phase 3 token-economy hack; direct-code submissions are
+    substance-heavy enough that compression hurts more than it saves.
+
+    Invariant: no 'Terse like caveman' in the scheduler prompts post-A-3.
+    Earlier test (test_caveman_activation_on_qsd_only) required exactly one;
+    superseded here.
     """
     from pathlib import Path as _P
     src = _P("orchestrator/scheduler.py").read_text()
-
-    # Exactly one caveman activation line — on the QSD prompt, not researcher.
-    assert src.count("Terse like caveman") == 1, \
-        f"expected exactly 1 caveman activation (QSD only); got {src.count('Terse like caveman')}"
-
-    # Researcher does NOT have caveman. Block bounded by 'researcher.md' and
-    # the next run_claude_headless call.
-    researcher_block_start = src.index("researcher.md")
-    researcher_block_end = src.index("run_claude_headless", researcher_block_start)
-    assert "Terse like caveman" not in src[researcher_block_start:researcher_block_end], \
-        "researcher prompt must NOT include caveman (researchers need freedom to ideate)"
+    assert src.count("Terse like caveman") == 0, (
+        f"caveman compression resurfaced in scheduler.py ({src.count('Terse like caveman')} hits). "
+        f"Researchers and reviewers both need space for full reasoning post-A-3."
+    )
 
 
 def test_parse_claude_tokens_from_json(_tmp_path: Path | None = None) -> None:
