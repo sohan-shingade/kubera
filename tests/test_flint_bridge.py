@@ -62,6 +62,249 @@ def test_migration_is_idempotent(tmp_path: Path) -> None:
     assert "last_paper_poll_ts" in cols
 
 
+def test_phase_a1_migration_adds_direct_code_columns(tmp_path: Path) -> None:
+    """Phase A-1 (2026-04-21): signals table must gain `strategy_py_path` and
+    `prelim_backtest_path` so researchers can submit a Flint Strategy class
+    directly alongside signal.json. Migration must be idempotent."""
+    from orchestrator.ledger import apply_phase_a1_migration
+    db = _bare_ledger(tmp_path)
+
+    # Pre-condition: columns absent
+    pre_cols = _columns(db, "signals")
+    assert "strategy_py_path" not in pre_cols
+    assert "prelim_backtest_path" not in pre_cols
+
+    apply_phase_a1_migration(db)
+    post_cols = _columns(db, "signals")
+    assert "strategy_py_path" in post_cols
+    assert "prelim_backtest_path" in post_cols
+
+    # Idempotent: second call must not raise
+    apply_phase_a1_migration(db)
+
+
+def test_submit_signal_with_direct_strategy_py(tmp_path: Path, monkeypatch) -> None:
+    """Phase A-1: submit_signal accepts strategy_py_content + prelim_backtest_result.
+    When provided, strategy.py is AST-validated, saved under the signal dir,
+    and the signals.strategy_py_path column is populated. Same for prelim."""
+    import importlib
+    import sqlite3
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    from orchestrator import register_agent, submit_signal
+
+    init_ledger(ledger_path)
+    register_agent("researcher_direct", role="researcher", daily_signal_quota=10)
+
+    # A valid Flint Strategy class — matches the researcher-facing idiom
+    valid_strategy_py = """
+from typing import List, Optional
+from flint.strategy.base import Strategy
+from flint.models import Candle, Signal
+
+
+class DirectSubmittedMomentum(Strategy):
+    def __init__(self, lookback: int = 24, threshold: float = 0.05):
+        self.lookback = lookback
+        self.threshold = threshold
+
+    @property
+    def name(self) -> str:
+        return f"DirectSubmittedMomentum({self.lookback},{self.threshold})"
+
+    def reset(self) -> None:
+        pass
+
+    def on_candle(self, candle: Candle, history: List[Candle], ctx: Optional[object] = None) -> Signal:
+        if len(history) < self.lookback:
+            return Signal.HOLD
+        past = history[-self.lookback].close
+        if past <= 0:
+            return Signal.HOLD
+        roc = (candle.close - past) / past
+        if roc > self.threshold:
+            return Signal.BUY
+        if roc < -self.threshold:
+            return Signal.SELL
+        return Signal.HOLD
+"""
+    prelim = {
+        "oos_sharpe": 0.95,
+        "walk_forward_sharpe": None,
+        "max_drawdown_pct": -7.5,
+        "turnover_annualized": 38.0,
+        "total_return_pct": 14.2,
+        "trades_count": 22,
+        "correlation_to_live_book": None,
+        "oos_period": {"start": "2025-11-01", "end": "2026-01-15"},
+        "transaction_costs_bps": 5.0,
+        "slippage_model": "FillPipeline",
+        "raw_flint_output_path": "",
+        "fee_model": "5bp_taker",
+    }
+
+    from datetime import datetime, timezone, timedelta
+    old_end = (datetime.now(tz=timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%d")
+    signal = {
+        "researcher_id": "researcher_direct",
+        "asset_class": "crypto_perps",
+        "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1,
+                      "liquidity_filter": "24h volume > $50M"},
+        "economic_hypothesis": {
+            "claim": "Persistent positive momentum on SOL-PERP after liquidation cascades. "
+                     "Overnight MM inventory saturation drives predictable continuation during the "
+                     "US overlap. Retail directional commitment is the slow-moving counterparty.",
+            "mechanism": "When perpetual funding and bar-level drift agree on direction, market "
+                         "makers warehouse inventory at discrete thresholds that they later unwind "
+                         "during the US session. The 24h lookback captures the full cycle; threshold "
+                         "of 5% filters noise.",
+            "why_persists": "Retail positioning is sticky on Hyperliquid; arb capacity bounded by "
+                            "orderbook depth.",
+            "expected_capacity_usd": 2_000_000, "expected_half_life_days": 90,
+        },
+        "signal_construction": {
+            "formula": "mom_24h_t > 0.05 → BUY; mom_24h_t < -0.05 → SELL (log return over 24h lookback)",
+            "lookback_window": "24h", "rebalance_frequency": "event_driven",
+            "signal_direction": "long_short", "transformations": ["24h log return"],
+        },
+        "data_requirements": {"sources": ["Pyth", "Hyperliquid"], "history_required": "1y",
+                              "point_in_time": True, "survivorship_bias_handled": True},
+        "preliminary_stats": {"in_sample_sharpe": 1.3, "out_of_sample_sharpe": 0.95,
+                              "observations": 720,
+                              "sample_period": {"start": "2023-04-01", "end": old_end},
+                              "max_drawdown_pct": -0.075, "turnover_annualized": 38.0,
+                              "regime_stability_notes": "stable across regimes"},
+        "prior_art_check": {"related_signals_tried": 4, "academic_references": ["internal"],
+                            "correlation_to_existing_book_estimate": 0.1},
+        "cost_budget": {"tokens_used": 22000, "compute_seconds": 85},
+    }
+
+    accepted, sig_id, failures = submit_signal(
+        signal,
+        strategy_py_content=valid_strategy_py,
+        prelim_backtest_result=prelim,
+    )
+    assert accepted, f"submission failed: {failures}"
+
+    # Signal row populated with both new paths
+    conn = sqlite3.connect(ledger_path)
+    row = conn.execute(
+        "SELECT strategy_py_path, prelim_backtest_path, status FROM signals WHERE signal_id=?",
+        (sig_id,),
+    ).fetchone()
+    conn.close()
+    assert row is not None
+    strat_py, prelim_path, status = row
+    assert strat_py is not None
+    assert prelim_path is not None
+    assert status == "under_review", f"status={status} (expected under_review after successful submission)"
+    # Files exist on disk
+    assert (firm_root / "signals" / sig_id / "strategy.py").read_text().strip().startswith("from typing")
+    import json as _json
+    prelim_on_disk = _json.loads((firm_root / "signals" / sig_id / "prelim_backtest.json").read_text())
+    assert prelim_on_disk["oos_sharpe"] == 0.95
+
+
+def test_submit_signal_rejects_invalid_strategy_py(tmp_path: Path, monkeypatch) -> None:
+    """Phase A-1: strategy_py_content that fails Flint's AST validator must
+    auto-reject the submission at the orchestrator boundary — no ledger row
+    at under_review, a rejection row with a clear category."""
+    import importlib
+    import sqlite3
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    from orchestrator import register_agent, submit_signal
+
+    init_ledger(ledger_path)
+    register_agent("researcher_bad_code", role="researcher", daily_signal_quota=10)
+
+    # Imports `os` — NOT whitelisted by Flint's loader
+    invalid_strategy_py = """
+import os   # rejected — not in the allowlist
+from flint.strategy.base import Strategy
+from flint.models import Candle, Signal
+
+class BadImports(Strategy):
+    @property
+    def name(self) -> str:
+        return "BadImports"
+    def reset(self) -> None:
+        pass
+    def on_candle(self, candle, history, ctx=None):
+        return Signal.HOLD
+"""
+    signal = {
+        "researcher_id": "researcher_bad_code",
+        "asset_class": "crypto_perps",
+        "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1,
+                      "liquidity_filter": "n/a"},
+        "economic_hypothesis": {
+            "claim": "Dummy for validation test.",
+            "mechanism": "n/a",
+            "why_persists": "n/a",
+            "expected_capacity_usd": 100, "expected_half_life_days": 30,
+        },
+        "signal_construction": {
+            "formula": "n/a", "lookback_window": "24h",
+            "rebalance_frequency": "event_driven", "signal_direction": "long_short",
+            "transformations": [],
+        },
+        "data_requirements": {"sources": ["Pyth"], "history_required": "1y",
+                              "point_in_time": True, "survivorship_bias_handled": True},
+        "preliminary_stats": {"in_sample_sharpe": 0, "out_of_sample_sharpe": 0,
+                              "observations": 60,
+                              "sample_period": {"start": "2023-04-01", "end": "2024-01-01"},
+                              "max_drawdown_pct": 0, "turnover_annualized": 0,
+                              "regime_stability_notes": ""},
+        "prior_art_check": {"related_signals_tried": 0, "academic_references": [],
+                            "correlation_to_existing_book_estimate": 0},
+        "cost_budget": {"tokens_used": 0, "compute_seconds": 0},
+    }
+
+    accepted, sig_id, failures = submit_signal(signal, strategy_py_content=invalid_strategy_py)
+    assert accepted is False
+    assert len(failures) == 1
+
+    # Ledger: signal is rejected; no strategy.py file on disk; ledger path columns NULL
+    conn = sqlite3.connect(ledger_path)
+    row = conn.execute(
+        "SELECT status, strategy_py_path FROM signals WHERE signal_id=?", (sig_id,)
+    ).fetchone()
+    rej = conn.execute(
+        "SELECT category, reasoning FROM rejections WHERE target_id=?", (sig_id,)
+    ).fetchone()
+    conn.close()
+
+    assert row[0] == "rejected"
+    assert row[1] is None, "invalid strategy.py should not have been saved to disk"
+    assert rej is not None
+    assert "AST validation" in rej[1] or "allowlist" in rej[1].lower() or "whitelist" in rej[1].lower()
+    # File was NOT saved
+    assert not (firm_root / "signals" / sig_id / "strategy.py").exists()
+
+
 def test_migration_adds_is_mock_column(tmp_path: Path) -> None:
     """RUNBOOK §9.3 fix: paper_fills.is_mock distinguishes mock random-walk
     fills from real Flint-polled fills so dashboards can filter cleanly."""

@@ -127,10 +127,33 @@ def check_signal_quota(researcher_id: str) -> None:
 
 
 # ---------- Signal submission ----------
-def submit_signal(signal: dict) -> tuple[bool, str, list[ValidationResult]]:
+def submit_signal(
+    signal: dict,
+    strategy_py_content: str | None = None,
+    prelim_backtest_result: dict | None = None,
+) -> tuple[bool, str, list[ValidationResult]]:
     """
     Researcher submits a signal. Runs mechanical validation immediately.
     Returns (accepted_for_qsd_review, signal_id, failures).
+
+    Phase A-1 (2026-04-21) extends the signature with two optional kwargs:
+
+      strategy_py_content    — the full text of a Flint Strategy class. If
+                               provided, it's AST-validated via Flint's loader
+                               and saved to firm/signals/<sig_id>/strategy.py.
+                               The `signals.strategy_py_path` column is
+                               populated so downstream tech + reviewer can
+                               read it. Invalid code auto-rejects the signal.
+
+      prelim_backtest_result — a dict output of bridge.run_backtest that the
+                               researcher ran on their own strategy before
+                               submitting (reproducibility proof). Saved to
+                               firm/signals/<sig_id>/prelim_backtest.json and
+                               referenced via `signals.prelim_backtest_path`.
+
+    Legacy callers that pass only `signal` keep working — both new kwargs
+    default to None and the downstream dispatch falls back to the template
+    bridge. This is the additive path; A-4 removes the legacy branch.
 
     If mechanical validation fails, the signal is auto-rejected without
     QSD involvement — this is intentional; QSD time is too expensive for
@@ -148,19 +171,47 @@ def submit_signal(signal: dict) -> tuple[bool, str, list[ValidationResult]]:
 
     check_signal_quota(researcher_id)
 
-    # Write artifact
+    # Write artifacts
     signal_dir = FIRM_ROOT / "signals" / signal_id
     signal_dir.mkdir(parents=True, exist_ok=True)
     artifact_path = signal_dir / "signal.json"
     with open(artifact_path, "w") as f:
         json.dump(signal, f, indent=2)
 
+    # Phase A-1: optional direct-code artifacts. Validate BEFORE the ledger
+    # row lands so a tampered/invalid strategy.py is caught at the submission
+    # boundary and surfaces as a clean structural rejection, not as a ledger
+    # row with a dangling path.
+    strategy_py_path: str | None = None
+    prelim_backtest_path: str | None = None
+    direct_code_validation_error: str | None = None
+
+    if strategy_py_content is not None:
+        try:
+            # Import here to avoid a hard-import-time dep on Flint.
+            from flint.strategy.loader import validate_strategy_code
+            result = validate_strategy_code(strategy_py_content)
+        except Exception as e:
+            result = {"valid": False, "error": f"validator raised: {e}"}
+        if not result.get("valid"):
+            direct_code_validation_error = result.get("error", "unknown validation failure")
+        else:
+            strategy_py_path = str(signal_dir / "strategy.py")
+            with open(strategy_py_path, "w") as f:
+                f.write(strategy_py_content)
+
+    if prelim_backtest_result is not None and strategy_py_path is not None:
+        prelim_backtest_path = str(signal_dir / "prelim_backtest.json")
+        with open(prelim_backtest_path, "w") as f:
+            json.dump(prelim_backtest_result, f, indent=2, default=str)
+
     # Ledger entry
     with ledger() as conn:
         conn.execute(
             """INSERT INTO signals
-               (signal_id, researcher_id, created_at, asset_class, artifact_path, status, tokens_used)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (signal_id, researcher_id, created_at, asset_class, artifact_path, status, tokens_used,
+                strategy_py_path, prelim_backtest_path)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 signal_id,
                 researcher_id,
@@ -169,6 +220,8 @@ def submit_signal(signal: dict) -> tuple[bool, str, list[ValidationResult]]:
                 str(artifact_path),
                 "submitted",
                 signal.get("cost_budget", {}).get("tokens_used", 0),
+                strategy_py_path,
+                prelim_backtest_path,
             ),
         )
         conn.execute(
@@ -176,6 +229,29 @@ def submit_signal(signal: dict) -> tuple[bool, str, list[ValidationResult]]:
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             ("signal", signal_id, None, "submitted", researcher_id, _now(), "Initial submission"),
         )
+
+    # Phase A-1: if caller offered direct-code but it failed AST validation,
+    # reject immediately with a clear category. Researcher sees this in their
+    # next session's rejection context.
+    if direct_code_validation_error is not None:
+        reject_signal(
+            signal_id=signal_id,
+            rejected_by="orchestrator_validator",
+            stage="submission_structural",
+            category="other",
+            reasoning=(
+                f"strategy_py failed Flint AST validation: {direct_code_validation_error}. "
+                f"Only imports from the Flint whitelist (flint, numpy, math, statistics, collections, "
+                f"dataclasses, typing, enum, abc, functools, itertools, operator) are allowed."
+            ),
+            suggested_fix="Review flint.strategy.loader.validate_strategy_code restrictions and resubmit.",
+        )
+        return False, signal_id, [ValidationResult(
+            passed=False,
+            category="other",
+            message=direct_code_validation_error,
+            suggested_fix="Review Flint loader restrictions.",
+        )]
 
     # Mechanical validation — run now, don't wait for QSD
     passed, failures = validate_signal_structure(signal)

@@ -191,6 +191,29 @@ DEFAULT_PROMOTION_RULES = [
 ]
 
 
+def apply_phase_a1_migration(path: Path) -> None:
+    """Phase A-1 (2026-04-21): direct-code submission columns.
+
+    Adds two columns to `signals`:
+      strategy_py_path       TEXT — path to researcher-submitted Flint Strategy class
+      prelim_backtest_path   TEXT — path to researcher's own pre-submission backtest result JSON
+
+    Idempotent. Called from init_ledger and safe to re-run.
+
+    See docs/architecture/05-migration.md (Phase A step 1) for context.
+    """
+    conn = sqlite3.connect(path)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(signals)")}
+        if "strategy_py_path" not in cols:
+            conn.execute("ALTER TABLE signals ADD COLUMN strategy_py_path TEXT")
+        if "prelim_backtest_path" not in cols:
+            conn.execute("ALTER TABLE signals ADD COLUMN prelim_backtest_path TEXT")
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
@@ -207,10 +230,11 @@ def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     conn.commit()
     conn.close()
 
-    # Bridge columns: idempotent ALTER TABLE.
-    # Imported here to avoid a circular import at module load time.
+    # Idempotent post-schema migrations. Order matters within each migration;
+    # between migrations, order is independent.
     from .flint_bridge import apply_flint_migrations
     apply_flint_migrations(path)
+    apply_phase_a1_migration(path)
 
 
 @contextmanager
