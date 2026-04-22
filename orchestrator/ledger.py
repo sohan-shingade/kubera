@@ -191,6 +191,27 @@ DEFAULT_PROMOTION_RULES = [
 ]
 
 
+def apply_strategy_name_migration(path: Path) -> None:
+    """Adds `strategies.strategy_name TEXT` so Tech can persist the
+    Strategy class's `.name` property at file time. Idempotent.
+
+    User-facing rationale (2026-04-22): the dashboard's strategies table
+    used to show only the opaque strategy_id (e.g. strat_8dba0a115f8f).
+    Researchers picked meaningful class names (CapitulationFade,
+    SolSystemicCapitulationFadeStrategy) but those weren't surfaced.
+    With this column, the dashboard can render `name (id)` instead of
+    `id` alone.
+    """
+    conn = sqlite3.connect(path)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(strategies)")}
+        if "strategy_name" not in cols:
+            conn.execute("ALTER TABLE strategies ADD COLUMN strategy_name TEXT")
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def apply_phase_a1_migration(path: Path) -> None:
     """Phase A-1 (2026-04-21): direct-code submission columns.
 
@@ -235,6 +256,7 @@ def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     from .flint_bridge import apply_flint_migrations
     apply_flint_migrations(path)
     apply_phase_a1_migration(path)
+    apply_strategy_name_migration(path)
 
 
 @contextmanager

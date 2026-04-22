@@ -104,6 +104,114 @@ def test_migration_is_idempotent(tmp_path: Path) -> None:
     assert "last_paper_poll_ts" in cols
 
 
+def test_strategies_table_has_strategy_name_column(tmp_path: Path) -> None:
+    """User feedback (2026-04-22): 'for all future strats add a meaningful
+    name to it'. Tech now persists the Strategy class's `name` property
+    into a new `strategies.strategy_name TEXT` column. Migration must be
+    idempotent (existing rows stay None; columnable to fill backwards
+    later by re-loading the filed strategy.py)."""
+    from orchestrator.ledger import apply_strategy_name_migration
+    db = _bare_ledger(tmp_path)
+    pre = _columns(db, "strategies")
+    assert "strategy_name" not in pre
+    apply_strategy_name_migration(db)
+    post = _columns(db, "strategies")
+    assert "strategy_name" in post
+    # Idempotent
+    apply_strategy_name_migration(db)
+
+
+def test_real_run_tech_persists_strategy_name(tmp_path: Path, monkeypatch) -> None:
+    """real_run_tech now instantiates the researcher's Strategy class via
+    Flint's loader and writes .name into strategies.strategy_name. The
+    dashboard renders this name (e.g. 'CapitulationFade') alongside the
+    opaque strategy_id."""
+    import importlib
+    import sqlite3
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+    (firm_root / "strategies").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    init_ledger(ledger_path)
+
+    from orchestrator import register_agent
+    register_agent("researcher_named", role="researcher", daily_signal_quota=10)
+
+    # Direct-code submission with a Strategy class whose .name returns
+    # something distinctive we can grep for.
+    sig_id = "sig_named_test01"
+    sig_dir = firm_root / "signals" / sig_id
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    strategy_py = '''
+from typing import List, Optional
+from flint.strategy.base import Strategy
+from flint.models import Candle, Signal
+
+
+class FooBarBaz(Strategy):
+    @property
+    def name(self) -> str:
+        return "FooBarBaz-Distinctive-2026"
+    def reset(self) -> None: pass
+    def on_candle(self, candle, history, ctx=None):
+        return Signal.HOLD
+'''
+    strategy_py_path = sig_dir / "strategy.py"
+    strategy_py_path.write_text(strategy_py)
+    signal_json_path = sig_dir / "signal.json"
+    signal_json_path.write_text(_json_dumps_minimal_signal(sig_id, "researcher_named"))
+
+    conn = sqlite3.connect(ledger_path)
+    conn.execute(
+        "INSERT INTO signals (signal_id, researcher_id, created_at, asset_class, "
+        "artifact_path, status, strategy_py_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sig_id, "researcher_named", "2026-04-22T00:00:00Z", "crypto_perps",
+         str(signal_json_path), "approved", str(strategy_py_path)),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_backtest",
+        lambda path, config: {
+            "oos_sharpe": 0.5, "walk_forward_sharpe": None,
+            "max_drawdown_pct": -3.0, "turnover_annualized": 30.0,
+            "total_return_pct": 5.0, "trades_count": 12,
+            "correlation_to_live_book": None,
+            "oos_period": {"start": "2025-10-01", "end": "2026-04-15"},
+            "transaction_costs_bps": 5.0, "slippage_model": "FillPipeline",
+            "raw_flint_output_path": str(path) + ".raw",
+        },
+    )
+
+    from orchestrator.scheduler import real_run_tech
+    result = real_run_tech(
+        store_path=str(tmp_path / "unused.duckdb"),
+        bt_window_override=("2025-10-01", "2026-04-15"),
+    )
+    assert len(result["produced"]) == 1
+    strat_id = result["produced"][0]
+
+    conn = sqlite3.connect(ledger_path)
+    row = conn.execute(
+        "SELECT strategy_name FROM strategies WHERE strategy_id = ?", (strat_id,)
+    ).fetchone()
+    conn.close()
+    assert row is not None
+    assert row[0] == "FooBarBaz-Distinctive-2026", \
+        f"strategy_name should be 'FooBarBaz-Distinctive-2026' (the .name property), got {row[0]!r}"
+
+
 def test_phase_a1_migration_adds_direct_code_columns(tmp_path: Path) -> None:
     """Phase A-1 (2026-04-21): signals table must gain `strategy_py_path` and
     `prelim_backtest_path` so researchers can submit a Flint Strategy class

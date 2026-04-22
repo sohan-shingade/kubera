@@ -79,7 +79,7 @@ def api_state():
             for r in conn.execute(
                 """SELECT strategy_id, parent_signal_id, stage, oos_sharpe, walk_forward_sharpe,
                           correlation_to_book, paper_pnl_usd, paper_sharpe, paper_days_completed,
-                          stage_entered_at, human_signed_off_by
+                          stage_entered_at, human_signed_off_by, strategy_name, venue_paper_id
                    FROM strategies ORDER BY
                    CASE stage
                      WHEN 'live_real' THEN 1
@@ -90,6 +90,26 @@ def api_state():
                      WHEN 'paused' THEN 6
                      WHEN 'killed' THEN 7
                    END, created_at DESC"""
+            )
+        ]
+        # Phase A polish (2026-04-22): all signals (not just by status counts).
+        # Powers the new Signals pane in the dashboard.
+        signals_list = [
+            dict(r)
+            for r in conn.execute(
+                """SELECT signal_id, researcher_id, asset_class, status, created_at,
+                          strategy_py_path, prelim_backtest_path
+                   FROM signals
+                   ORDER BY
+                     CASE status
+                       WHEN 'under_review' THEN 1
+                       WHEN 'approved'     THEN 2
+                       WHEN 'in_implementation' THEN 3
+                       WHEN 'submitted'    THEN 4
+                       WHEN 'rejected'     THEN 5
+                     END,
+                     created_at DESC
+                   LIMIT 50"""
             )
         ]
         pending_signoff = [s for s in strategies if s["stage"] == "live_pending_signoff"]
@@ -107,6 +127,7 @@ def api_state():
         "rejections_by_category": rejections_by_category,
         "agents": agents,
         "strategies": strategies,
+        "signals": signals_list,
         "pending_signoff": pending_signoff,
         "throughput_1h": throughput,
         "now": datetime.utcnow().isoformat() + "Z",
@@ -273,6 +294,63 @@ def api_strategy_detail(strategy_id):
     return jsonify(result)
 
 
+@app.route("/api/signal/<signal_id>")
+def api_signal_detail(signal_id):
+    """Per-signal breakdown — mirror of /api/strategy/<id> but for the
+    signal side (researcher's full hypothesis, prelim, all transitions,
+    and any rejection reasons). Used by the Signals panel's Detail button.
+
+    Note: a signal may NOT have a strategies row (rejected signals don't,
+    nor do under_review or approved signals before Tech runs). We surface
+    whatever exists."""
+    from pathlib import Path as _P
+    with ledger() as conn:
+        sig_row = conn.execute(
+            "SELECT * FROM signals WHERE signal_id = ?", (signal_id,)
+        ).fetchone()
+        if not sig_row:
+            return jsonify({"error": "signal not found"}), 404
+        signal = dict(sig_row)
+        # Any strategies derived from this signal (could be 0 or more)
+        strat_rows = conn.execute(
+            "SELECT strategy_id, stage, oos_sharpe, strategy_name, created_at "
+            "FROM strategies WHERE parent_signal_id = ? ORDER BY created_at",
+            (signal_id,),
+        ).fetchall()
+        tr_rows = conn.execute(
+            "SELECT entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning "
+            "FROM transitions WHERE entity_id = ? ORDER BY occurred_at",
+            (signal_id,),
+        ).fetchall()
+        rej_rows = conn.execute(
+            "SELECT target_id, target_type, rejected_by, rejected_at, stage, category, reasoning "
+            "FROM rejections WHERE target_id = ? ORDER BY rejected_at",
+            (signal_id,),
+        ).fetchall()
+
+    result = {
+        "signal": signal,
+        "signal_json": None, "strategy_py": None, "prelim_backtest": None,
+        "strategies": [dict(r) for r in strat_rows],
+        "transitions": [dict(r) for r in tr_rows],
+        "rejections": [dict(r) for r in rej_rows],
+    }
+    sig_json_path = _P(signal["artifact_path"]) if signal.get("artifact_path") else None
+    if sig_json_path and sig_json_path.exists():
+        try:
+            result["signal_json"] = json.loads(sig_json_path.read_text())
+        except Exception as e:
+            result["signal_json_error"] = str(e)
+    if signal.get("strategy_py_path") and _P(signal["strategy_py_path"]).exists():
+        result["strategy_py"] = _P(signal["strategy_py_path"]).read_text()
+    if signal.get("prelim_backtest_path") and _P(signal["prelim_backtest_path"]).exists():
+        try:
+            result["prelim_backtest"] = json.loads(_P(signal["prelim_backtest_path"]).read_text())
+        except Exception as e:
+            result["prelim_backtest_error"] = str(e)
+    return jsonify(result)
+
+
 @app.route("/api/human-approve-live", methods=["POST"])
 def api_human_approve():
     """The one mutation: promote a live_pending_signoff strategy to live_real."""
@@ -433,7 +511,32 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="panel">
     <h2>Strategies</h2>
     <table id="strategies-table">
-      <thead><tr><th>ID</th><th>Stage</th><th>OOS</th><th>Paper Sharpe</th><th>Paper PnL</th><th>Days</th><th></th><th></th></tr></thead>
+      <thead><tr>
+        <th>Name</th>
+        <th>Stage</th>
+        <th>Status</th>
+        <th>OOS</th>
+        <th>Paper Sharpe</th>
+        <th>PnL</th>
+        <th>Days</th>
+        <th></th>
+        <th></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>Signals</h2>
+    <table id="signals-table">
+      <thead><tr>
+        <th>ID</th>
+        <th>Researcher</th>
+        <th>Status</th>
+        <th>Direct-code</th>
+        <th>Created</th>
+        <th></th>
+      </tr></thead>
       <tbody></tbody>
     </table>
   </div>
@@ -492,6 +595,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <button class="btn-cancel" onclick="closeStrategyDetail()">Close</button>
     </div>
     <div id="strategy-detail-body" style="margin-top: 16px;">
+      <div class="muted">Loading…</div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="signal-detail-modal">
+  <div class="modal-content wide">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <h2 style="margin: 0;">Signal breakdown</h2>
+      <button class="btn-cancel" onclick="closeSignalDetail()">Close</button>
+    </div>
+    <div id="signal-detail-body" style="margin-top: 16px;">
       <div class="muted">Loading…</div>
     </div>
   </div>
@@ -563,20 +678,50 @@ async function refresh() {
     const actionCol = s.stage === 'live_pending_signoff'
       ? `<button onclick="openModal('${s.strategy_id}')">Approve live</button>`
       : '';
-    const oos = s.oos_sharpe ? s.oos_sharpe.toFixed(2) : '—';
-    const paperSharpe = s.paper_sharpe ? s.paper_sharpe.toFixed(2) : '—';
-    const pnl = s.paper_pnl_usd ? `$${s.paper_pnl_usd.toFixed(0)}` : '—';
+    const oos = s.oos_sharpe != null ? s.oos_sharpe.toFixed(2) : '—';
+    const paperSharpe = s.paper_sharpe != null ? s.paper_sharpe.toFixed(2) : '—';
+    const pnl = s.paper_pnl_usd != null ? `$${s.paper_pnl_usd.toFixed(0)}` : '—';
     const days = s.paper_days_completed || 0;
+    // Display name: prefer the Strategy class's .name (post 2026-04-22),
+    // fall back to id-prefix for legacy rows where strategy_name is NULL.
+    const displayName = s.strategy_name
+      ? `<span title="${_esc(s.strategy_id)}">${_esc(s.strategy_name)}</span>`
+      : `<span class="mono muted">${_esc(s.strategy_id.slice(0, 14))}</span>`;
+    // Derived status — more descriptive than the stage label alone
+    const statusText = _strategyStatusText(s);
     stratsBody.insertAdjacentHTML('beforeend', `
       <tr>
-        <td class="mono">${s.strategy_id.slice(0, 14)}</td>
+        <td>${displayName}</td>
         <td><span class="pill ${stageClass}">${s.stage.replace(/_/g, ' ')}</span></td>
+        <td class="muted" style="font-size: 11px;">${_esc(statusText)}</td>
         <td>${oos}</td>
         <td>${paperSharpe}</td>
         <td>${pnl}</td>
         <td>${days}</td>
         <td><button class="btn-detail" onclick="openStrategyDetail('${s.strategy_id}')">Detail</button></td>
         <td>${actionCol}</td>
+      </tr>
+    `);
+  }
+
+  // Signals table
+  const sigsBody = document.querySelector('#signals-table tbody');
+  sigsBody.innerHTML = '';
+  for (const sig of (state.signals || [])) {
+    const created = sig.created_at ? new Date(sig.created_at).toLocaleString() : '—';
+    const directCode = sig.strategy_py_path ? '<span class="approve">✓</span>' : '<span class="muted">—</span>';
+    let statusPillClass = 'pill-bt';
+    if (sig.status === 'approved' || sig.status === 'in_implementation') statusPillClass = 'pill-paper';
+    else if (sig.status === 'rejected') statusPillClass = 'pill-killed';
+    else if (sig.status === 'under_review') statusPillClass = 'pill-livesim';
+    sigsBody.insertAdjacentHTML('beforeend', `
+      <tr>
+        <td class="mono">${_esc(sig.signal_id.slice(0, 14))}</td>
+        <td class="muted">${_esc(sig.researcher_id || '')}</td>
+        <td><span class="pill ${statusPillClass}">${_esc(sig.status.replace(/_/g, ' '))}</span></td>
+        <td style="text-align: center;">${directCode}</td>
+        <td class="muted" style="font-size: 11px;">${_esc(created)}</td>
+        <td><button class="btn-detail" onclick="openSignalDetail('${sig.signal_id}')">Detail</button></td>
       </tr>
     `);
   }
@@ -788,6 +933,27 @@ function _esc(s) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// Derived status text — more descriptive than the stage label alone.
+// Reflects WHY the strategy is in its current stage, not just where it is.
+function _strategyStatusText(s) {
+  const stage = s.stage;
+  const oos = s.oos_sharpe;
+  const PAPER_GATE = 0.8;  // mirrors promotion_rules.bt_to_paper.min_oos_sharpe default
+  if (stage === 'backtested') {
+    if (oos == null) return 'no metrics yet';
+    if (oos < PAPER_GATE) return `below paper gate (oos ${oos.toFixed(2)} < ${PAPER_GATE})`;
+    if (s.venue_paper_id) return 'paper session started; awaiting promoter';
+    return 'awaiting paper start';
+  }
+  if (stage === 'paper_trading') return `paper running (${s.paper_days_completed || 0}d)`;
+  if (stage === 'live_simulated') return `live-sim running (${s.paper_days_completed || 0}d)`;
+  if (stage === 'live_pending_signoff') return 'awaiting CIO signoff';
+  if (stage === 'live_real') return s.human_signed_off_by ? `live, approved by ${s.human_signed_off_by}` : 'live';
+  if (stage === 'paused') return 'paused (operator or decay rule)';
+  if (stage === 'killed') return 'killed (kill switch tripped)';
+  return stage;
+}
+
 async function openStrategyDetail(strategyId) {
   const modal = document.getElementById('strategy-detail-modal');
   const body = document.getElementById('strategy-detail-body');
@@ -984,6 +1150,146 @@ function closeStrategyDetail() {
 // Click on backdrop closes the strategy modal
 document.getElementById('strategy-detail-modal').addEventListener('click', (e) => {
   if (e.target.id === 'strategy-detail-modal') closeStrategyDetail();
+});
+
+async function openSignalDetail(signalId) {
+  const modal = document.getElementById('signal-detail-modal');
+  const body = document.getElementById('signal-detail-body');
+  body.innerHTML = '<div class="muted">Loading…</div>';
+  modal.classList.add('open');
+  try {
+    const data = await fetch(`/api/signal/${signalId}`).then(r => r.json());
+    if (data.error) {
+      body.innerHTML = `<div class="reject">Error: ${_esc(data.error)}</div>`;
+      return;
+    }
+    const sig = data.signal || {};
+    const sj = data.signal_json || {};
+    const eh = sj.economic_hypothesis || {};
+    const sc = sj.signal_construction || {};
+    const ps = sj.preliminary_stats || {};
+    const pa = sj.prior_art_check || {};
+    const dr = sj.data_requirements || {};
+    const u = sj.universe || {};
+    const pb = data.prelim_backtest || {};
+
+    let html = '';
+
+    // Header — signal id, status, researcher, derived strategy ids
+    html += `<div class="detail-section">
+      <div class="mono" style="font-size: 14px;">${_esc(signalId)}</div>
+      <div class="muted" style="margin-top: 4px;">
+        Status <span class="mono">${_esc(sig.status)}</span>
+        ${sig.researcher_id ? ` · researcher <span class="mono">${_esc(sig.researcher_id)}</span>` : ''}
+        ${sig.created_at ? ` · created ${_esc(new Date(sig.created_at).toLocaleString())}` : ''}
+      </div>
+      ${data.strategies && data.strategies.length ? `
+        <div class="muted" style="margin-top: 4px;">
+          Derived strategy(ies):
+          ${data.strategies.map(st => `
+            <span class="mono" style="margin-right: 8px;">
+              ${_esc(st.strategy_name || st.strategy_id.slice(0, 14))}
+              <span class="muted">(${_esc(st.stage)}, oos ${st.oos_sharpe != null ? st.oos_sharpe.toFixed(2) : '—'})</span>
+            </span>`).join('')}
+        </div>` : ''}
+    </div>`;
+
+    // Hypothesis sections (same as strategy detail)
+    if (eh.claim || eh.mechanism) {
+      html += `<div class="detail-section"><h3>The hypothesis</h3>`;
+      if (eh.claim) html += `<p><strong>Claim.</strong> ${_esc(eh.claim)}</p>`;
+      if (eh.mechanism) html += `<p><strong>Mechanism.</strong> ${_esc(eh.mechanism)}</p>`;
+      if (eh.why_persists) html += `<p><strong>Why it persists.</strong> ${_esc(eh.why_persists)}</p>`;
+      if (eh.expected_capacity_usd) {
+        html += `<p>
+          <span class="stat">Capacity <strong>$${(eh.expected_capacity_usd / 1e6).toFixed(2)}M</strong></span>
+          ${eh.expected_half_life_days ? `<span class="stat">Half-life <strong>${eh.expected_half_life_days}d</strong></span>` : ''}
+        </p>`;
+      }
+      html += `</div>`;
+    }
+    if (u.specification) {
+      html += `<div class="detail-section"><h3>Universe</h3><p>${_esc(u.specification)}</p></div>`;
+    }
+    if (sc.formula) {
+      html += `<div class="detail-section"><h3>Signal construction</h3>
+        <div class="code-block">${_esc(sc.formula)}</div></div>`;
+    }
+    if (pb.oos_sharpe != null || ps.in_sample_sharpe != null) {
+      html += `<div class="detail-section"><h3>Researcher's preliminary stats</h3><p>`;
+      if (ps.in_sample_sharpe != null) html += `<span class="stat">IS Sharpe <strong>${ps.in_sample_sharpe.toFixed(3)}</strong></span>`;
+      if (ps.out_of_sample_sharpe != null) html += `<span class="stat">Reported OOS <strong>${ps.out_of_sample_sharpe.toFixed(3)}</strong></span>`;
+      if (pb.oos_sharpe != null) html += `<span class="stat">Bridge OOS (rf-adj) <strong>${pb.oos_sharpe.toFixed(3)}</strong></span>`;
+      if (pb.oos_sharpe_gross != null) html += `<span class="stat">Bridge IR (rf=0) <strong>${pb.oos_sharpe_gross.toFixed(3)}</strong></span>`;
+      if (pb.trades_count != null) html += `<span class="stat">Trades <strong>${pb.trades_count}</strong></span>`;
+      if (pb.turnover_annualized != null) html += `<span class="stat">Turnover/yr <strong>${pb.turnover_annualized.toFixed(1)}×</strong></span>`;
+      html += `</p></div>`;
+    }
+    if (pa.related_signals_tried != null) {
+      html += `<div class="detail-section"><h3>Prior art</h3>
+        <p><span class="stat">Variants tried <strong>${pa.related_signals_tried}</strong></span></p></div>`;
+    }
+    if (dr.sources && dr.sources.length) {
+      html += `<div class="detail-section"><h3>Data sources</h3>
+        <p style="font-size: 11px; color: #aaa;">${dr.sources.map(_esc).join(' · ')}</p></div>`;
+    }
+
+    // Lifecycle (signal-side transitions only — strategy detail covers the strategy ones)
+    const transitions = data.transitions || [];
+    if (transitions.length) {
+      html += `<div class="detail-section"><h3>Lifecycle (${transitions.length} step${transitions.length === 1 ? '' : 's'})</h3>
+        <table style="width: 100%; font-size: 11px;"><tbody>`;
+      for (const t of transitions) {
+        const when = new Date(t.occurred_at).toLocaleString();
+        let arrowClass = '';
+        if (t.to_status === 'rejected') arrowClass = 'reject';
+        else if (t.to_status === 'approved') arrowClass = 'approve';
+        const fromStatus = t.from_status || '∅';
+        html += `<tr>
+          <td style="padding: 4px 6px; color: #aaa; white-space: nowrap;" class="mono">${_esc(when)}</td>
+          <td style="padding: 4px 6px;"><span class="${arrowClass}">${_esc(fromStatus)} → ${_esc(t.to_status)}</span></td>
+          <td style="padding: 4px 6px;" class="muted mono">${_esc(t.actor)}</td>
+        </tr>`;
+        if (t.reasoning) {
+          html += `<tr><td colspan="3" style="padding: 0 6px 6px; color: #888; font-size: 11px; line-height: 1.4;">↳ ${_esc(t.reasoning).slice(0, 600)}${(t.reasoning || '').length > 600 ? '…' : ''}</td></tr>`;
+        }
+      }
+      html += `</tbody></table></div>`;
+    }
+
+    const rejections = data.rejections || [];
+    if (rejections.length) {
+      html += `<div class="detail-section"><h3>Rejections (${rejections.length})</h3>`;
+      for (const r of rejections) {
+        const when = new Date(r.rejected_at).toLocaleString();
+        html += `<div style="padding: 8px 0; border-bottom: 1px solid #2a2a2a;">
+          <div>
+            <span class="pill" style="background: #3a0a0a; color: #f87171;">${_esc(r.category)}</span>
+            <span class="muted mono" style="margin-left: 8px; font-size: 11px;">${_esc(when)}</span>
+            <span class="muted" style="margin-left: 8px; font-size: 11px;">by ${_esc(r.rejected_by)}</span>
+          </div>
+          <p style="margin: 6px 0 0; font-size: 11px; color: #d0d0d0; line-height: 1.5;">${_esc(r.reasoning)}</p>
+        </div>`;
+      }
+      html += `</div>`;
+    }
+
+    if (data.strategy_py) {
+      html += `<div class="detail-section"><h3>strategy.py (researcher's submission)</h3>
+        <div class="code-block">${_esc(data.strategy_py)}</div></div>`;
+    }
+
+    body.innerHTML = html;
+  } catch (e) {
+    body.innerHTML = `<div class="reject">Error loading detail: ${_esc(e.message)}</div>`;
+  }
+}
+
+function closeSignalDetail() {
+  document.getElementById('signal-detail-modal').classList.remove('open');
+}
+document.getElementById('signal-detail-modal').addEventListener('click', (e) => {
+  if (e.target.id === 'signal-detail-modal') closeSignalDetail();
 });
 
 refresh();

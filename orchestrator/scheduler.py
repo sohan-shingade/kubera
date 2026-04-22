@@ -524,6 +524,22 @@ def real_run_tech(
             strat_path.write_text(code)
             log(f"real_run_tech: using researcher-submitted strategy.py for {sig_id}")
 
+            # Phase A polish (2026-04-22): pull the Strategy class's `.name`
+            # property so the dashboard can render a human-readable label
+            # alongside the opaque strategy_id. Falls back to None if the
+            # loader can't construct the class with no args (which is fine —
+            # the strategies row's strategy_name column is nullable).
+            strategy_name: Optional[str] = None
+            try:
+                from flint.strategy.loader import load_user_strategy
+                _strat_inst = load_user_strategy(code)
+                if _strat_inst is not None and hasattr(_strat_inst, "name"):
+                    raw_name = _strat_inst.name
+                    if isinstance(raw_name, str) and raw_name.strip():
+                        strategy_name = raw_name.strip()[:128]
+            except Exception as _e:
+                log(f"real_run_tech: could not extract strategy_name for {sig_id}: {_e}")
+
             # 2. Derive backtest window
             if bt_window_override is not None:
                 bt_start, bt_end = bt_window_override
@@ -637,13 +653,13 @@ def real_run_tech(
                     """INSERT INTO strategies
                        (strategy_id, parent_signal_id, created_at, artifact_path, stage,
                         oos_sharpe, walk_forward_sharpe, correlation_to_book,
-                        venue_paper_id, stage_entered_at)
-                       VALUES (?, ?, ?, ?, 'backtested', ?, ?, ?, ?, ?)""",
+                        venue_paper_id, stage_entered_at, strategy_name)
+                       VALUES (?, ?, ?, ?, 'backtested', ?, ?, ?, ?, ?, ?)""",
                     (strat_id, sig_id, _now(), str(strat_dir / "strategy.json"),
                      bt["oos_sharpe"],
                      bt["walk_forward_sharpe"] if bt["walk_forward_sharpe"] is not None else bt["oos_sharpe"] * 0.5,
                      bt["correlation_to_live_book"],
-                     venue_paper_id, _now()),
+                     venue_paper_id, _now(), strategy_name),
                 )
                 conn.execute(
                     """INSERT INTO transitions (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
