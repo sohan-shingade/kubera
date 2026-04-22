@@ -48,14 +48,71 @@ Open the Flint store and look at the data. Use pandas, numpy, whatever. Stay ins
 
 ```python
 from flint.store import FlintStore
-store = FlintStore("data/flint.duckdb")
-# SOL-PERP hourly candles
+store = FlintStore("data/flint.duckdb")  # opens read-only-ish; safe alongside flint serve
 sol = store.query_candles("SOL-PERP", 3600, start_ts, end_ts)
-# Funding
-funding = store.query_venue_funding("hyperliquid", "SOL-PERP", start_ts, end_ts)
+hl_fund = store.query_venue_funding("hyperliquid", "SOL-PERP", start_ts, end_ts)
+okx_fund = store.query_venue_funding("okx", "SOL-PERP", start_ts, end_ts)
 ```
 
-Markets pre-cached: SOL-PERP, BTC-PERP, ETH-PERP (hourly candles + hourly Hyperliquid funding, 2023-11 → today). Any other market/source: flag as `data_requirements.sources` gap, the operator may pre-seed.
+#### EXACT DATA INVENTORY (verified 2026-04-22)
+
+**Candles (Pyth-priced perps):**
+
+| Market | Resolution | Rows | Window |
+|---|---|---|---|
+| BTC-PERP | hourly (3600s) | 21,576 | 2023-11-01 → 2026-04-17 |
+| BTC-PERP | daily (86400s) | 899 | 2023-11-01 → 2026-04-17 |
+| ETH-PERP | hourly | 21,576 | 2023-11-01 → 2026-04-17 |
+| ETH-PERP | daily | 899 | 2023-11-01 → 2026-04-17 |
+| SOL-PERP | hourly | 21,576 | 2023-11-01 → 2026-04-17 |
+| SOL-PERP | daily | 899 | 2023-11-01 → 2026-04-17 |
+
+**Funding (per venue, per market):**
+
+| Venue | Market | Cadence | Rows | Window |
+|---|---|---|---|---|
+| hyperliquid | BTC-PERP | hourly | 21,575 | 2023-11-01 → 2026-04-17 |
+| hyperliquid | ETH-PERP | hourly | 21,575 | 2023-11-01 → 2026-04-17 |
+| hyperliquid | SOL-PERP | hourly | 21,575 | 2023-11-01 → 2026-04-17 |
+| **okx** | BTC-PERP | 8h | **273** | **2026-01-21 → 2026-04-22** |
+| **okx** | ETH-PERP | 8h | **273** | **2026-01-21 → 2026-04-22** |
+| **okx** | SOL-PERP | 8h | **273** | **2026-01-21 → 2026-04-22** |
+
+OKX gives you ~3 months of cross-venue spread vs Hyperliquid. **NOT enough for a strategy with the standard 90-day OOS-gap rule** — but ENOUGH for a strategy whose IS is the most-recent ~30 days and OOS is the last ~30 days. Use it as a feasibility study; flag it explicitly in `regime_stability_notes` that the OOS span is short.
+
+**Cross-venue spread API inside a Strategy class:**
+
+```python
+def on_candle(self, candle, history, ctx=None):
+    # Returns dict: {"hyperliquid": [(ts, rate), ...], "okx": [(ts, rate), ...]}
+    by_venue = ctx.get_funding_by_venue(market="BTC-PERP", lookback=24)
+    if "okx" not in by_venue or "hyperliquid" not in by_venue:
+        return Signal.HOLD
+    hl = by_venue["hyperliquid"]   # hourly, 24 obs
+    okx = by_venue["okx"]          # 8h cadence, ~3 obs in last 24h
+    # Align timestamps (HL at every hour, OKX at 0/8/16 UTC), compute spread, etc.
+```
+
+#### TABLES THAT EXIST BUT ARE EMPTY (don't query — 0 rows)
+
+`liquidations`, `open_interest`, `orderbook_snapshots`, `oracle_prices`,
+`jupiter_borrow_rates`, `pool_snapshots`, `tick_snapshots`, `token_unlocks`,
+`whale_transfers`, `dex_volume`. If your hypothesis NEEDS one of these,
+flag the gap in `data_requirements.sources` and pick a different research
+direction for THIS submission — operator may pre-seed for next round.
+
+#### NOT YET DOWNLOADED (provider exists in Flint, data isn't in store)
+
+- **Binance funding** — provider works, but US geo-blocks (HTTP 451). Needs proxy or non-US operator.
+- **Bybit funding** — provider has a symbol-mapping bug; returns 0 rows for our markets. Fix needed in the provider.
+- **Drift funding/OI** — Drift exchange offline post-exploit; provider can't fetch.
+- **Spot prices for basis trades** — Pyth's `Crypto.BTC/USD` is shared between BTC-PERP and BTC spot, so Pyth-vs-Pyth basis = 0. A real spot feed (Binance spot, Coinbase) would be needed.
+
+If your idea needs any of these, flag in `data_requirements.sources` with a specific provider name and stop work on this submission — it'd be wasted.
+
+#### Other markets / instruments
+
+The Pyth provider supports SOL, BTC, ETH, DOGE, AVAX, LINK, ARB, SUI, XRP, OP, INJ, TIA, SEI, WIF, JUP, RENDER, BNB, BONK, DRIFT, PYTH (~20 perps). Only SOL/BTC/ETH are pre-cached. Adding more is a ~30s download per market — propose in your `data_requirements` and the operator can run `python scripts/download_sol_perp_pyth.py BTC-PERP DOGE-PERP ARB-PERP` etc.
 
 ### 4. Write the Strategy class
 
