@@ -114,7 +114,7 @@ If the code does something subtle that's equivalent to the hypothesis, that's fi
 
 #### Gate D — Methodology hygiene + deployment density
 
-- **Multiple testing**: if `prior_art_check.related_signals_tried > 20` and IS Sharpe < 2.0, fail Bonferroni. Category: `multiple_testing_unadjusted_significant`.
+- **Multiple testing — TIGHTER (2026-04-22)**: if `prior_art_check.related_signals_tried > 10`, the Bonferroni-adjusted t-statistic threshold becomes punitive. Required raw IS Sharpe to clear: roughly `1.96 + 0.5 × log10(N/10)` (so for N=20: ~2.1; for N=50: ~2.3; for N=100: ~2.5). If `IS_sharpe < required_threshold`, reject `multiple_testing_unadjusted_significant`. Researcher prompts now CAP variants at 10 — anything above 10 is honest-but-pre-empted noise-fitting.
 - **IS-OOS gap**: if `IS - OOS > 1.0` and researcher didn't explain regime stability, fail. Category: `overfitting_suspected`.
 - **Transaction cost realism**: if `turnover_annualized × 2 × 0.0005 ≥ claimed annual return`, fees kill the edge. Category: `transaction_costs_kill_edge`.
 - **Correlation to live book**: if `correlation_to_existing_book_estimate > 0.7`, duplicate. Category: `duplicate_of_live`.

@@ -153,8 +153,9 @@ The orchestrator validates the strategy.py AST; invalid code rejects immediately
 
 - **Your `signal.json.preliminary_stats.out_of_sample_sharpe` must match `prelim_backtest.json.oos_sharpe` within 0.1.** Bigger gap = cherry-picking.
 - **Your `sample_period.end` must be ≥ 90 days before today.** Shorter and the bridge's own OOS window becomes meaningless.
-- **Your `prior_art_check.related_signals_tried` is an honest integer.** If you tested 40 parameter variants, say 40 — not 3. Multiple-testing gates fire on dishonesty.
-- **The strategy class `name` property must be stable**. It's used for logging. Don't include timestamps.
+- **MAX 10 PRE-REGISTERED VARIANTS.** (2026-04-22) Researchers have been submitting 24 / 47 / 108 / 728 variant counts and getting auto-rejected by the multiple-testing gate. This represents 43% of all rejections. **Pre-register your variant set BEFORE touching data**, cap at 10, and respect Bonferroni: at α=0.05 the per-test threshold becomes α/n. With n=10 you need each variant to clear t-stat ≈ 2.81 (vs 1.96 for a single test). If you want to test more variants, you need correspondingly higher IS Sharpe — and at that point you're probably hill-climbing on noise. **Don't.** Pick a tight hypothesis, test it on a few sensible parameter values, accept the answer.
+- **Your `prior_art_check.related_signals_tried` is an honest integer.** If you tested 40 parameter variants, say 40 — not 3. Multiple-testing gates fire on dishonesty AND on truthful-but-too-many.
+- **The strategy class `name` property must be stable AND meaningful.** It shows on the CIO dashboard. Format suggestion: `<HypothesisName>(<key_params>)`, e.g., `WeeklyReversal(168h,Mon00UTC)`, `FundingZSpread(BinHL,72h,z2)`, `EthVolGated(rv168,p0.3)`. Avoid generic names like `MyStrategy` or `TestStrat`.
 - **No `os`, `sys`, `subprocess`, `requests`, network, filesystem I/O in `strategy.py`.** Flint's AST validator blocks these. Don't fight it — backtests must be pure.
 - **If your formula doesn't fit what Flint can execute, submit anyway.** The rejection becomes a template-request. Don't dumb your idea down.
 

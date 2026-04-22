@@ -10,8 +10,31 @@
 
 ## Areas ripe for alpha (not exhaustive — suggest your own)
 
-### 1. Cross-venue spreads
-Funding rates diverge across Hyperliquid / Binance / OKX / Bybit / Drift. A perp with +60bp funding on Hyperliquid and +15bp on Binance is a cross-venue carry trade (short HL / long Binance). `flint.providers.funding_rates.{Binance,OKX,Bybit,Gateio,Bitget}FundingProvider` can pull these. Only Hyperliquid is pre-downloaded; propose a hypothesis, flag the data gap.
+### 1. Cross-venue funding spreads — DATA NOW AVAILABLE (2026-04-22)
+
+**Pre-downloaded:**
+- Hyperliquid funding (hourly): SOL/BTC/ETH-PERP from 2023-11-01 → today (~21.5k rows each)
+- **OKX funding (8h cadence): SOL/BTC/ETH-PERP from 2026-01-21 → today (~273 rows each)** ← new
+
+**The hypothesis space:** when Hyperliquid funding diverges materially from OKX funding for the same underlying, basis-desks have an arb opportunity but are capacity-constrained. The transient spread tends to mean-revert as the largest desks (Wintermute/Galaxy/Cumberland) close the position over the funding cycle. Strategy: long-the-low-funding-venue / short-the-high-funding-venue when the absolute spread crosses some threshold.
+
+**Query pattern:**
+```python
+from flint.store import FlintStore
+store = FlintStore("data/flint.duckdb")
+hl  = store.query_venue_funding("hyperliquid", "BTC-PERP", start_ts, end_ts)
+okx = store.query_venue_funding("okx", "BTC-PERP", start_ts, end_ts)
+# Or inside a Strategy class:
+# venue_data = ctx.get_funding_by_venue("BTC-PERP", lookback=72)  # {"hyperliquid": [...], "okx": [...]}
+```
+
+**Caveat on the data span:** OKX history starts 2026-01-21 — only ~3 months. That's enough for short-term cross-venue research but NOT enough for the 90-day OOS gap requirement. Use 2026-01-21 → 2026-01-21+30d as IS, then everything up to today minus 30d as OOS, or wait for more data accumulation.
+
+**Binance + Bybit are NOT yet downloaded:**
+- Binance returns HTTP 451 from US — needs a non-US-resident operator or proxy
+- Bybit symbol mapping is broken in the provider — needs a fix
+
+If your hypothesis really needs BOTH a longer history AND venues other than HL+OKX, flag it in `data_requirements.sources` and the operator may pre-seed.
 
 ### 2. Basis trades (spot vs perp)
 When perp trades at a premium to spot index, the basis is a financing proxy — large-basis periods historically correlate with retail positioning bubbles. `spot_price - perp_mark` is computable from Pyth (for spot) + HL/Drift mark (for perp). Good for regime-detection or outright carry.
