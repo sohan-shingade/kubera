@@ -927,8 +927,12 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
         approved_count = conn.execute(
             "SELECT COUNT(*) as c FROM signals WHERE status = 'approved'"
         ).fetchone()["c"]
-        # Researchers: if queue is thin, generate. Target keeping 3-10 in queue.
-        researcher_needed = under_review_count < 3
+        # Researchers: if queue is thin, generate. Target keeping 6-12 in queue.
+        # Bumped from 3 → 6 (2026-04-22) per user request: "spawn more researchers,
+        # we want a LOT of researchers, most will fail so the more we have the
+        # more likely we are at finding meaningful edge". Reviewer keeps up
+        # because reviewer drains the queue ~10× faster than researchers fill.
+        researcher_needed = under_review_count < 6
 
     if mock:
         if researcher_needed:
