@@ -590,6 +590,41 @@ disown
 
 For scheduled/daemonized runs (Phase 6+), use launchd with `KeepAlive: true` per OPERATORS_GUIDE §4.3.
 
+### 9.13 oos_sharpe was Information Ratio, not true Sharpe — FIXED (2026-04-22)
+
+**Symptom:** A long-biased strategy on a positive-rate environment looked
+better than it was. Specifically `sig_1a2928aa5b57` (long SOL after BTC+SOL
+co-drop) reported OOS Sharpe 0.889 — but a chunk of that came from the
+implicit risk-free yield earned just by being long-exposed during 5%-rates.
+
+**Root cause:** Flint's `_sharpe_ratio` computes `mean(returns) / std(returns) × sqrt(periods/year)`
+which is the **Information Ratio** (assumes risk_free=0). The bridge passed
+this through as `oos_sharpe`. The 0.8 promotion threshold was implicitly
+calibrated to the IR convention, but the published number conflated alpha
+with rate income.
+
+**Fix (orchestrator/flint_bridge.py::run_backtest):** post-Flint-call
+adjustment using the annualized vol that Flint already computes:
+
+```python
+rf_annual = config.get("risk_free_rate_annual", 0.05)  # 3M T-bill default
+rf_adjusted_sharpe = ir - rf_annual / (annualized_vol_pct / 100)
+```
+
+Result dict now exposes BOTH:
+- `oos_sharpe` — rf-adjusted (the new default; auto-promoter uses this)
+- `oos_sharpe_gross` — raw Flint IR (audit trail; reviewer can verify)
+- `risk_free_rate_annual` — the rf used (default 0.05; honored from config)
+
+**Default change:** `oos_sharpe` is now strictly ≤ what it was pre-2026-04-22.
+Promotion thresholds (`min_oos_sharpe = 0.8`) become harder to clear
+without changing them. This is intentional — it forces alpha discrimination
+beyond rate income. If you want pre-fix behavior for an A/B comparison,
+pass `risk_free_rate_annual: 0.0` in the config.
+
+**Test:** `test_run_backtest_subtracts_risk_free_rate` covers default,
+explicit-zero, and explicit-5% cases.
+
 ### 9.12 Paper sessions spun up for sub-threshold backtests — FIXED (2026-04-21)
 
 **Symptom:** In the 2026-04-21 run, two strategies with OOS Sharpe well below the `bt_to_paper` promotion threshold (-0.63 and 0.17 vs min=0.8) were recorded with populated `venue_paper_id` — a paper session had been started on flint serve. The auto-promoter refused to advance them (correctly) so the sessions ran forever with no hope of being promoted, burning flint serve compute on zombies.

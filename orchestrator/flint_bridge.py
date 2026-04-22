@@ -361,6 +361,23 @@ def run_backtest(strategy_path: Path, config: dict) -> dict:
     metrics = compute_metrics(bt_result, initial_capital=initial_capital,
                               periods_per_year=365.25 * 24 * 3600 / resolution_s)
 
+    # Phase A bug-loop (2026-04-22): Flint computes Sharpe with rf=0
+    # (Information Ratio convention). For honest cross-strategy comparison —
+    # especially before promoting to paper / live — we need a rf-adjusted
+    # Sharpe so a strategy that just "earned T-bill yield via long beta"
+    # doesn't look like alpha. Default rf = 5% (3-month US T-bill).
+    # Set risk_free_rate_annual=0.0 in config for the IR-only convention.
+    rf_annual = float(config.get("risk_free_rate_annual", 0.05))
+    raw_ir = float(bt_result.sharpe_ratio)  # Flint's IR (rf=0)
+    ann_vol_pct = float(metrics.annualized_volatility_pct)
+    if ann_vol_pct > 1e-9:
+        # annualized_volatility_pct is in PERCENT; convert to decimal for the math
+        rf_adjusted_sharpe = raw_ir - (rf_annual / (ann_vol_pct / 100.0))
+    else:
+        # Zero-vol portfolio (no trades, or constant equity): rf adjustment
+        # is undefined; report Flint's value (which is 0 in degenerate cases).
+        rf_adjusted_sharpe = raw_ir
+
     # ---- 4. Persist raw Flint output for debugging ----
     raw_output_dir = Path(config.get("raw_output_dir", Path("/tmp") / f"flint_bt_{int(time.time())}"))
     raw_output_dir.mkdir(parents=True, exist_ok=True)
@@ -393,7 +410,12 @@ def run_backtest(strategy_path: Path, config: dict) -> dict:
     period_end = datetime.fromtimestamp(primary_candles[-1].ts, tz=timezone.utc).strftime("%Y-%m-%d")
 
     return {
-        "oos_sharpe": float(bt_result.sharpe_ratio),
+        "oos_sharpe": float(rf_adjusted_sharpe),
+        # Phase A bug-loop: oos_sharpe is now rf-adjusted (default rf=5%).
+        # The original Flint Information Ratio (rf=0) is preserved here so
+        # the reviewer can audit the adjustment without re-running.
+        "oos_sharpe_gross": raw_ir,
+        "risk_free_rate_annual": rf_annual,
         # Walk-forward intentionally None for POC. Computing it requires emitting
         # parameters() on the generated strategy and running run_walk_forward.
         # Promotion rule min_walk_forward_sharpe will need a default tweak or this

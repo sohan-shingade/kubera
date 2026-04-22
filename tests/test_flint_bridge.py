@@ -2028,6 +2028,65 @@ def test_run_backtest_works_with_concurrent_writer(tmp_path: Path) -> None:
             child.wait(timeout=2)
 
 
+def test_run_backtest_subtracts_risk_free_rate(tmp_path: Path) -> None:
+    """Phase A bug-loop (2026-04-22): Flint computes Sharpe with rf=0
+    (Information Ratio convention), which inflates the headline number for
+    any strategy that's net-long-exposed during a positive-rate environment.
+    Bridge must apply rf adjustment so 'oos_sharpe' is a true Sharpe.
+
+    Invariants:
+      1. Default config: rf = 5% annual (3-month US T-bill convention).
+      2. Returned 'oos_sharpe' is rf-adjusted: oos_sharpe = IR - rf/vol.
+      3. Raw IR (rf=0) is preserved in 'oos_sharpe_gross' so reviewer can
+         audit the adjustment if ever needed.
+      4. Setting rf=0 in config restores the IR-only behavior (escape hatch).
+
+    Math: Sharpe = (R_p - R_f) / σ_p. Flint returns IR = R_p / σ_p.
+    Adjustment: Sharpe = IR - R_f / σ_p. Done as a post-hoc subtraction
+    using the annualized-vol Flint already computes.
+    """
+    from flint.store import FlintStore
+    db = tmp_path / "flint.duckdb"
+    store = FlintStore(str(db))
+    store.upsert_candles(_make_synthetic_candles(n=400))
+    store.close()
+
+    strat_path = _write_test_strategy_py(tmp_path)
+    common_config = {
+        "start_date": "2023-11-14", "end_date": "2023-11-30",
+        "initial_capital": 10_000.0, "universe": "SOL-PERP",
+        "store_path": str(db),
+    }
+
+    res_ir = run_backtest(strat_path, {**common_config, "risk_free_rate_annual": 0.0,
+                                         "raw_output_dir": str(tmp_path / "rf0")})
+    res_rf = run_backtest(strat_path, {**common_config, "risk_free_rate_annual": 0.05,
+                                         "raw_output_dir": str(tmp_path / "rf5")})
+
+    # oos_sharpe_gross is the raw Flint IR, identical regardless of rf
+    assert "oos_sharpe_gross" in res_ir
+    assert "oos_sharpe_gross" in res_rf
+    assert abs(res_ir["oos_sharpe_gross"] - res_rf["oos_sharpe_gross"]) < 1e-9
+
+    # rf=0 → no shift
+    assert abs(res_ir["oos_sharpe"] - res_ir["oos_sharpe_gross"]) < 1e-9
+
+    # rf=5% → strictly lower headline (when vol > 0)
+    if abs(res_rf["oos_sharpe_gross"]) > 1e-9 or res_rf.get("trades_count", 0) > 0:
+        assert res_rf["oos_sharpe"] < res_rf["oos_sharpe_gross"], (
+            f"rf-adjusted oos_sharpe ({res_rf['oos_sharpe']:.4f}) must be strictly "
+            f"less than oos_sharpe_gross ({res_rf['oos_sharpe_gross']:.4f}) when rf>0"
+        )
+
+    # Default behavior (no key): rf must default to 0.05.
+    res_default = run_backtest(strat_path, {**common_config,
+                                              "raw_output_dir": str(tmp_path / "rfdef")})
+    assert abs(res_default["oos_sharpe"] - res_rf["oos_sharpe"]) < 1e-9, (
+        "Default rf must be 0.05 — changing here breaks all calibrated promotion "
+        "thresholds. If you change it, update RUNBOOK + this test deliberately."
+    )
+
+
 def test_run_backtest_friendly_error_on_bad_capital(tmp_path: Path) -> None:
     art = _toy_zscore_artifact()
     strat_path = _write_test_strategy_py(tmp_path)
