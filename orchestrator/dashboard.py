@@ -194,6 +194,85 @@ def api_paper_pnl():
     return jsonify([dict(r) for r in rows])
 
 
+@app.route("/api/paper-portfolio")
+def api_paper_portfolio():
+    """Paper portfolio view: per-strategy live equity from flint serve +
+    aggregated portfolio stats. Powers the Paper tab in the dashboard.
+
+    Joins ledger.strategies (stage in paper_trading/live_simulated/live_real
+    AND venue_paper_id IS NOT NULL) with live data from flint serve's
+    /api/v1/paper/sessions endpoint.
+    """
+    import urllib.request
+    import urllib.error
+
+    with ledger() as conn:
+        rows = conn.execute(
+            """SELECT strategy_id, strategy_name, parent_signal_id, stage,
+                      venue_paper_id, oos_sharpe, walk_forward_sharpe,
+                      paper_pnl_usd, paper_sharpe, paper_days_completed,
+                      stage_entered_at
+               FROM strategies
+               WHERE stage IN ('paper_trading','live_simulated','live_real')
+                 AND venue_paper_id IS NOT NULL
+               ORDER BY stage_entered_at DESC"""
+        ).fetchall()
+    strategies = [dict(r) for r in rows]
+
+    # Fetch live state from flint serve. If flint serve is down we still
+    # return ledger data — the live_* fields will be None and the dashboard
+    # renders "—" for them.
+    flint_sessions: dict = {}
+    flint_serve_reachable = False
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8000/api/v1/paper/sessions",
+            headers={"Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            for s in payload.get("sessions", []):
+                sid = s.get("session_id")
+                if sid:
+                    flint_sessions[sid] = s
+            flint_serve_reachable = True
+    except Exception:
+        pass
+
+    portfolio_equity = 0.0
+    portfolio_initial = 0.0
+    portfolio_pnl = 0.0
+    matched = 0
+    for s in strategies:
+        live = flint_sessions.get(s["venue_paper_id"]) or {}
+        s["live_equity"] = live.get("equity")
+        s["live_cash"] = live.get("cash")
+        s["live_initial"] = live.get("initial_capital")
+        s["live_status"] = live.get("status")
+        s["live_market"] = live.get("market")
+        s["live_positions_count"] = len(live.get("positions") or [])
+        s["live_pending_orders"] = live.get("pending_orders")
+        if s["live_equity"] is not None:
+            matched += 1
+            portfolio_equity += float(s["live_equity"])
+            portfolio_initial += float(s.get("live_initial") or 0)
+            portfolio_pnl += float(s["live_equity"]) - float(s.get("live_initial") or 0)
+
+    return jsonify({
+        "strategies": strategies,
+        "portfolio": {
+            "total_equity": portfolio_equity,
+            "total_initial": portfolio_initial,
+            "total_pnl": portfolio_pnl,
+            "total_pnl_pct": (portfolio_pnl / portfolio_initial * 100.0) if portfolio_initial else 0.0,
+            "active_count": len(strategies),
+            "live_matched_count": matched,
+            "flint_serve_reachable": flint_serve_reachable,
+            "now": datetime.utcnow().isoformat() + "Z",
+        },
+    })
+
+
 @app.route("/api/force-tick", methods=["POST"])
 def api_force_tick():
     """Manually fire a scheduler tick. Returns immediately; tick runs async
@@ -490,6 +569,24 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 color: #d0d0d0; overflow-x: auto; max-height: 280px; overflow-y: auto;
                 white-space: pre; }
   .header-actions { display: flex; gap: 12px; align-items: center; }
+  .tabs { display: flex; gap: 4px; margin-left: 24px; }
+  .tab { background: transparent; color: #888; border: 1px solid transparent;
+         padding: 6px 14px; cursor: pointer; font-size: 12px; border-radius: 6px 6px 0 0;
+         border-bottom: 1px solid #222; }
+  .tab:hover { color: #b0b0b0; background: #1a1a1a; }
+  .tab.active { color: #e8e8e8; background: #141414; border-color: #2a2a2a;
+                border-bottom-color: #141414; }
+  .portfolio-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .portfolio-stat { background: #0a0a0a; border: 1px solid #222; border-radius: 6px; padding: 14px; }
+  .portfolio-stat .label { font-size: 10px; color: #888; text-transform: uppercase; letter-spacing: 0.04em; }
+  .portfolio-stat .value { font-size: 22px; font-weight: 500; margin-top: 4px; font-family: "SF Mono", Menlo, monospace; }
+  .pnl-positive { color: #4ade80; }
+  .pnl-negative { color: #f87171; }
+  .pnl-neutral { color: #b0b0b0; }
+  .infra-pill { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 10px;
+                text-transform: uppercase; letter-spacing: 0.04em; }
+  .infra-pill.up { background: #0a3a1a; color: #4ade80; }
+  .infra-pill.down { background: #3a0a0a; color: #f87171; }
 </style>
 </head>
 <body>
@@ -498,13 +595,53 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <h1>Kubera</h1>
     <div class="muted">Autonomous quant pipeline · <span id="last-update">loading...</span></div>
   </div>
+  <div class="tabs">
+    <button class="tab active" id="tab-overview-btn" onclick="showTab('overview')">Overview</button>
+    <button class="tab" id="tab-paper-btn" onclick="showTab('paper')">Paper</button>
+  </div>
   <div class="header-actions">
     <button class="btn-secondary" id="force-tick-btn" onclick="forceTick()" title="Manually fire a scheduler tick (parallel researchers + qsd + tech in one shot)">Force tick</button>
     <span class="muted"><span id="throughput">—</span> sessions / hr</span>
   </div>
 </header>
 
-<main>
+<main id="paper-tab" style="display: none; grid-template-columns: 1fr;">
+  <div class="panel" style="grid-column: 1 / -1;">
+    <h2>Paper portfolio</h2>
+    <div class="portfolio-stats" id="paper-portfolio-stats">
+      <div class="portfolio-stat"><div class="label">Active strategies</div><div class="value">—</div></div>
+      <div class="portfolio-stat"><div class="label">Total equity</div><div class="value">—</div></div>
+      <div class="portfolio-stat"><div class="label">Total PnL</div><div class="value">—</div></div>
+      <div class="portfolio-stat"><div class="label">Total PnL %</div><div class="value">—</div></div>
+    </div>
+    <div class="muted" style="margin-top: 10px; font-size: 11px;">
+      flint serve: <span id="flint-serve-status" class="infra-pill up">checking…</span>
+    </div>
+  </div>
+
+  <div class="panel" style="grid-column: 1 / -1;">
+    <h2>Strategies in paper / live</h2>
+    <table id="paper-strategies-table">
+      <thead><tr>
+        <th>Name</th>
+        <th>Stage</th>
+        <th>Market</th>
+        <th>Initial</th>
+        <th>Equity</th>
+        <th>PnL ($)</th>
+        <th>PnL (%)</th>
+        <th>Positions</th>
+        <th>WF Sharpe</th>
+        <th>Status</th>
+        <th>Days</th>
+        <th></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</main>
+
+<main id="overview-tab">
   <div class="panel" style="grid-column: 1 / -1;">
     <h2>Strategy pipeline</h2>
     <div class="pipeline-row" id="pipeline"></div>
@@ -1297,8 +1434,108 @@ document.getElementById('signal-detail-modal').addEventListener('click', (e) => 
   if (e.target.id === 'signal-detail-modal') closeSignalDetail();
 });
 
+// --- Tab navigation ---
+let currentTab = 'overview';
+function showTab(name) {
+  currentTab = name;
+  document.getElementById('overview-tab').style.display = name === 'overview' ? 'grid' : 'none';
+  document.getElementById('paper-tab').style.display = name === 'paper' ? 'grid' : 'none';
+  document.getElementById('tab-overview-btn').classList.toggle('active', name === 'overview');
+  document.getElementById('tab-paper-btn').classList.toggle('active', name === 'paper');
+  if (name === 'paper') refreshPaper();
+}
+
+async function refreshPaper() {
+  try {
+    const data = await fetch('/api/paper-portfolio').then(r => r.json());
+    const port = data.portfolio || {};
+    const stats = document.getElementById('paper-portfolio-stats');
+    const pnlClass = port.total_pnl > 0 ? 'pnl-positive' : (port.total_pnl < 0 ? 'pnl-negative' : 'pnl-neutral');
+    stats.innerHTML = `
+      <div class="portfolio-stat">
+        <div class="label">Active strategies</div>
+        <div class="value">${port.active_count || 0}</div>
+        <div class="muted" style="font-size: 10px; margin-top: 2px;">
+          ${port.live_matched_count || 0} matched in flint serve
+        </div>
+      </div>
+      <div class="portfolio-stat">
+        <div class="label">Total equity</div>
+        <div class="value">$${(port.total_equity || 0).toLocaleString(undefined, {maximumFractionDigits: 0})}</div>
+        <div class="muted" style="font-size: 10px; margin-top: 2px;">
+          initial $${(port.total_initial || 0).toLocaleString(undefined, {maximumFractionDigits: 0})}
+        </div>
+      </div>
+      <div class="portfolio-stat">
+        <div class="label">Total PnL</div>
+        <div class="value ${pnlClass}">$${(port.total_pnl || 0).toLocaleString(undefined, {maximumFractionDigits: 0, signDisplay: 'always'})}</div>
+      </div>
+      <div class="portfolio-stat">
+        <div class="label">Total PnL %</div>
+        <div class="value ${pnlClass}">${(port.total_pnl_pct || 0).toFixed(2)}%</div>
+      </div>
+    `;
+
+    const flintPill = document.getElementById('flint-serve-status');
+    flintPill.className = 'infra-pill ' + (port.flint_serve_reachable ? 'up' : 'down');
+    flintPill.textContent = port.flint_serve_reachable ? 'reachable' : 'down';
+
+    const tbody = document.querySelector('#paper-strategies-table tbody');
+    tbody.innerHTML = '';
+    for (const s of (data.strategies || [])) {
+      const eq = s.live_equity != null ? `$${s.live_equity.toFixed(0)}` : '—';
+      const init = s.live_initial != null ? `$${s.live_initial.toFixed(0)}` : '—';
+      const pnl = (s.live_equity != null && s.live_initial != null)
+        ? s.live_equity - s.live_initial : null;
+      const pnlPct = (pnl != null && s.live_initial)
+        ? (pnl / s.live_initial * 100) : null;
+      const pnlStr = pnl != null
+        ? `<span class="${pnl > 0 ? 'pnl-positive' : (pnl < 0 ? 'pnl-negative' : '')}">$${pnl.toLocaleString(undefined, {maximumFractionDigits: 0, signDisplay: 'always'})}</span>`
+        : '—';
+      const pnlPctStr = pnlPct != null
+        ? `<span class="${pnlPct > 0 ? 'pnl-positive' : (pnlPct < 0 ? 'pnl-negative' : '')}">${pnlPct.toFixed(2)}%</span>`
+        : '—';
+      const stageClass = STAGES.find(x => x[0] === s.stage)?.[2] || 'pill-bt';
+      const days = s.paper_days_completed || 0;
+      const wf = s.walk_forward_sharpe != null ? s.walk_forward_sharpe.toFixed(2) : '—';
+      const liveStatus = s.live_status || (s.live_equity != null ? 'running' : '—');
+      const displayName = s.strategy_name
+        ? `<span title="${_esc(s.strategy_id)}">${_esc(s.strategy_name.length > 38 ? s.strategy_name.slice(0, 38) + '…' : s.strategy_name)}</span>`
+        : `<span class="mono muted">${_esc(s.strategy_id.slice(0, 14))}</span>`;
+      tbody.insertAdjacentHTML('beforeend', `
+        <tr>
+          <td>${displayName}</td>
+          <td><span class="pill ${stageClass}">${s.stage.replace(/_/g, ' ')}</span></td>
+          <td class="muted">${_esc(s.live_market || '—')}</td>
+          <td class="mono">${init}</td>
+          <td class="mono">${eq}</td>
+          <td class="mono">${pnlStr}</td>
+          <td class="mono">${pnlPctStr}</td>
+          <td style="text-align: center;">${s.live_positions_count != null ? s.live_positions_count : '—'}</td>
+          <td>${wf}</td>
+          <td class="muted" style="font-size: 11px;">${_esc(liveStatus)}</td>
+          <td>${days}</td>
+          <td><button class="btn-detail" onclick="openStrategyDetail('${s.strategy_id}')">Detail</button></td>
+        </tr>
+      `);
+    }
+    if ((data.strategies || []).length === 0) {
+      tbody.insertAdjacentHTML('beforeend', `
+        <tr><td colspan="12" style="text-align: center; padding: 24px; color: #666;">
+          No strategies in paper / live yet. Promote one via the auto-promoter.
+        </td></tr>
+      `);
+    }
+  } catch (e) {
+    console.error('refreshPaper failed:', e);
+  }
+}
+
 refresh();
 setInterval(refresh, 3000);
+// When the paper tab is active, also poll its endpoint (independently of the
+// main /api/state poll, since paper-portfolio also queries flint serve).
+setInterval(() => { if (currentTab === 'paper') refreshPaper(); }, 5000);
 </script>
 </body>
 </html>
