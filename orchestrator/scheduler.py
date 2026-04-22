@@ -115,6 +115,42 @@ def run_claude_headless(prompt: str, allowed_tools: str, max_turns: int = 30, cw
         return 124, "claude -p timed out after 30 minutes"
 
 
+# Parallel-researcher cap. Each researcher session is its own claude -p
+# subprocess; they run concurrently in the same scheduler tick. Bumped from
+# 1 (sequential) to 3 (2026-04-22) per user mandate to maximize the number
+# of independent hypothesis attempts. At 3-parallel × ~6 ticks/hr = 18
+# researcher dispatches/hr peak when the queue is below the gate. Each
+# subprocess uses Anthropic's Max-plan quota; rate-limit headroom is fine.
+MAX_PARALLEL_RESEARCHERS = 3
+
+
+def _spawn_claude_headless(prompt: str, allowed_tools: str, max_turns: int = 30,
+                            cwd: Path = ROOT) -> subprocess.Popen:
+    """Like run_claude_headless but returns the Popen instead of blocking.
+
+    Caller owns the lifecycle: must `proc.communicate(timeout=...)` to
+    collect output, then read `proc.returncode`. Used by the parallel
+    researcher dispatch path so we can fan out N subprocesses per tick
+    and harvest them at the end of the tick.
+
+    Same env-stripping as run_claude_headless: ANTHROPIC_API_KEY is
+    removed so claude CLI uses the operator's Max plan, not API billing.
+    """
+    env = os.environ.copy()
+    env.pop("ANTHROPIC_API_KEY", None)
+    cmd = [
+        "claude", "-p", prompt,
+        "--allowedTools", allowed_tools,
+        "--max-turns", str(max_turns),
+        "--output-format", "json",
+    ]
+    return subprocess.Popen(
+        cmd, cwd=str(cwd), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
 def _parse_claude_tokens(stdout: str) -> int:
     """Extract effective token burn from claude -p --output-format json stdout.
 
@@ -996,72 +1032,88 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
     else:
         # Real mode: spawn actual claude -p processes
         if researcher_needed:
-            # Rotate by fewest-signals-submitted-today — prevents hammering
-            # the first researcher until quota and then hanging the scheduler.
+            # Phase A throughput change (2026-04-22): dispatch up to
+            # MAX_PARALLEL_RESEARCHERS researchers per tick instead of one.
+            # Pick the N agents with fewest signals submitted today (rotation
+            # is preserved across the wider parallel cohort). Cap by the
+            # gate so we don't push under_review past 6.
+            n_to_dispatch = min(MAX_PARALLEL_RESEARCHERS, max(1, 6 - under_review_count))
             with ledger() as conn:
-                researcher = conn.execute(
+                researcher_rows = conn.execute(
                     "SELECT a.agent_id, COALESCE(COUNT(s.signal_id), 0) as submitted_today "
                     "FROM agents a "
                     "LEFT JOIN signals s ON s.researcher_id = a.agent_id "
                     "     AND s.created_at >= date('now') || 'T00:00:00Z' "
                     "WHERE a.role = 'researcher' AND a.active = 1 "
-                    "GROUP BY a.agent_id ORDER BY submitted_today ASC, a.agent_id ASC LIMIT 1"
-                ).fetchone()
-            if researcher:
-                # Researcher gets freedom: no caveman compression (substance > brevity
-                # when we're trying to generate innovative hypotheses), 40 turns
-                # (enough to read agenda, scan rejections, formulate, draft, submit).
-                # Token budget is the user's Max 20x plan; they explicitly prioritized
-                # research quality over token economy here.
-                #
-                # Prompt also does heavy lifting on:
-                #   - forcing theme rotation (read firm/research_agenda.md's 11 areas
-                #     AND firm/ledger.db rejections; don't submit another funding z-score
-                #     variant when 10 have already been rejected)
-                #   - net-of-fees expectations (5bp taker, bridge backs out fees in
-                #     backtest — preliminary stats without fees are worthless)
-                #   - sanity-check via the bridge before submitting
-                prompt = (
-                    f"Act as {researcher['agent_id']} following .claude/agents/researcher_flint.md "
-                    f"and firm/research_agenda.md. Generate exactly ONE submission.\n\n"
-                    f"YOUR OUTPUT IS THREE FILES under firm/signals/<sig_id>/:\n"
-                    f"  1. signal.json          — hypothesis + preliminary stats\n"
-                    f"  2. strategy.py          — a Flint Strategy class (real code, not pseudocode)\n"
-                    f"  3. prelim_backtest.json — what the bridge produces when YOU run it on strategy.py\n\n"
-                    f"REQUIRED steps (per researcher_flint.md):\n"
-                    f"1. Read firm/research_agenda.md + query recent ledger rejections. Pick a theme "
-                    f"   not covered by the last 5 submissions. DIVERSIFY away from funding-carry if "
-                    f"   it dominates the recent queue.\n"
-                    f"2. Pre-register your variant count and OOS window BEFORE touching data.\n"
-                    f"3. Write strategy.py — a real Flint Strategy subclass. Only whitelisted imports "
-                    f"   (flint, numpy, math, statistics, collections, dataclasses, typing, enum, abc, "
-                    f"   functools, itertools, operator).\n"
-                    f"4. Sanity-check by running YOUR strategy.py through "
-                    f"   `orchestrator.flint_bridge.run_backtest(...)`. Save the full result dict to "
-                    f"   prelim_backtest.json. That IS your preliminary stats — populate signal.json "
-                    f"   from these numbers. If bridge reports 0 trades or OOS < 0.3 net-of-fees, "
-                    f"   DON'T SUBMIT — go rethink.\n"
-                    f"5. Submit via `kub signal submit --signal-json ... --strategy-py ... --prelim-backtest ...`.\n\n"
-                    f"THE REPRODUCIBILITY GATE: reviewer will re-run strategy.py via the same bridge. "
-                    f"If their result differs from yours by > 0.3 Sharpe, you are auto-rejected "
-                    f"(category: prelim_not_reproducible). Do the sanity-check in step 4.\n\n"
-                    f"Honest mediocrity > dishonest brilliance. A submission claiming OOS 0.7 that "
-                    f"reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0."
+                    "GROUP BY a.agent_id ORDER BY submitted_today ASC, a.agent_id ASC LIMIT ?",
+                    (n_to_dispatch,),
+                ).fetchall()
+            if researcher_rows:
+                # Build prompt template once; substitute agent_id per researcher.
+                # Prompt heavy-lifts: theme rotation (read agenda + ledger
+                # rejections; don't pile on funding variants), direct-code
+                # mandate, prelim reproducibility, fee-aware metrics.
+                prompt_template = (
+                    "Act as {agent_id} following .claude/agents/researcher_flint.md "
+                    "and firm/research_agenda.md. Generate exactly ONE submission.\n\n"
+                    "YOUR OUTPUT IS THREE FILES under firm/signals/<sig_id>/:\n"
+                    "  1. signal.json          — hypothesis + preliminary stats\n"
+                    "  2. strategy.py          — a Flint Strategy class (real code, not pseudocode)\n"
+                    "  3. prelim_backtest.json — what the bridge produces when YOU run it on strategy.py\n\n"
+                    "REQUIRED steps (per researcher_flint.md):\n"
+                    "1. Read firm/research_agenda.md + query recent ledger rejections. Pick a theme "
+                    "   not covered by the last 5 submissions. DIVERSIFY away from funding-carry if "
+                    "   it dominates the recent queue.\n"
+                    "2. Pre-register your variant count and OOS window BEFORE touching data.\n"
+                    "3. Write strategy.py — a real Flint Strategy subclass. Only whitelisted imports "
+                    "   (flint, numpy, math, statistics, collections, dataclasses, typing, enum, abc, "
+                    "   functools, itertools, operator).\n"
+                    "4. Sanity-check by running YOUR strategy.py through "
+                    "   `orchestrator.flint_bridge.run_backtest(...)`. Save the full result dict to "
+                    "   prelim_backtest.json. That IS your preliminary stats — populate signal.json "
+                    "   from these numbers. If bridge reports 0 trades or OOS < 0.3 net-of-fees, "
+                    "   DON'T SUBMIT — go rethink.\n"
+                    "5. Submit via `kub signal submit --signal-json ... --strategy-py ... --prelim-backtest ...`.\n\n"
+                    "THE REPRODUCIBILITY GATE: reviewer will re-run strategy.py via the same bridge. "
+                    "If their result differs from yours by > 0.3 Sharpe, you are auto-rejected "
+                    "(category: prelim_not_reproducible). Do the sanity-check in step 4.\n\n"
+                    "Honest mediocrity > dishonest brilliance. A submission claiming OOS 0.7 that "
+                    "reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0."
                 )
-                sid = start_session("researcher", prompt)
-                # Phase A-3 (2026-04-21): direct-code researcher workflow has
-                # more steps than the template era (explore data → write Strategy
-                # class → run bridge sanity-check → populate prelim_backtest.json
-                # → write signal.json → submit). First validation run showed
-                # max_turns=40 was not enough — sessions hit error_max_turns after
-                # writing the strategy class but before completing the bridge
-                # sanity check. Raising to 60.
-                rc, out = run_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
-                tokens = _parse_claude_tokens(out)
-                end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
+
+                # Phase A throughput (2026-04-22): fan out N researchers in
+                # parallel via _spawn_claude_headless (Popen, not blocking).
+                # Each gets its own session row immediately so the dashboard
+                # shows in-flight work. After all spawn, we collect outputs
+                # in fire order — total tick time = max(per-session time).
+                in_flight: list[tuple[int, str, subprocess.Popen]] = []
+                for researcher in researcher_rows:
+                    prompt = prompt_template.format(agent_id=researcher["agent_id"])
+                    sid = start_session("researcher", prompt)
+                    proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
+                    in_flight.append((sid, researcher["agent_id"], proc))
+                    log(f"Researcher {researcher['agent_id']} dispatched (sid={sid}, pid={proc.pid})")
+
+                # Collect each in dispatch order. Per-process 30-min timeout
+                # mirrors the original blocking call.
                 from orchestrator import record_token_usage
-                record_token_usage(researcher["agent_id"], tokens)
-                log(f"Researcher session exit={rc} tokens={tokens:,}")
+                for sid, agent_id, proc in in_flight:
+                    try:
+                        stdout, _stderr = proc.communicate(timeout=60 * 30)
+                        rc = proc.returncode
+                        out = stdout
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        try:
+                            proc.communicate(timeout=5)
+                        except Exception:
+                            pass
+                        rc = 124
+                        out = "claude -p timed out after 30 minutes"
+                    tokens = _parse_claude_tokens(out)
+                    end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
+                    record_token_usage(agent_id, tokens)
+                    log(f"Researcher session sid={sid} ({agent_id}) exit={rc} tokens={tokens:,}")
 
         if under_review_count > 0:
             with ledger() as conn:

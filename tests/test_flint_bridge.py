@@ -1095,6 +1095,105 @@ def test_tick_handles_researcher_quota_exhausted(tmp_path: Path, monkeypatch) ->
     assert "timestamp" in summary
 
 
+def test_tick_dispatches_multiple_researchers_in_parallel(tmp_path: Path, monkeypatch) -> None:
+    """User mandate (2026-04-22): 'spawn more researchers, we want a LOT of
+    researchers, most of these will understandably fail so the more we have
+    the more likely we are at finding meaningful edge'.
+
+    Phase A throughput change: tick() must dispatch up to MAX_PARALLEL_RESEARCHERS
+    (currently 3) researchers per tick when (a) the under_review queue has
+    headroom and (b) there are at least that many researcher agents whose
+    daily quota allows another submission. Each gets its own session row.
+    """
+    import importlib
+    import sqlite3
+    from datetime import datetime
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    init_ledger(ledger_path)
+
+    # Need >= 3 active researchers + 1 qsd (so the dispatch silent-skip
+    # warning doesn't fire and pollute the test).
+    now_iso = datetime.utcnow().isoformat() + "Z"
+    conn = sqlite3.connect(ledger_path)
+    for name in ("alice", "bob", "carol", "dave"):
+        conn.execute(
+            "INSERT INTO agents (agent_id, role, created_at, active) "
+            "VALUES (?, 'researcher', ?, 1)",
+            (f"researcher_{name}", now_iso),
+        )
+    conn.execute(
+        "INSERT INTO agents (agent_id, role, created_at, active) "
+        "VALUES ('qsd_main', 'qsd', ?, 1)", (now_iso,)
+    )
+    conn.commit()
+    conn.close()
+
+    # Stub the parallel dispatcher so we don't actually spawn claude.
+    # Returns a fake Popen-like object that immediately yields a
+    # zero-exit minimal JSON output.
+    import json as _json
+    fake_stdout = _json.dumps({
+        "type": "result", "subtype": "success",
+        "result": "stubbed researcher run",
+        "is_error": False,
+        "usage": {"input_tokens": 100, "output_tokens": 100,
+                  "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+    })
+
+    class _FakeProc:
+        pid = 99999
+        returncode = 0
+        def communicate(self, timeout=None):
+            return (fake_stdout, "")
+        def kill(self): pass
+        def wait(self): pass
+
+    spawn_calls = []
+    def _stub_spawn(prompt, allowed_tools, max_turns=30, cwd=None):
+        spawn_calls.append({"prompt_head": prompt[:60], "tools": allowed_tools})
+        return _FakeProc()
+    monkeypatch.setattr("orchestrator.scheduler._spawn_claude_headless", _stub_spawn)
+
+    # Force the QSD dispatch to also stub-out (it uses run_claude_headless,
+    # not _spawn_claude_headless). Empty stdout = parsed tokens = 0.
+    monkeypatch.setattr(
+        "orchestrator.scheduler.run_claude_headless",
+        lambda *args, **kwargs: (0, _json.dumps({"type": "result", "is_error": False,
+                                                  "usage": {"input_tokens": 50, "output_tokens": 50,
+                                                            "cache_creation_input_tokens": 0,
+                                                            "cache_read_input_tokens": 0}})),
+    )
+
+    from orchestrator.scheduler import tick
+    tick(mock=False)
+
+    # Assertion: 3 spawn_claude_headless calls (one per parallel researcher)
+    assert len(spawn_calls) == 3, (
+        f"expected 3 parallel researcher spawns per tick (MAX_PARALLEL_RESEARCHERS=3); "
+        f"got {len(spawn_calls)}. Check scheduler.py researcher dispatch loop."
+    )
+
+    # All 3 sessions logged in ledger
+    conn = sqlite3.connect(ledger_path)
+    rows = conn.execute(
+        "SELECT COUNT(*) FROM sessions WHERE role='researcher'"
+    ).fetchone()
+    conn.close()
+    assert rows[0] == 3, f"expected 3 researcher sessions in ledger, got {rows[0]}"
+
+
 def test_tick_warns_when_role_unstaffed(tmp_path: Path, monkeypatch, capsys) -> None:
     """Phase 3 bug (2026-04-17): scheduler ran 2 ticks producing 7 submissions
     that all backed up in `under_review` because no QSD agent was registered.
