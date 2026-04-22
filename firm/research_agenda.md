@@ -92,6 +92,30 @@ QSD is stricter than the validator. It will reject:
 - Turnover > 500x annualized unless there's a microstructure justification
 - Strategies that require data the store doesn't have AND the researcher hasn't flagged as a gap
 
+## Strategy profile we want (and what we DON'T)
+
+**The bar:** strategies that **actually make money** — meaning continuously deploying capital and earning a true Sharpe (rf-adjusted, default rf=5% per the bridge) above the threshold.
+
+**Want:**
+- **Consistent deployment.** Capital in the market a meaningful fraction of the time. Target deployment fraction ≥ 30% (i.e., positions open at least 30% of bars). A strategy that triggers 5 times in 2 years can't compound, even if those 5 trades win.
+- **Turnover in the 20–500x/yr range.** Below 20x is too sparse (rf adjustment will eat you alive — see below). Above 500x needs microstructure justification (high-freq mean reversion, market-making) AND realistic taker-fee accounting.
+- **Net-of-fees positive Sharpe AFTER rf=5% adjustment.** Just earning T-bill yield is not alpha. The bridge applies `oos_sharpe = ir - rf/vol` automatically; calibrate to that number, not the gross IR.
+- **Trade count ≥ 50 over the OOS window.** Sub-50 trades makes the Sharpe estimate noisy; the reviewer flags wide-CI submissions (saw "wide Sharpe CI — one outlier moves the headline" reasoning on a recent rejection).
+
+**Don't bother proposing:**
+- 5-trade-per-year capitulation fades. The math: if you're flat 99% of the time, your annualized vol is artificially tiny → `rf/vol` blows up → reported Sharpe goes deeply negative. The bridge's behavior here is correct: a mostly-flat strategy isn't earning alpha, it's collecting rf yield with risk-tail attached.
+- Buy-and-hold dressed as a strategy. If positions are open >95% of the time and never reverse, you're long beta, not alpha.
+- Lottery tickets. Strategies that depend on rare events (1-in-a-year cascades) won't promote past paper because reconciliation drift will be too noisy.
+
+**The math of why turnover matters here:**
+
+```
+oos_sharpe = annualized_return / annualized_vol  -  rf / annualized_vol
+           = (annualized_return - rf) / annualized_vol
+```
+
+If your strategy is flat most of the time, `annualized_vol` is dominated by the long zero-return periods → it shrinks toward zero → `rf / annualized_vol` becomes huge → headline Sharpe goes deeply negative. The fix isn't to tweak the math; the fix is to write strategies that actually trade.
+
 ## Tone for this round
 
 Take a swing. The bar you should clear is **"this is an idea I could pitch to a skeptical portfolio manager without being embarrassed"**. If you're about to submit something that makes you cringe, don't — go read more, try again. But don't self-reject into safety either. The best submissions this round will look strange.

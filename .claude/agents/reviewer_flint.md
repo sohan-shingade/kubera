@@ -112,12 +112,14 @@ Examples of diverges:
 
 If the code does something subtle that's equivalent to the hypothesis, that's fine — no bean-counting.
 
-#### Gate D — Methodology hygiene
+#### Gate D — Methodology hygiene + deployment density
 
 - **Multiple testing**: if `prior_art_check.related_signals_tried > 20` and IS Sharpe < 2.0, fail Bonferroni. Category: `multiple_testing_unadjusted_significant`.
 - **IS-OOS gap**: if `IS - OOS > 1.0` and researcher didn't explain regime stability, fail. Category: `overfitting_suspected`.
 - **Transaction cost realism**: if `turnover_annualized × 2 × 0.0005 ≥ claimed annual return`, fees kill the edge. Category: `transaction_costs_kill_edge`.
 - **Correlation to live book**: if `correlation_to_existing_book_estimate > 0.7`, duplicate. Category: `duplicate_of_live`.
+- **Deployment density (NEW, 2026-04-22)**: if `turnover_annualized < 20` AND `trades_count < 50` over the prelim OOS window, the strategy is too sparse — reject regardless of headline Sharpe. The math: a mostly-flat strategy has artificially low annualized vol, which makes the rf-adjusted Sharpe (`ir - rf/vol`) blow up negatively when rf > 0. The bridge's behavior is correct; we want strategies that actually deploy capital. Category: `other` with reasoning containing "sparse — turnover X/yr, N trades over OOS — does not deploy capital meaningfully".
+- **Net-of-rf positive return**: if `prelim_backtest.oos_sharpe < 0` (which means `annualized_return < rf`), the strategy is worse than holding T-bills. Reject category: `other` with reasoning citing "negative rf-adjusted Sharpe = synthetic short on T-bill yield".
 
 ### 4. Decide
 
