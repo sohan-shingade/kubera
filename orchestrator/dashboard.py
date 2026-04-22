@@ -50,7 +50,30 @@ def api_state():
                 "SELECT category, COUNT(*) as count FROM rejections GROUP BY category ORDER BY count DESC"
             )
         }
-        agents = [dict(r) for r in conn.execute("SELECT * FROM agents ORDER BY role, agent_id")]
+        # Agents with today's submissions count joined in (researchers only get a
+        # meaningful number; non-researcher rows show 0). Used by the agents pane.
+        today_iso = datetime.utcnow().date().isoformat() + "T00:00:00Z"
+        agents = [
+            dict(r) for r in conn.execute(
+                "SELECT a.agent_id, a.role, a.active, a.daily_token_budget, a.daily_signal_quota, "
+                "       COALESCE(COUNT(s.signal_id), 0) as submitted_today "
+                "FROM agents a "
+                "LEFT JOIN signals s ON s.researcher_id = a.agent_id "
+                "                    AND s.created_at >= ? "
+                "GROUP BY a.agent_id "
+                "ORDER BY a.role, a.agent_id",
+                (today_iso,),
+            )
+        ]
+        # In-flight session count by role — used to show who's actively working.
+        in_flight_by_role = {
+            r["role"]: r["c"]
+            for r in conn.execute(
+                "SELECT role, COUNT(*) as c FROM sessions WHERE ended_at IS NULL GROUP BY role"
+            )
+        }
+        for a in agents:
+            a["in_flight"] = 1 if a["role"] in in_flight_by_role and in_flight_by_role[a["role"]] > 0 else 0
         strategies = [
             dict(r)
             for r in conn.execute(
@@ -143,6 +166,81 @@ def api_paper_pnl():
                FROM paper_fills ORDER BY filled_at"""
         ).fetchall()
     return jsonify([dict(r) for r in rows])
+
+
+@app.route("/api/force-tick", methods=["POST"])
+def api_force_tick():
+    """Manually fire a scheduler tick. Returns immediately; tick runs async
+    in a daemon thread. Used by the dashboard's 'Force tick' button.
+
+    Note: a tick can take 5-30 minutes to complete (researcher subprocesses
+    are slow). Multiple force-ticks are allowed; each spawns its own thread
+    and they run in parallel. The scheduler's existing rotation rule
+    prevents the same researcher from being dispatched twice in parallel
+    (each tick picks the agent with fewest signals today)."""
+    import threading
+    from orchestrator.scheduler import tick
+    def _run():
+        try:
+            tick(mock=False)
+        except Exception:
+            pass  # logged inside tick; don't crash the dashboard
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    return jsonify({"ok": True, "message": "Tick dispatched in background"})
+
+
+@app.route("/api/strategy/<strategy_id>")
+def api_strategy_detail(strategy_id):
+    """Return strategy row + parent signal artifact + strategy.py + prelim
+    backtest. Powers the per-strategy 'breakdown' modal in the dashboard.
+
+    The interesting fields the researcher wrote are inside signal.json:
+    economic_hypothesis (claim, mechanism, why_persists, capacity, half-life),
+    signal_construction (formula, lookback, rebalance, transformations),
+    preliminary_stats, prior_art_check, data_requirements."""
+    from pathlib import Path as _P
+    with ledger() as conn:
+        strat_row = conn.execute(
+            "SELECT * FROM strategies WHERE strategy_id = ?", (strategy_id,)
+        ).fetchone()
+        if not strat_row:
+            return jsonify({"error": "strategy not found"}), 404
+        strategy = dict(strat_row)
+        sig_row = conn.execute(
+            "SELECT * FROM signals WHERE signal_id = ?", (strategy["parent_signal_id"],)
+        ).fetchone()
+        signal = dict(sig_row) if sig_row else None
+
+    result = {"strategy": strategy, "signal": signal,
+              "signal_json": None, "strategy_py": None,
+              "prelim_backtest": None, "filed_strategy_py": None}
+
+    if signal:
+        # signal.json — the researcher's full hypothesis artifact
+        sig_json_path = _P(signal["artifact_path"]) if signal.get("artifact_path") else None
+        if sig_json_path and sig_json_path.exists():
+            try:
+                result["signal_json"] = json.loads(sig_json_path.read_text())
+            except Exception as e:
+                result["signal_json_error"] = str(e)
+        # strategy.py — the researcher's submitted code (Phase A direct-code path)
+        if signal.get("strategy_py_path") and _P(signal["strategy_py_path"]).exists():
+            result["strategy_py"] = _P(signal["strategy_py_path"]).read_text()
+        # prelim_backtest.json — the researcher's own bridge run
+        if signal.get("prelim_backtest_path") and _P(signal["prelim_backtest_path"]).exists():
+            try:
+                result["prelim_backtest"] = json.loads(_P(signal["prelim_backtest_path"]).read_text())
+            except Exception as e:
+                result["prelim_backtest_error"] = str(e)
+
+    # filed strategy.py — what Tech actually backtested (may differ from
+    # the signal's strategy.py if the researcher resubmitted; immutable post-A-2)
+    filed = _P("firm/strategies") / strategy_id / "strategy.py"
+    if filed.exists():
+        result["filed_strategy_py"] = filed.read_text()
+
+    return jsonify(result)
 
 
 @app.route("/api/human-approve-live", methods=["POST"])
@@ -253,6 +351,32 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   .btn-cancel:hover { background: #444; }
   .kbd { font-family: monospace; font-size: 11px; background: #222; padding: 2px 6px;
          border-radius: 3px; border: 1px solid #333; }
+  .btn-secondary { background: #1f3f6f; }
+  .btn-secondary:hover { background: #2a508a; }
+  .btn-detail { background: #2a2a2a; color: #b0b0b0; padding: 3px 10px; font-size: 11px; }
+  .btn-detail:hover { background: #3a3a3a; }
+  .agent-row { display: grid; grid-template-columns: 1fr 80px 80px 60px;
+               gap: 8px; padding: 6px 0; border-bottom: 1px solid #1a1a1a;
+               font-size: 12px; align-items: center; }
+  .agent-row:last-child { border: none; }
+  .agent-status { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .agent-status.active { background: #4ade80; }
+  .agent-status.inactive { background: #555; }
+  .agent-status.in-flight { background: #fbbf24; box-shadow: 0 0 6px #fbbf24; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+  .modal-content.wide { max-width: 900px; max-height: 85vh; overflow-y: auto; }
+  .detail-section { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #2a2a2a; }
+  .detail-section:last-child { border: none; }
+  .detail-section h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600;
+                       color: #b0b0b0; text-transform: uppercase; letter-spacing: 0.04em; }
+  .detail-section p { margin: 4px 0; font-size: 12px; color: #d8d8d8; line-height: 1.5; }
+  .detail-section .stat { display: inline-block; margin-right: 16px; font-size: 11px; color: #888; }
+  .detail-section .stat strong { color: #e8e8e8; font-family: "SF Mono", Menlo, monospace; }
+  .code-block { background: #0a0a0a; border: 1px solid #222; border-radius: 4px;
+                padding: 10px; font-family: "SF Mono", Menlo, monospace; font-size: 11px;
+                color: #d0d0d0; overflow-x: auto; max-height: 280px; overflow-y: auto;
+                white-space: pre; }
+  .header-actions { display: flex; gap: 12px; align-items: center; }
 </style>
 </head>
 <body>
@@ -261,8 +385,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <h1>Kubera</h1>
     <div class="muted">Autonomous quant pipeline · <span id="last-update">loading...</span></div>
   </div>
-  <div class="muted">
-    <span id="throughput">—</span> sessions / hr
+  <div class="header-actions">
+    <button class="btn-secondary" id="force-tick-btn" onclick="forceTick()" title="Manually fire a scheduler tick (parallel researchers + qsd + tech in one shot)">Force tick</button>
+    <span class="muted"><span id="throughput">—</span> sessions / hr</span>
   </div>
 </header>
 
@@ -278,7 +403,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div class="panel">
     <h2>Strategies</h2>
     <table id="strategies-table">
-      <thead><tr><th>ID</th><th>Stage</th><th>OOS</th><th>Paper Sharpe</th><th>Paper PnL</th><th>Days</th><th></th></tr></thead>
+      <thead><tr><th>ID</th><th>Stage</th><th>OOS</th><th>Paper Sharpe</th><th>Paper PnL</th><th>Days</th><th></th><th></th></tr></thead>
       <tbody></tbody>
     </table>
   </div>
@@ -302,6 +427,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <canvas id="pnl-chart" class="chart-canvas"></canvas>
   </div>
 
+  <div class="panel">
+    <h2>Agents</h2>
+    <div style="font-size: 11px; color: #666; margin-bottom: 8px;
+                display: grid; grid-template-columns: 1fr 80px 80px 60px;
+                gap: 8px; padding: 0 0 4px; border-bottom: 1px solid #2a2a2a;
+                text-transform: uppercase; letter-spacing: 0.04em;">
+      <div>Agent · Role</div>
+      <div style="text-align:right;">Today</div>
+      <div style="text-align:right;">Quota</div>
+      <div style="text-align:right;">State</div>
+    </div>
+    <div id="agents-list"></div>
+    <div class="muted" style="font-size: 10px; margin-top: 8px;">
+      <span class="agent-status active"></span> idle &nbsp;
+      <span class="agent-status in-flight"></span> in flight &nbsp;
+      <span class="agent-status inactive"></span> deactivated
+    </div>
+  </div>
+
   <div class="panel" style="grid-column: 2 / -1;">
     <h2>Recent sessions</h2>
     <table>
@@ -310,6 +454,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </table>
   </div>
 </main>
+
+<div class="modal" id="strategy-detail-modal">
+  <div class="modal-content wide">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <h2 style="margin: 0;">Strategy breakdown</h2>
+      <button class="btn-cancel" onclick="closeStrategyDetail()">Close</button>
+    </div>
+    <div id="strategy-detail-body" style="margin-top: 16px;">
+      <div class="muted">Loading…</div>
+    </div>
+  </div>
+</div>
 
 <div class="modal" id="signoff-modal">
   <div class="modal-content">
@@ -389,8 +545,37 @@ async function refresh() {
         <td>${paperSharpe}</td>
         <td>${pnl}</td>
         <td>${days}</td>
+        <td><button class="btn-detail" onclick="openStrategyDetail('${s.strategy_id}')">Detail</button></td>
         <td>${actionCol}</td>
       </tr>
+    `);
+  }
+
+  // Agents pane
+  const agentsList = document.getElementById('agents-list');
+  agentsList.innerHTML = '';
+  for (const a of state.agents) {
+    let stateLabel, statusClass;
+    if (!a.active) {
+      stateLabel = 'off'; statusClass = 'inactive';
+    } else if (a.in_flight) {
+      stateLabel = 'busy'; statusClass = 'in-flight';
+    } else {
+      stateLabel = 'idle'; statusClass = 'active';
+    }
+    const quota = a.daily_signal_quota || '—';
+    const today = a.submitted_today || 0;
+    agentsList.insertAdjacentHTML('beforeend', `
+      <div class="agent-row">
+        <div>
+          <span class="agent-status ${statusClass}"></span>
+          <span class="mono">${a.agent_id}</span>
+          <span class="muted" style="margin-left: 6px; font-size: 10px;">${a.role}</span>
+        </div>
+        <div style="text-align: right;" class="mono">${today}</div>
+        <div style="text-align: right;" class="mono muted">${quota}</div>
+        <div style="text-align: right; font-size: 10px; color: #888;">${stateLabel}</div>
+      </div>
     `);
   }
 
@@ -544,6 +729,171 @@ async function submitSignoff() {
     alert('Error: ' + data.error);
   }
 }
+
+async function forceTick() {
+  const btn = document.getElementById('force-tick-btn');
+  btn.disabled = true;
+  const original = btn.textContent;
+  btn.textContent = 'Dispatching…';
+  try {
+    const res = await fetch('/api/force-tick', {method: 'POST'});
+    const data = await res.json();
+    if (data.ok) {
+      btn.textContent = 'Tick fired';
+      setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 4000);
+      refresh();
+    } else {
+      btn.textContent = 'Failed';
+      alert('Force tick failed: ' + (data.error || 'unknown'));
+      setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 2000);
+    }
+  } catch (e) {
+    btn.textContent = original; btn.disabled = false;
+    alert('Force tick error: ' + e.message);
+  }
+}
+
+function _esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+async function openStrategyDetail(strategyId) {
+  const modal = document.getElementById('strategy-detail-modal');
+  const body = document.getElementById('strategy-detail-body');
+  body.innerHTML = '<div class="muted">Loading…</div>';
+  modal.classList.add('open');
+
+  try {
+    const data = await fetch(`/api/strategy/${strategyId}`).then(r => r.json());
+    if (data.error) {
+      body.innerHTML = `<div class="reject">Error: ${_esc(data.error)}</div>`;
+      return;
+    }
+
+    const s = data.strategy || {};
+    const sj = data.signal_json || {};
+    const eh = sj.economic_hypothesis || {};
+    const sc = sj.signal_construction || {};
+    const ps = sj.preliminary_stats || {};
+    const pa = sj.prior_art_check || {};
+    const dr = sj.data_requirements || {};
+    const u = sj.universe || {};
+    const pb = data.prelim_backtest || {};
+
+    let html = '';
+
+    // Header — strategy id, stage, parent signal, researcher
+    html += `<div class="detail-section">
+      <div class="mono" style="font-size: 14px;">${_esc(strategyId)}</div>
+      <div class="muted" style="margin-top: 4px;">
+        Parent signal <span class="mono">${_esc(s.parent_signal_id)}</span>
+        ${data.signal && data.signal.researcher_id ? ` · researcher <span class="mono">${_esc(data.signal.researcher_id)}</span>` : ''}
+        · stage <span class="mono">${_esc(s.stage)}</span>
+      </div>
+    </div>`;
+
+    // Researcher's claim + mechanism + why-persists
+    if (eh.claim || eh.mechanism) {
+      html += `<div class="detail-section">
+        <h3>The hypothesis</h3>`;
+      if (eh.claim) html += `<p><strong>Claim.</strong> ${_esc(eh.claim)}</p>`;
+      if (eh.mechanism) html += `<p><strong>Mechanism.</strong> ${_esc(eh.mechanism)}</p>`;
+      if (eh.why_persists) html += `<p><strong>Why it persists.</strong> ${_esc(eh.why_persists)}</p>`;
+      if (eh.expected_capacity_usd) {
+        html += `<p>
+          <span class="stat">Capacity <strong>$${(eh.expected_capacity_usd / 1e6).toFixed(2)}M</strong></span>
+          ${eh.expected_half_life_days ? `<span class="stat">Half-life <strong>${eh.expected_half_life_days}d</strong></span>` : ''}
+        </p>`;
+      }
+      html += `</div>`;
+    }
+
+    // Universe
+    if (u.specification) {
+      html += `<div class="detail-section">
+        <h3>Universe</h3>
+        <p>${_esc(u.specification)}</p>
+      </div>`;
+    }
+
+    // Formula + signal construction
+    if (sc.formula || sc.lookback_window || sc.rebalance_frequency) {
+      html += `<div class="detail-section">
+        <h3>Signal construction</h3>`;
+      if (sc.formula) html += `<div class="code-block">${_esc(sc.formula)}</div>`;
+      const meta = [];
+      if (sc.lookback_window) meta.push(`<span class="stat">Lookback <strong>${_esc(sc.lookback_window)}</strong></span>`);
+      if (sc.rebalance_frequency) meta.push(`<span class="stat">Rebalance <strong>${_esc(sc.rebalance_frequency)}</strong></span>`);
+      if (sc.signal_direction) meta.push(`<span class="stat">Direction <strong>${_esc(sc.signal_direction)}</strong></span>`);
+      if (meta.length) html += `<p>${meta.join('')}</p>`;
+      html += `</div>`;
+    }
+
+    // Bridge metrics (filed strategy row + researcher prelim)
+    html += `<div class="detail-section"><h3>Metrics</h3><p>`;
+    html += `<span class="stat">Filed OOS Sharpe <strong>${s.oos_sharpe != null ? s.oos_sharpe.toFixed(3) : '—'}</strong></span>`;
+    if (s.walk_forward_sharpe != null) html += `<span class="stat">WF (proxy) <strong>${s.walk_forward_sharpe.toFixed(3)}</strong></span>`;
+    if (pb.oos_sharpe != null) html += `<span class="stat">Prelim OOS <strong>${pb.oos_sharpe.toFixed(3)}</strong></span>`;
+    if (pb.oos_sharpe_gross != null) html += `<span class="stat">Prelim IR (rf=0) <strong>${pb.oos_sharpe_gross.toFixed(3)}</strong></span>`;
+    if (pb.trades_count != null) html += `<span class="stat">Trades <strong>${pb.trades_count}</strong></span>`;
+    if (pb.turnover_annualized != null) html += `<span class="stat">Turnover/yr <strong>${pb.turnover_annualized.toFixed(1)}×</strong></span>`;
+    if (pb.max_drawdown_pct != null) html += `<span class="stat">Max DD <strong>${pb.max_drawdown_pct.toFixed(1)}%</strong></span>`;
+    if (s.paper_pnl_usd != null) html += `<span class="stat">Paper PnL <strong>$${s.paper_pnl_usd.toFixed(0)}</strong></span>`;
+    html += `</p>`;
+    if (ps.regime_stability_notes) {
+      html += `<p style="font-size: 11px; color: #888; line-height: 1.5;">
+        <em>Researcher's regime notes:</em> ${_esc(ps.regime_stability_notes)}</p>`;
+    }
+    html += `</div>`;
+
+    // Prior art / multiple-testing honesty
+    if (pa.related_signals_tried != null || (pa.academic_references && pa.academic_references.length)) {
+      html += `<div class="detail-section">
+        <h3>Prior art</h3>
+        <p>
+          <span class="stat">Variants tried <strong>${pa.related_signals_tried ?? '—'}</strong></span>
+          ${pa.correlation_to_existing_book_estimate != null ? `<span class="stat">Corr to live book <strong>${pa.correlation_to_existing_book_estimate.toFixed(2)}</strong></span>` : ''}
+        </p>`;
+      if (pa.academic_references && pa.academic_references.length) {
+        html += `<ul style="margin: 4px 0 0 16px; font-size: 11px; color: #aaa;">`;
+        for (const ref of pa.academic_references) html += `<li>${_esc(ref)}</li>`;
+        html += `</ul>`;
+      }
+      html += `</div>`;
+    }
+
+    // Data sources
+    if (dr.sources && dr.sources.length) {
+      html += `<div class="detail-section">
+        <h3>Data sources</h3>
+        <p style="font-size: 11px; color: #aaa;">${dr.sources.map(_esc).join(' · ')}</p>
+      </div>`;
+    }
+
+    // Strategy code (the actual file Tech ran)
+    const py = data.filed_strategy_py || data.strategy_py;
+    if (py) {
+      html += `<div class="detail-section">
+        <h3>strategy.py ${data.filed_strategy_py ? '(as filed by Tech)' : '(as submitted)'}</h3>
+        <div class="code-block">${_esc(py)}</div>
+      </div>`;
+    }
+
+    body.innerHTML = html;
+  } catch (e) {
+    body.innerHTML = `<div class="reject">Error loading detail: ${_esc(e.message)}</div>`;
+  }
+}
+
+function closeStrategyDetail() {
+  document.getElementById('strategy-detail-modal').classList.remove('open');
+}
+
+// Click on backdrop closes the strategy modal
+document.getElementById('strategy-detail-modal').addEventListener('click', (e) => {
+  if (e.target.id === 'strategy-detail-modal') closeStrategyDetail();
+});
 
 refresh();
 setInterval(refresh, 3000);
