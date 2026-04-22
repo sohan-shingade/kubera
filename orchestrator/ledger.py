@@ -191,6 +191,26 @@ DEFAULT_PROMOTION_RULES = [
 ]
 
 
+def apply_session_agent_id_migration(path: Path) -> None:
+    """Adds `sessions.agent_id TEXT` so we can attribute each session to a
+    specific agent (not just a role). Idempotent.
+
+    Bug context (2026-04-22): the dashboard agents pane was marking ALL
+    researchers as 'busy' whenever ANY researcher session was in flight,
+    because the in-flight count was joined by ROLE not by agent. With
+    parallel dispatch (3 researchers per tick), the visual was always
+    misleading. Fix is to record agent_id per session and join on it.
+    """
+    conn = sqlite3.connect(path)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        if "agent_id" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN agent_id TEXT")
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def apply_strategy_name_migration(path: Path) -> None:
     """Adds `strategies.strategy_name TEXT` so Tech can persist the
     Strategy class's `.name` property at file time. Idempotent.
@@ -257,6 +277,7 @@ def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     apply_flint_migrations(path)
     apply_phase_a1_migration(path)
     apply_strategy_name_migration(path)
+    apply_session_agent_id_migration(path)
 
 
 @contextmanager

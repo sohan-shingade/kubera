@@ -57,11 +57,17 @@ def log(msg: str) -> None:
 
 
 # ---------- Session bookkeeping ----------
-def start_session(role: str, prompt: str) -> int:
+def start_session(role: str, prompt: str, agent_id: Optional[str] = None) -> int:
+    """Open a session row. Phase A polish (2026-04-22): agent_id is now
+    persisted so the dashboard can show which specific agent is busy
+    (not just which role). For roles with one agent (qsd, tech) this is
+    the agent_id directly; for parallel-researcher dispatch it's the
+    specific researcher picked by the rotation rule.
+    """
     with ledger() as conn:
         cur = conn.execute(
-            "INSERT INTO sessions (role, prompt, started_at) VALUES (?, ?, ?)",
-            (role, prompt, _now()),
+            "INSERT INTO sessions (role, prompt, started_at, agent_id) VALUES (?, ?, ?, ?)",
+            (role, prompt, _now(), agent_id),
         )
         return cur.lastrowid
 
@@ -1004,7 +1010,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                 # Still wrap in try/except: when ALL researchers are at quota,
                 # we don't want to bring down the tick — just skip this role.
                 from orchestrator import BudgetExceeded
-                sid = start_session("researcher", f"Generate 1 signal (mock) as {researcher['agent_id']}")
+                sid = start_session("researcher", f"Generate 1 signal (mock) as {researcher['agent_id']}",
+                                     agent_id=researcher["agent_id"])
                 try:
                     result = mock_run_researcher(researcher["agent_id"])
                     end_session(sid, 0, tokens_used=random.randint(15000, 30000),
@@ -1022,7 +1029,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     "SELECT agent_id FROM agents WHERE role = 'qsd' AND active = 1 LIMIT 1"
                 ).fetchone()
             if qsd:
-                sid = start_session("qsd", f"Review {under_review_count} signals (mock)")
+                sid = start_session("qsd", f"Review {under_review_count} signals (mock)",
+                                     agent_id=qsd["agent_id"])
                 result = mock_run_qsd(qsd["agent_id"])
                 end_session(sid, 0, tokens_used=random.randint(8000, 20000),
                            artifacts=[r["signal_id"] for r in result["reviewed"]])
@@ -1039,7 +1047,13 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                                             "queue_depth": under_review_count})
 
         if approved_count > 0:
-            sid = start_session("tech", f"Implement {approved_count} approved signals (mock)")
+            with ledger() as conn:
+                tech_row = conn.execute(
+                    "SELECT agent_id FROM agents WHERE role = 'tech' AND active = 1 LIMIT 1"
+                ).fetchone()
+            tech_agent_id = tech_row["agent_id"] if tech_row else None
+            sid = start_session("tech", f"Implement {approved_count} approved signals (mock)",
+                                 agent_id=tech_agent_id)
             result = mock_run_tech()
             end_session(sid, 0, tokens_used=random.randint(10000, 25000), artifacts=result["produced"])
             summary["actions"].append({"type": "tech_session", "produced": len(result["produced"])})
@@ -1105,7 +1119,7 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                 in_flight: list[tuple[int, str, subprocess.Popen]] = []
                 for researcher in researcher_rows:
                     prompt = prompt_template.format(agent_id=researcher["agent_id"])
-                    sid = start_session("researcher", prompt)
+                    sid = start_session("researcher", prompt, agent_id=researcher["agent_id"])
                     proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
                     in_flight.append((sid, researcher["agent_id"], proc))
                     log(f"Researcher {researcher['agent_id']} dispatched (sid={sid}, pid={proc.pid})")
@@ -1161,7 +1175,7 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     f"Session ID for bookkeeping: agent {qsd['agent_id']} (role 'qsd' in ledger; "
                     f"functioning as reviewer_flint per A-3)."
                 )
-                sid = start_session("qsd", prompt)
+                sid = start_session("qsd", prompt, agent_id=qsd["agent_id"])
                 rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=30)
                 tokens = _parse_claude_tokens(out)
                 end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
@@ -1177,7 +1191,13 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                                             "queue_depth": under_review_count})
 
         if approved_count > 0:
-            sid = start_session("tech", "Real-mode tech: bridge-driven backtest + paper start")
+            with ledger() as conn:
+                tech_row = conn.execute(
+                    "SELECT agent_id FROM agents WHERE role = 'tech' AND active = 1 LIMIT 1"
+                ).fetchone()
+            tech_agent_id = tech_row["agent_id"] if tech_row else None
+            sid = start_session("tech", "Real-mode tech: bridge-driven backtest + paper start",
+                                 agent_id=tech_agent_id)
             try:
                 result = real_run_tech()
                 end_session(

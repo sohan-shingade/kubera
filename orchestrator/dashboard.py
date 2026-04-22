@@ -65,15 +65,20 @@ def api_state():
                 (today_iso,),
             )
         ]
-        # In-flight session count by role — used to show who's actively working.
-        in_flight_by_role = {
-            r["role"]: r["c"]
+        # In-flight sessions by agent_id — fixes the 2026-04-22 bug where the
+        # agents pane marked ALL researchers busy whenever ANY researcher
+        # session was in flight (the join was by role). With sessions.agent_id
+        # populated by start_session (post-A migration), we can count per agent.
+        in_flight_by_agent = {
+            r["agent_id"]: r["c"]
             for r in conn.execute(
-                "SELECT role, COUNT(*) as c FROM sessions WHERE ended_at IS NULL GROUP BY role"
+                "SELECT agent_id, COUNT(*) as c FROM sessions "
+                "WHERE ended_at IS NULL AND agent_id IS NOT NULL "
+                "GROUP BY agent_id"
             )
         }
         for a in agents:
-            a["in_flight"] = 1 if a["role"] in in_flight_by_role and in_flight_by_role[a["role"]] > 0 else 0
+            a["in_flight"] = 1 if in_flight_by_agent.get(a["agent_id"], 0) > 0 else 0
         strategies = [
             dict(r)
             for r in conn.execute(
