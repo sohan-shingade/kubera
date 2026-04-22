@@ -23,9 +23,17 @@ firm/*.log
 
 # Run-specific research artifacts (regenerable — each run starts fresh)
 firm/signals/sig_*/
+firm/signals/_staging/
 firm/strategies/strat_*/
 firm/archive/
 firm/live/
+
+# Migration backup snapshots (.preA4 etc.) — keep on disk during a phase rollover,
+# don't commit the giant pre-deletion files.
+*.preA4
+*.preA5
+*.preA6
+*.preB*
 
 # Phase B: per-desk scoping (future)
 firm/flint/ledger.db*

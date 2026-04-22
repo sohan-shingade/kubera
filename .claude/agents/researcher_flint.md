@@ -187,7 +187,6 @@ See `firm/research_agenda.md` for the full 11-item list. High-level reminders:
 ## References
 
 - `firm/research_agenda.md` — themes
-- `.claude/agents/researcher.md` — legacy prompt (template era); gradually being superseded by this file
 - `schemas/signal.schema.json` — signal.json shape
 - `docs/architecture/02-structure.md` — your role in the firm
 - `docs/architecture/03-pipeline.md` — what happens to your submission after

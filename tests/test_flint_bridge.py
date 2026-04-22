@@ -14,7 +14,49 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from orchestrator.ledger import SCHEMA
-from orchestrator.flint_bridge import apply_flint_migrations, classify_formula, UnsupportedSignalError
+from orchestrator.flint_bridge import apply_flint_migrations
+
+
+# Phase A-4 (2026-04-21): bridge no longer ships generate_strategy_code or
+# classify_formula or _render_*. Tests below that previously called
+# generate_strategy_code(_toy_zscore_artifact(), tmp_path) now use this
+# helper to materialize a valid Flint Strategy file. The strategy itself is
+# generic — these tests aren't checking strategy semantics, just plumbing.
+_TEST_STRATEGY_PY_CODE = '''
+from typing import List, Optional
+from flint.strategy.base import Strategy
+from flint.models import Candle, Signal
+
+
+class TestStrategy(Strategy):
+    """Generic test strategy — buys above 30-bar trailing close, else sells."""
+
+    def __init__(self, lookback: int = 30):
+        self.lookback = lookback
+
+    @property
+    def name(self) -> str:
+        return f"TestStrategy({self.lookback})"
+
+    def reset(self) -> None:
+        pass
+
+    def on_candle(
+        self, candle: Candle, history: List[Candle], ctx: Optional[object] = None
+    ) -> Signal:
+        if len(history) < self.lookback:
+            return Signal.HOLD
+        past = history[-self.lookback].close
+        if past <= 0:
+            return Signal.HOLD
+        return Signal.BUY if candle.close > past else Signal.SELL
+'''
+
+
+def _write_test_strategy_py(tmp_path: Path) -> Path:
+    out = tmp_path / "strategy.py"
+    out.write_text(_TEST_STRATEGY_PY_CODE)
+    return out
 
 
 def _bare_ledger(tmp_path: Path) -> Path:
@@ -411,7 +453,7 @@ def test_real_run_tech_walk_forward_proxy_is_conservative(tmp_path: Path, monkey
                             "correlation_to_existing_book_estimate": 0.1},
         "cost_budget": {"tokens_used": 18500, "compute_seconds": 72},
     }
-    accepted, sig_id, _ = submit_signal(signal)
+    accepted, sig_id, _ = submit_signal(signal, strategy_py_content=_TEST_STRATEGY_PY_CODE)
     assert accepted
     with ledger() as conn:
         conn.execute("UPDATE signals SET status = 'approved' WHERE signal_id = ?", (sig_id,))
@@ -519,7 +561,7 @@ def test_real_run_tech_skips_paper_below_promotion_threshold(tmp_path: Path, mon
                             "correlation_to_existing_book_estimate": 0.1},
         "cost_budget": {"tokens_used": 18500, "compute_seconds": 72},
     }
-    accepted, sig_id, _ = submit_signal(signal)
+    accepted, sig_id, _ = submit_signal(signal, strategy_py_content=_TEST_STRATEGY_PY_CODE)
     assert accepted
     with ledger() as conn:
         conn.execute("UPDATE signals SET status = 'approved' WHERE signal_id = ?", (sig_id,))
@@ -661,13 +703,11 @@ class DirectA2Marker(Strategy):
             "raw_flint_output_path": str(path) + ".raw",
         },
     )
-    # Stub generate_strategy_code to BLOW UP — if it's called, the test fails.
-    def _fail_generate(*a, **k):
-        raise AssertionError(
-            "bridge.generate_strategy_code was called but a direct-code strategy.py "
-            "was present — Phase A-2 contract violated"
-        )
-    monkeypatch.setattr("orchestrator.flint_bridge.generate_strategy_code", _fail_generate)
+    # Phase A-4 (2026-04-21): post-template-deletion, there is no fallback path
+    # for real_run_tech to call instead of direct-code. The original A-2 test
+    # blew up on generate_strategy_code; that function no longer exists, so
+    # the contract holds by construction. We still verify the filed file
+    # contains the researcher's marker class.
 
     from orchestrator.scheduler import real_run_tech
     result = real_run_tech(
@@ -1167,212 +1207,6 @@ def test_validator_accepts_adequate_oos_gap(_tmp_path: Path | None = None) -> No
     assert passed, f"Expected pass, got failures: {[(f.category, f.message) for f in fails]}"
 
 
-def test_classify_formula_zscore(_tmp_path: Path | None = None) -> None:
-    # Close-price z-score (no "funding" keyword) must classify as plain zscore.
-    # NOTE: formulas that reference funding get routed to funding_zscore instead
-    # (see test_classify_formula_funding_zscore).
-    f = "z = (close - mean_30d) / std_30d; signal = -sign(z) if abs(z) > 2 else 0"
-    assert classify_formula(f) == "zscore"
-
-    f2 = "z = (price - mean_30) / std_30; signal = -sign(z) if |z|>2"
-    assert classify_formula(f2) == "zscore"
-
-
-def test_classify_formula_momentum(_tmp_path: Path | None = None) -> None:
-    assert classify_formula("momentum_24h > 5%") == "momentum"
-    assert classify_formula("rate of change over 12 bars > threshold") == "momentum"
-    assert classify_formula("ROC(close, 20) > 0.05") == "momentum"
-
-
-def test_classify_formula_rsi(_tmp_path: Path | None = None) -> None:
-    assert classify_formula("RSI(14) < 30 long, RSI(14) > 70 short") == "rsi"
-    assert classify_formula("rsi crosses 30 from below") == "rsi"
-
-
-def test_classify_formula_funding_zscore(_tmp_path: Path | None = None) -> None:
-    """Phase 3 prep: funding z-score formulas must be distinguished from
-    close-price z-score formulas so the bridge can render a funding-aware
-    template (ctx.get_funding_rates) instead of a close-price template.
-    """
-    # Mock/realistic funding formulas
-    assert classify_formula(
-        "z = (funding - mean_30d_funding) / std_30d_funding; signal = -sign(z) if |z|>2"
-    ) == "funding_zscore"
-    assert classify_formula(
-        "funding rate z-score above 2"
-    ) == "funding_zscore"
-    assert classify_formula(
-        "fund_z = (funding_8h - rolling_mean_30d(funding_8h)) / rolling_std_30d(funding_8h)"
-    ) == "funding_zscore"
-    # Close-price z-score must still classify as zscore (not funding_zscore)
-    assert classify_formula(
-        "z = (close - mean_30) / std_30; signal = -sign(z) if |z|>2"
-    ) == "zscore"
-
-
-def test_classify_formula_cross_sectional_funding(_tmp_path: Path | None = None) -> None:
-    """Phase 3 Blocker 3: the highest-frequency rejected pattern is
-    cross-sectional funding carry (rank N perps by funding-MAD-z, long the
-    bottom k, short the top k). It must classify as cross_sectional_funding,
-    not the single-market funding_zscore template.
-
-    The classifier needs three signals to fire: (1) funding mention,
-    (2) cross-sectional / rank language, (3) multi-market vocabulary
-    (universe / median across / MAD / multiple market tokens).
-    """
-    # The canonical sig_08203e706683 formula
-    f = (
-        "For each perp i at time t: funding_72h_i = mean(hourly_funding_rate_i, 72h). "
-        "cross_section_z_i = (funding_72h_i - median_across_universe) / MAD_across_universe. "
-        "Rank perps by cross_section_z; short the top 2 (highest funding), "
-        "long the bottom 2 (lowest/most-negative funding)."
-    )
-    assert classify_formula(f) == "cross_sectional_funding"
-    # Shorter phrasings
-    assert classify_formula(
-        "Rank funding rates across SOL-PERP/BTC-PERP/ETH-PERP; short highest, long lowest"
-    ) == "cross_sectional_funding"
-    assert classify_formula(
-        "cross-sectional funding carry: long bottom-quartile funding, short top-quartile"
-    ) == "cross_sectional_funding"
-    # Single-market funding still routes to plain funding_zscore (NOT cross-sectional)
-    assert classify_formula(
-        "z_funding = (funding - mean_30d) / std_30d; long if z<-2, short if z>+2"
-    ) == "funding_zscore"
-
-
-def test_classify_formula_momentum_mom_prefix_variable(_tmp_path: Path | None = None) -> None:
-    """Phase 3 bug (2026-04-19): a 72h-momentum strategy on ETH-PERP failed
-    Tech with UNSUPPORTED because the classifier required the literal word
-    'momentum'. The researcher used the variable convention `mom_72h_t` and
-    `sign(mom_72h_{t-1})` — same family of bug as `funding_72h_i` failing
-    `\\bfunding\\b` (word boundary doesn't fire at letter-underscore).
-
-    Invariant: variable names like `mom_NNh` and `sign(mom_...)` count as a
-    momentum signal. So does a literal "log-return ... sum" or "sum of log-returns".
-    """
-    assert classify_formula(
-        "mom_72h_t = sum(r_{t-71..t}); pos = sign(mom_72h_{t-1})"
-    ) == "momentum"
-    assert classify_formula(
-        "mom_24h_t computed; trade sign(mom_24h)"
-    ) == "momentum"
-    # Cumulative-log-return phrasing
-    assert classify_formula(
-        "Let r_t = log(p_t) - log(p_{t-1}). Compute sum of log-returns over 72 bars; "
-        "go long if positive, short if negative."
-    ) == "momentum"
-
-
-def test_classify_formula_funding_vol_regime(_tmp_path: Path | None = None) -> None:
-    """Phase 3 bug (2026-04-19): a multi-market funding-vol-regime strategy
-    failed Tech with UNSUPPORTED. The mechanic isn't carry (cross-sectional
-    z) or mean reversion (single-market z) — it's "ride mean funding when
-    funding-vol is low, flat otherwise". Distinct template needed.
-
-    Trigger words used by researchers: rolling_std of funding, rolling_pct_rank,
-    fstd_NNd / fmean_NNd variable conventions, "funding-vol", "vol regime".
-    """
-    # The exact failing formula
-    assert classify_formula(
-        "for each market m in {SOL-PERP, BTC-PERP, ETH-PERP} on venue hyperliquid: "
-        "f = venue_funding_rates[m].rate_hourly. "
-        "fstd_7d = rolling_std(f, window=168). "
-        "fstd_rank_30d = rolling_pct_rank(fstd_7d, window=720). "
-        "fmean_7d = rolling_mean(f, window=168). "
-        "raw = +1 if (fstd_rank_30d <= 0.25 and fmean_7d > 0) else -1 if (fstd_rank_30d <= 0.25 and fmean_7d < 0) else 0."
-    ) == "funding_vol_regime"
-    # Shorter phrasing
-    assert classify_formula(
-        "funding-vol regime: when rolling_std(funding) is in low quartile, take sign(mean funding)"
-    ) == "funding_vol_regime"
-    # Single-market funding z-score must STILL go to funding_zscore (not vol_regime)
-    assert classify_formula(
-        "z = (funding - mean_30d_funding) / std_30d_funding"
-    ) == "funding_zscore"
-    # Cross-sectional carry must STILL go to cross_sectional_funding
-    assert classify_formula(
-        "Rank perps by funding cross-section MAD-z; long bottom-quartile, short top-quartile"
-    ) == "cross_sectional_funding"
-
-
-def test_classify_formula_cross_sectional_takes_precedence_over_vol_regime(_tmp_path: Path | None = None) -> None:
-    """Phase 3 bug (2026-04-21, sig_4d45f7c04bca): a cross-sectional funding
-    carry formula ('argmax_m across universe, short hot / long cold') got
-    routed to `funding_vol_regime` instead of `cross_sectional_funding`. The
-    researcher used the variable name `fmean_72_t_m`, which matches the
-    `fmean_\\d+` token in the vol-regime classifier. Since vol-regime was
-    listed BEFORE cross-sectional in _FORMULA_PATTERNS, it won — and the
-    bridge rendered a totally different mechanic (low-vol gated directional
-    carry) that produced ZERO TRADES in backtest because the gate never
-    fired. Wrong template = wrong strategy = wrong metrics.
-
-    Invariant: a formula with explicit cross-sectional language (argmax
-    across universe / rank ... perp / long bottom-K short top-K) must route
-    to cross_sectional_funding even if its variable names look vol-regime-
-    flavored. cross-sectional is the more-specific match.
-    """
-    # The exact sig_4d45f7c04bca formula shape
-    f = (
-        "Universe M = {SOL-PERP, BTC-PERP, ETH-PERP}. At every rebalance bar t: "
-        "for each m in M: fmean_72_t_m = rolling_mean(hourly_funding_rate_m, window=72h) ending at bar t. "
-        "rank across the cross-section at bar t: hot_m = argmax_m(fmean_72_t_m), "
-        "cold_m = argmin_m(fmean_72_t_m). "
-        "position at bar t+1 open (held for 48h): short hot_m, long cold_m."
-    )
-    assert classify_formula(f) == "cross_sectional_funding"
-    # A pure vol-regime formula (no cross/rank/argmax language) stays on vol_regime
-    assert classify_formula(
-        "for each m: fstd_7d = rolling_std(funding, 168); rolling_pct_rank of fstd; "
-        "take sign(fmean) if rank < 0.25"
-    ) == "funding_vol_regime"
-
-
-def test_classify_formula_bar_thrust_reversion(_tmp_path: Path | None = None) -> None:
-    """Phase 3 bug (2026-04-19, sig_sel3ncp1hxgf): an approved signal proposed
-    a TRUE-RANGE z-score combined with close-position-in-bar thrust filter
-    and a TIMED 6h exit. The old classifier matched the surface keyword
-    'z-score' (in a comment) and routed to the close-price `_render_zscore`
-    template — which throws away ALL the bar-internal mechanic and renders
-    a wrong-template strategy.
-
-    Invariant: when a formula has TR / true-range / bar-internal markers,
-    the bar_thrust_reversion template wins over generic zscore. Plain
-    close-price zscore must STILL route to zscore.
-    """
-    # The exact failing formula
-    f = (
-        "For each market m in {ETH-PERP, SOL-PERP} and hourly bar t: "
-        "tr_t = (high_t - low_t) / close_t  # normalized hourly true-range. "
-        "mu_t = mean(tr over trailing 720h, prior-only). "
-        "sd_t = std(tr over trailing 720h, prior-only). "
-        "trz_t = (tr_t - mu_t) / sd_t  # TR z-score, point-in-time. "
-        "cp_t = (close_t - low_t) / (high_t - low_t). "
-        "Entry: if trz_t > 2.5 AND cp_t > 0.90 enter SHORT next open; "
-        "if trz_t > 2.5 AND cp_t < 0.10 enter LONG next open. "
-        "Exit: timed at +6 bars."
-    )
-    assert classify_formula(f) == "bar_thrust_reversion"
-    # Shorter phrasing with explicit "true range"
-    assert classify_formula(
-        "When normalized true-range z-score > 2.5 and close-position-in-bar > 0.9, fade the move."
-    ) == "bar_thrust_reversion"
-    # Plain close-price zscore must STILL route to zscore (regression guard)
-    assert classify_formula(
-        "z = (close - mean_30) / std_30; signal = -sign(z) if |z|>2"
-    ) == "zscore"
-
-
-def test_classify_formula_unknown_returns_none(_tmp_path: Path | None = None) -> None:
-    # Equity formula — bridge cannot translate this
-    f = "CAR(t+1, t+60) on SUE > 2 universe, cross-sectional rank"
-    assert classify_formula(f) is None
-    assert classify_formula("some random text") is None
-
-
-from orchestrator.flint_bridge import generate_strategy_code
-
-
 def _toy_zscore_artifact(strat_id: str = "strat_aaaaaaaaaaaa", sig_id: str = "sig_bbbbbbbbbbbb") -> dict:
     return {
         "strategy_id": strat_id,
@@ -1389,263 +1223,13 @@ def _toy_zscore_artifact(strat_id: str = "strat_aaaaaaaaaaaa", sig_id: str = "si
     }
 
 
-def test_generate_strategy_code_writes_file(tmp_path: Path) -> None:
-    artifact = _toy_zscore_artifact()
-    out = generate_strategy_code(artifact, tmp_path)
-    assert out.exists()
-    assert out.suffix == ".py"
-    assert out.parent == tmp_path  # bridge writes directly into the requested dir
-
-
-def test_generate_strategy_code_is_loader_valid(tmp_path: Path) -> None:
-    """The emitted file must pass Flint's AST validator (allowed imports etc.)."""
-    from flint.strategy.loader import validate_strategy_code, load_user_strategy
-    out = generate_strategy_code(_toy_zscore_artifact(), tmp_path)
-    code = out.read_text()
-    result = validate_strategy_code(code)
-    assert result["valid"], f"Generated code rejected by Flint loader: {result['error']}"
-    # And it actually instantiates
-    strat = load_user_strategy(code)
-    assert strat is not None
-    assert hasattr(strat, "on_candle")
-    assert hasattr(strat, "reset")
-    assert isinstance(strat.name, str)
-
-
-def test_generate_strategy_code_momentum(tmp_path: Path) -> None:
-    art = _toy_zscore_artifact()
-    art["signal_construction"]["formula"] = "momentum over 24 bars > 5%"
-    art["signal_construction"]["lookback_window"] = "24h"
-    out = generate_strategy_code(art, tmp_path)
-    code = out.read_text()
-    assert "Momentum" in code  # template-specific marker
-
-
-def test_generate_strategy_code_rsi(tmp_path: Path) -> None:
-    art = _toy_zscore_artifact()
-    art["signal_construction"]["formula"] = "RSI(14) < 30 long, RSI(14) > 70 short"
-    art["signal_construction"]["lookback_window"] = "14h"
-    out = generate_strategy_code(art, tmp_path)
-    code = out.read_text()
-    assert "RSI" in code
-
-
-def test_generate_strategy_code_rejects_equities(tmp_path: Path) -> None:
-    art = _toy_zscore_artifact()
-    art["asset_class"] = "us_equities"
-    try:
-        generate_strategy_code(art, tmp_path)
-        raise AssertionError("Should have raised UnsupportedSignalError")
-    except UnsupportedSignalError as e:
-        assert "us_equities" in str(e) or "equity" in str(e).lower()
-
-
-def test_generate_strategy_code_funding_zscore(tmp_path: Path) -> None:
-    """Phase 3 prep: funding-based signals render a v2 template that reads
-    funding rates via ctx.get_funding_rates(), not close prices. The emitted
-    file must pass Flint's loader validator."""
-    art = _toy_zscore_artifact()
-    art["signal_construction"]["formula"] = (
-        "z = (funding - mean_30d_funding) / std_30d_funding; signal = -sign(z) if |z|>2"
-    )
-    art["signal_construction"]["lookback_window"] = "30d"
-    out = generate_strategy_code(art, tmp_path)
-    code = out.read_text()
-
-    # Must be a funding template, NOT a close-price template
-    assert "GeneratedFundingZScoreStrategy" in code
-    assert "ctx.get_funding_rates" in code
-    # Must NOT use close prices for the z-score value
-    assert "closes = np.array([c.close" not in code
-
-    # Flint loader must accept the emitted code
-    from flint.strategy.loader import validate_strategy_code, load_user_strategy
-    result = validate_strategy_code(code)
-    assert result["valid"], f"funding template rejected by loader: {result['error']}"
-    strat = load_user_strategy(code)
-    assert strat is not None
-    assert callable(getattr(strat, "on_candle", None))
-    assert callable(getattr(strat, "reset", None))
-
-
-def test_generate_strategy_code_cross_sectional_funding(tmp_path: Path) -> None:
-    """Phase 3 Blocker 3: a cross-sectional funding carry signal must render
-    a multi-market template that iterates over the universe each bar, calls
-    ctx.get_funding_rates(m, lookback) for each market, ranks by MAD-z, and
-    trades long-bottom-k / short-top-k. The same formula with a single-market
-    universe would render the plain funding_zscore template; we need the
-    cross-sectional class here because the formula carries cross-sectional
-    language.
-
-    The template must also pass Flint's loader validator (only whitelisted
-    imports, valid Strategy subclass).
-    """
-    art = _toy_zscore_artifact(strat_id="strat_xs_test_1", sig_id="sig_xs_test_1")
-    art["universe"] = {"specification": "SOL-PERP, BTC-PERP, ETH-PERP on Hyperliquid"}
-    art["asset_class"] = "crypto_perps"
-    art["signal_construction"]["formula"] = (
-        "For each perp i: funding_72h_i = mean(hourly_funding_rate_i, 72h). "
-        "cross_section_z_i = (funding_72h_i - median_across_universe) / MAD_across_universe. "
-        "Rank perps by cross_section_z; short top 1 (highest), long bottom 1 (lowest)."
-    )
-    art["signal_construction"]["lookback_window"] = "72h"
-
-    out = generate_strategy_code(art, tmp_path)
-    code = out.read_text()
-
-    # Template-specific marker
-    assert "GeneratedCrossSectionalFundingStrategy" in code
-    # Must reference every market from the universe
-    for market in ("SOL-PERP", "BTC-PERP", "ETH-PERP"):
-        assert market in code, f"universe market {market} missing from generated code"
-    # Must call ctx.get_funding_rates per market
-    assert "get_funding_rates" in code
-    # Must use median + MAD (not std/mean) — that's the cross-sectional signal
-    assert "median" in code.lower()
-    assert "mad" in code.lower() or "deviation" in code.lower()
-    # Must NOT be the single-market funding template
-    assert "GeneratedFundingZScoreStrategy" not in code
-
-    # Flint loader must accept the emitted code
-    from flint.strategy.loader import validate_strategy_code, load_user_strategy
-    result = validate_strategy_code(code)
-    assert result["valid"], f"cross-sectional template rejected by loader: {result['error']}"
-    strat = load_user_strategy(code)
-    assert strat is not None
-    assert callable(getattr(strat, "on_candle", None))
-    assert callable(getattr(strat, "reset", None))
-    assert isinstance(strat.name, str)
-
-
-def test_generate_strategy_code_momentum_with_mom_prefix(tmp_path: Path) -> None:
-    """Phase 3 bug (2026-04-19): the failing ETH-PERP momentum signal must
-    now route to the momentum template AND emit Flint-loader-valid code.
-    Same artifact shape that failed Tech in production."""
-    art = _toy_zscore_artifact(strat_id="strat_momtest_001", sig_id="sig_momtest_001")
-    art["asset_class"] = "crypto_perps"
-    art["universe"] = {"specification": "ETH-PERP on Hyperliquid"}
-    art["signal_construction"]["formula"] = (
-        "Inputs: hourly Pyth close price p_t for ETH-PERP. "
-        "Let r_t = log(p_t) - log(p_{t-1}). "
-        "mom_72h_t = sum(r_{t-71..t}). "
-        "Trade sign(mom_72h_{t-1}) gated by low realized vol."
-    )
-    art["signal_construction"]["lookback_window"] = "72h"
-    out = generate_strategy_code(art, tmp_path)
-    code = out.read_text()
-    assert "Momentum" in code
-    from flint.strategy.loader import validate_strategy_code, load_user_strategy
-    assert validate_strategy_code(code)["valid"]
-    assert load_user_strategy(code) is not None
-
-
-def test_generate_strategy_code_funding_vol_regime(tmp_path: Path) -> None:
-    """Phase 3 bug (2026-04-19): the failing multi-market funding-vol-regime
-    signal must now render a valid strategy. Template iterates the universe,
-    per market computes (a) rolling std of recent funding, (b) ranks that std
-    against a longer window, and only takes the carry direction (sign of mean
-    funding) when the std-rank is in the low quartile."""
-    art = _toy_zscore_artifact(strat_id="strat_fvr_test_1", sig_id="sig_fvr_test_1")
-    art["asset_class"] = "crypto_perps"
-    art["universe"] = {"specification": "SOL-PERP, BTC-PERP, ETH-PERP on Hyperliquid"}
-    art["signal_construction"]["formula"] = (
-        "for each market m in {SOL-PERP, BTC-PERP, ETH-PERP} on hyperliquid: "
-        "f = venue_funding_rates[m].rate_hourly. "
-        "fstd_7d = rolling_std(f, window=168). "
-        "fstd_rank_30d = rolling_pct_rank(fstd_7d, window=720). "
-        "fmean_7d = rolling_mean(f, window=168). "
-        "raw = +1 if (fstd_rank_30d <= 0.25 and fmean_7d > 0) else -1 if (fstd_rank_30d <= 0.25 and fmean_7d < 0) else 0."
-    )
-    art["signal_construction"]["lookback_window"] = "30d"
-
-    out = generate_strategy_code(art, tmp_path)
-    code = out.read_text()
-    assert "GeneratedFundingVolRegimeStrategy" in code
-    for market in ("SOL-PERP", "BTC-PERP", "ETH-PERP"):
-        assert market in code, f"universe market {market} missing"
-    # Must call ctx.get_funding_rates per market and use the std/rank/mean machinery
-    assert "get_funding_rates" in code
-    assert "std" in code.lower() or "var" in code.lower()
-    # Must NOT pick the carry / single-market funding template
-    assert "GeneratedCrossSectionalFundingStrategy" not in code
-    assert "GeneratedFundingZScoreStrategy" not in code
-
-    from flint.strategy.loader import validate_strategy_code, load_user_strategy
-    result = validate_strategy_code(code)
-    assert result["valid"], f"funding_vol_regime template rejected: {result['error']}"
-    strat = load_user_strategy(code)
-    assert strat is not None
-    assert callable(getattr(strat, "on_candle", None))
-    assert callable(getattr(strat, "reset", None))
-    assert isinstance(strat.name, str)
-
-
-def test_generate_strategy_code_bar_thrust_reversion(tmp_path: Path) -> None:
-    """Phase 3 bug (2026-04-19): the failing TR-z + close-position thrust signal
-    must render the bar_thrust_reversion template, not the close-price zscore one."""
-    art = _toy_zscore_artifact(strat_id="strat_btr_test_1", sig_id="sig_btr_test_1")
-    art["asset_class"] = "crypto_perps"
-    art["universe"] = {"specification": "ETH-PERP, SOL-PERP on Hyperliquid"}
-    art["signal_construction"]["formula"] = (
-        "For each market m in {ETH-PERP, SOL-PERP}: "
-        "tr_t = (high_t - low_t) / close_t. "
-        "trz_t = (tr_t - mean(tr, 720)) / std(tr, 720)  # TR z-score. "
-        "cp_t = (close_t - low_t) / (high_t - low_t). "
-        "Entry: trz>2.5 AND cp>0.9 → short; trz>2.5 AND cp<0.1 → long. "
-        "Exit: timed +6 bars."
-    )
-    art["signal_construction"]["lookback_window"] = "720h"
-
-    out = generate_strategy_code(art, tmp_path)
-    code = out.read_text()
-    assert "GeneratedBarThrustReversionStrategy" in code
-    for market in ("ETH-PERP", "SOL-PERP"):
-        assert market in code
-    # Must use bar internals (high/low) — not a pure close-price strategy
-    assert ".high" in code or "high_t" in code or "_high" in code or "_normalized_tr" in code
-    # Must NOT pick the simple close-price zscore template
-    assert "GeneratedZScoreStrategy" not in code
-
-    from flint.strategy.loader import validate_strategy_code, load_user_strategy
-    result = validate_strategy_code(code)
-    assert result["valid"], f"bar_thrust_reversion template rejected: {result['error']}"
-    strat = load_user_strategy(code)
-    assert strat is not None
-    assert callable(getattr(strat, "on_candle", None))
-    assert callable(getattr(strat, "reset", None))
-    assert isinstance(strat.name, str)
-
-
-def test_generate_strategy_code_accepts_non_solana_perps(tmp_path: Path) -> None:
-    """Flint trades BTC-PERP, ETH-PERP, and other non-Solana perps via Hyperliquid/CCXT.
-    The bridge must accept any perp with a Pyth feed, not just solana_perps."""
-    for market in ["BTC-PERP", "ETH-PERP", "ARB-PERP"]:
-        art = _toy_zscore_artifact()
-        art["universe"] = {"specification": f"{market} on Hyperliquid"}
-        # asset_class may still be "solana_perps" (Kubera schema is narrow) OR a
-        # hypothetical "crypto_perps" — bridge doesn't care, it looks at universe.
-        art["asset_class"] = "solana_perps"
-        out = generate_strategy_code(art, tmp_path / market)
-        assert out.exists(), f"bridge rejected {market}"
-
-
-def test_generate_strategy_code_rejects_unknown_formula(tmp_path: Path) -> None:
-    art = _toy_zscore_artifact()
-    art["signal_construction"]["formula"] = "CAR(t+1, t+60) on SUE > 2 universe, cross-sectional rank"
-    try:
-        generate_strategy_code(art, tmp_path)
-        raise AssertionError("Should have raised UnsupportedSignalError")
-    except UnsupportedSignalError as e:
-        assert "CAR" in str(e) or "formula" in str(e).lower()
-
-
 from orchestrator.flint_bridge import run_backtest, start_paper
 from unittest.mock import patch
 
 
 def test_start_paper_posts_correct_body(tmp_path: Path) -> None:
     art = _toy_zscore_artifact()
-    strat_path = generate_strategy_code(art, tmp_path)
+    strat_path = _write_test_strategy_py(tmp_path)
 
     captured = {}
 
@@ -1671,8 +1255,10 @@ def test_start_paper_posts_correct_body(tmp_path: Path) -> None:
     assert body["market"] == "SOL-PERP"
     assert body["initial_capital"] == 10_000.0
     assert body["venue"] == "drift"
-    # Generated code must travel inside the request — flint serve compiles it
-    assert "GeneratedZScoreStrategy" in body["code"]
+    # Code must travel inside the request unmodified — flint serve compiles it.
+    # Phase A-4: tests use _write_test_strategy_py which writes a TestStrategy
+    # class. (Pre-A-4 the bridge emitted GeneratedZScoreStrategy via templates.)
+    assert "TestStrategy" in body["code"]
     # Kill switch wired into risk_config
     assert body["risk_config"]["max_drawdown_pct"] == 0.10
     assert body["risk_config"]["max_position_pct"] == 0.95
@@ -1680,7 +1266,7 @@ def test_start_paper_posts_correct_body(tmp_path: Path) -> None:
 
 def test_start_paper_raises_on_http_error(tmp_path: Path) -> None:
     art = _toy_zscore_artifact()
-    strat_path = generate_strategy_code(art, tmp_path)
+    strat_path = _write_test_strategy_py(tmp_path)
 
     def boom(url: str, payload: dict, timeout: int = 120) -> dict:
         raise RuntimeError("connection refused (is `flint serve` running?)")
@@ -1715,7 +1301,7 @@ def _make_synthetic_candles(n: int = 500, market: str = "SOL-PERP", resolution_s
 def test_run_backtest_returns_full_schema(tmp_path: Path) -> None:
     # Generate a strategy file
     art = _toy_zscore_artifact()
-    strat_path = generate_strategy_code(art, tmp_path)
+    strat_path = _write_test_strategy_py(tmp_path)
 
     # Pre-populate the store with synthetic candles so run_backtest doesn't hit Drift
     from flint.store import FlintStore
@@ -1893,7 +1479,7 @@ def test_bridge_end_to_end(tmp_path: Path) -> None:
     art = _toy_zscore_artifact()
 
     # 1. Generate
-    strat_path = generate_strategy_code(art, tmp_path / "strat")
+    strat_path = _write_test_strategy_py(tmp_path)
 
     # 2. Backtest on synthetic candles
     from flint.store import FlintStore
@@ -2005,7 +1591,7 @@ def test_real_run_tech_processes_one_signal(tmp_path: Path, monkeypatch) -> None
                             "correlation_to_existing_book_estimate": 0.1},
         "cost_budget": {"tokens_used": 18500, "compute_seconds": 72},
     }
-    accepted, sig_id, _ = submit_signal(signal)
+    accepted, sig_id, _ = submit_signal(signal, strategy_py_content=_TEST_STRATEGY_PY_CODE)
     assert accepted
 
     # Manually advance to 'approved' (skipping QSD mock for test isolation)
@@ -2188,30 +1774,10 @@ def test_reconcile_orphans_kills_unknown_sessions(tmp_path: Path, monkeypatch) -
     assert killed == [("orphan_99", True)]
 
 
-def test_generate_strategy_code_friendly_error_on_mock_artifact(tmp_path: Path) -> None:
-    """A mock-mode artifact (only strategy fields, no signal fields) should raise
-    a ValueError with a message that explains the merge-with-signal pattern."""
-    mock_artifact = {
-        "strategy_id": "strat_xxxxxxxxxxxx",
-        "parent_signal_id": "sig_xxxxxxxxxxxx",
-        "created_at": "2026-04-16T00:00:00Z",
-        "backtest": {"oos_sharpe": 1.0, "walk_forward_sharpe": 0.8, "correlation_to_live_book": 0.1},
-    }
-    try:
-        generate_strategy_code(mock_artifact, tmp_path)
-    except ValueError as e:
-        msg = str(e)
-        assert "asset_class" in msg
-        # Hint should explain the merge pattern
-        assert "signal_construction" in msg or "Required" in msg
-    else:
-        raise AssertionError("expected ValueError")
-
-
 def test_run_backtest_friendly_error_on_list_universe(tmp_path: Path) -> None:
     """A list passed as `universe` should raise ValueError, not TypeError from regex."""
     art = _toy_zscore_artifact()
-    strat_path = generate_strategy_code(art, tmp_path)
+    strat_path = _write_test_strategy_py(tmp_path)
     try:
         run_backtest(strat_path, {
             "start_date": "2023-11-14", "end_date": "2023-11-30",
@@ -2259,7 +1825,7 @@ def test_run_backtest_loads_funding_when_requested(tmp_path: Path) -> None:
         "z = (funding - mean_30d_funding) / std_30d_funding; signal = -sign(z) if |z|>2"
     )
     art["signal_construction"]["lookback_window"] = "30d"
-    strat_path = generate_strategy_code(art, tmp_path)
+    strat_path = _write_test_strategy_py(tmp_path)
 
     captured_kwargs = {}
     orig_bt_engine = None
@@ -2350,7 +1916,7 @@ def test_run_backtest_multi_market_passes_dict_to_engine(tmp_path: Path) -> None
         "Rank; short top, long bottom."
     )
     art["signal_construction"]["lookback_window"] = "24h"
-    strat_path = generate_strategy_code(art, tmp_path)
+    strat_path = _write_test_strategy_py(tmp_path)
 
     captured_run_args = {}
     captured_kwargs = {}
@@ -2438,7 +2004,7 @@ def test_run_backtest_works_with_concurrent_writer(tmp_path: Path) -> None:
         _time.sleep(1.5)
 
         art = _toy_zscore_artifact()
-        strat_path = generate_strategy_code(art, tmp_path)
+        strat_path = _write_test_strategy_py(tmp_path)
 
         # Before the fix: this raises "IO Error: Could not set lock on file ...
         #   Conflicting lock is held in <python> (PID ...) by user ..."
@@ -2464,7 +2030,7 @@ def test_run_backtest_works_with_concurrent_writer(tmp_path: Path) -> None:
 
 def test_run_backtest_friendly_error_on_bad_capital(tmp_path: Path) -> None:
     art = _toy_zscore_artifact()
-    strat_path = generate_strategy_code(art, tmp_path)
+    strat_path = _write_test_strategy_py(tmp_path)
     try:
         run_backtest(strat_path, {
             "start_date": "2023-11-14", "end_date": "2023-11-30",
@@ -2479,7 +2045,7 @@ def test_run_backtest_friendly_error_on_bad_capital(tmp_path: Path) -> None:
 
 def test_start_paper_validates_kill_switch_range(tmp_path: Path) -> None:
     art = _toy_zscore_artifact()
-    strat_path = generate_strategy_code(art, tmp_path)
+    strat_path = _write_test_strategy_py(tmp_path)
     try:
         start_paper(strat_path, {
             "initial_capital": 10_000.0, "max_position_size": 0.5,
@@ -2504,27 +2070,6 @@ def _run_all() -> None:
             test_migration_adds_is_mock_column,
             test_validator_rejects_short_oos_gap,
             test_validator_accepts_adequate_oos_gap,
-            test_classify_formula_zscore,
-            test_classify_formula_momentum,
-            test_classify_formula_rsi,
-            test_classify_formula_unknown_returns_none,
-            test_generate_strategy_code_writes_file,
-            test_generate_strategy_code_is_loader_valid,
-            test_generate_strategy_code_momentum,
-            test_generate_strategy_code_rsi,
-            test_generate_strategy_code_rejects_equities,
-            test_generate_strategy_code_accepts_non_solana_perps,
-            test_generate_strategy_code_rejects_unknown_formula,
-            test_classify_formula_funding_zscore,
-            test_classify_formula_cross_sectional_funding,
-            test_classify_formula_momentum_mom_prefix_variable,
-            test_classify_formula_funding_vol_regime,
-            test_classify_formula_bar_thrust_reversion,
-            test_generate_strategy_code_funding_zscore,
-            test_generate_strategy_code_cross_sectional_funding,
-            test_generate_strategy_code_momentum_with_mom_prefix,
-            test_generate_strategy_code_funding_vol_regime,
-            test_generate_strategy_code_bar_thrust_reversion,
             test_run_backtest_loads_funding_when_requested,
             test_run_backtest_multi_market_passes_dict_to_engine,
             test_run_backtest_works_with_concurrent_writer,
@@ -2537,7 +2082,6 @@ def _run_all() -> None:
             test_poll_live_fills_returns_kubera_shape,
             test_deploy_live_raises_clearly,
             test_bridge_end_to_end,
-            test_generate_strategy_code_friendly_error_on_mock_artifact,
             test_run_backtest_friendly_error_on_list_universe,
             test_run_backtest_friendly_error_on_bad_capital,
             test_start_paper_validates_kill_switch_range,

@@ -58,7 +58,7 @@ candles = store.query_candles("SOL-PERP", 3600, start_ts, end_ts)
 funding = store.query_venue_funding("hyperliquid", "BTC-PERP", start_ts, end_ts)
 ```
 
-**Anything else you need → propose as `data_requirements.sources` and flag the gap in your signal.** The Flint provider table is in `.claude/agents/researcher.md`.
+**Anything else you need → propose as `data_requirements.sources` and flag the gap in your signal.** The Flint provider table lives in `.claude/agents/researcher_flint.md` (post Phase A-4).
 
 ## Bridge templates supported today
 

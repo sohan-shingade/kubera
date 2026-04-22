@@ -458,38 +458,35 @@ def real_run_tech(
             }
 
             # 1. Resolve strategy code.
-            # Phase A-2 (2026-04-21): if the researcher submitted a Flint
-            # Strategy class directly (signals.strategy_py_path populated),
-            # use that — it's the researcher's intent verbatim, not a
-            # template approximation. Re-validate the AST defensively in case
-            # the file was tampered with between review and tech.
-            # If no strategy_py_path (legacy template-path signal), fall back
-            # to bridge.generate_strategy_code. Legacy path will be removed
-            # in A-4 once direct-code proves stable.
+            # Phase A-4 (2026-04-21): direct-code is the ONLY path. Approved
+            # signals must have signals.strategy_py_path populated. If a legacy
+            # signal (pre-A-1, no strategy_py_path) somehow reaches Tech, we
+            # log it loudly and skip — there is no template fallback anymore.
+            # The researcher must resubmit via the direct-code path.
             strat_dir = FIRM_ROOT / "strategies" / strat_id
             strat_dir.mkdir(parents=True, exist_ok=True)
             strategy_py_path_raw = row["strategy_py_path"] if "strategy_py_path" in row.keys() else None
-            via_direct_code = False
-            if strategy_py_path_raw and Path(strategy_py_path_raw).exists():
-                try:
-                    from flint.strategy.loader import validate_strategy_code
-                    code = Path(strategy_py_path_raw).read_text()
-                    vresult = validate_strategy_code(code)
-                except Exception as e:
-                    vresult = {"valid": False, "error": f"revalidation raised: {e}"}
-                if not vresult.get("valid"):
-                    # Tampered or newly-invalid code. Leave signal at 'approved'
-                    # (reviewer can re-examine) and surface a clear failure.
-                    log(f"real_run_tech: code_tampered for {sig_id}: {vresult.get('error')}")
-                    failed.append({"signal_id": sig_id, "reason": f"strategy.py revalidation failed: {vresult.get('error')}"})
-                    continue
-                strat_path = strat_dir / "strategy.py"
-                strat_path.write_text(code)
-                via_direct_code = True
-                log(f"real_run_tech: using researcher-submitted strategy.py for {sig_id}")
-            else:
-                strat_path = flint_bridge.generate_strategy_code(merged_artifact, strat_dir)
-                log(f"real_run_tech: using template-generated strategy for {sig_id} (legacy path)")
+            if not strategy_py_path_raw or not Path(strategy_py_path_raw).exists():
+                log(f"real_run_tech: SKIP {sig_id} — no strategy_py_path on approved signal "
+                    f"(template path was removed in A-4). Researcher must resubmit with strategy.py.")
+                failed.append({"signal_id": sig_id, "reason": "missing strategy_py_path (legacy/pre-A1 signal); template path deleted"})
+                continue
+
+            # Defensive re-validation of the AST in case the file was tampered
+            # with between reviewer signoff and Tech pickup.
+            try:
+                from flint.strategy.loader import validate_strategy_code
+                code = Path(strategy_py_path_raw).read_text()
+                vresult = validate_strategy_code(code)
+            except Exception as e:
+                vresult = {"valid": False, "error": f"revalidation raised: {e}"}
+            if not vresult.get("valid"):
+                log(f"real_run_tech: code_tampered for {sig_id}: {vresult.get('error')}")
+                failed.append({"signal_id": sig_id, "reason": f"strategy.py revalidation failed: {vresult.get('error')}"})
+                continue
+            strat_path = strat_dir / "strategy.py"
+            strat_path.write_text(code)
+            log(f"real_run_tech: using researcher-submitted strategy.py for {sig_id}")
 
             # 2. Derive backtest window
             if bt_window_override is not None:
@@ -625,12 +622,12 @@ def real_run_tech(
             produced.append(strat_id)
             log(f"real_run_tech: produced {strat_id} from {sig_id} (oos={bt['oos_sharpe']:.2f})")
 
-        except flint_bridge.UnsupportedSignalError as e:
-            log(f"real_run_tech: UNSUPPORTED {sig_id}: {e}")
-            failed.append({"signal_id": sig_id, "reason": f"unsupported: {e}"})
-            # Mark signal as rejected so it stops appearing in approved queue
-            with ledger() as conn:
-                conn.execute("UPDATE signals SET status = 'rejected' WHERE signal_id = ?", (sig_id,))
+        # Phase A-4 (2026-04-21): UnsupportedSignalError catch removed — that
+        # exception only ever fired from generate_strategy_code, which no
+        # longer exists. With direct-code submission, the AST validator at
+        # submission time (orchestrator.submit_signal) is the single point
+        # where invalid code rejects; nothing in real_run_tech can raise
+        # UnsupportedSignalError anymore.
         except Exception as e:
             log(f"real_run_tech: ERROR {sig_id}: {type(e).__name__}: {e}")
             failed.append({"signal_id": sig_id, "reason": f"{type(e).__name__}: {e}"})
