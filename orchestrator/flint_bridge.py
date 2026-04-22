@@ -435,6 +435,110 @@ def run_backtest(strategy_path: Path, config: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Walk-forward
+# ---------------------------------------------------------------------------
+
+def run_walk_forward(strategy_path: Path, config: dict, n_folds: int = 5) -> dict:
+    """Real walk-forward analysis: divide [start_date, end_date] into N
+    equal-time slices, run backtest on each, return per-fold + aggregate
+    metrics. Replaces the oos_sharpe × 0.5 PROXY (RUNBOOK §9.7).
+
+    Why this matters (2026-04-22 finding): single-window Tech backtests on
+    the post-cutoff 3-month slice were giving deeply negative Sharpe
+    estimates that turned out to be mostly a regime-change effect, not
+    statements about strategy quality. The 5-fold spread reveals whether
+    a strategy's edge is robust across regimes (consistent positive folds)
+    or just one lucky window (one big fold, others zero).
+
+    Args:
+      strategy_path: same as run_backtest
+      config:        same as run_backtest. start_date / end_date define
+                     the FULL span that gets sliced. Each fold inherits
+                     the same fee_model / risk_free_rate_annual / etc.
+      n_folds:       number of equal-time slices (default 5)
+
+    Returns:
+      {
+        "folds": [{"start": "...", "end": "...", "sharpe": <rf-adj>,
+                    "trades_count": int, "max_drawdown_pct": float}, ...],
+        "median_sharpe": float,        # promotion gate uses this
+        "min_sharpe": float,           # regime-stability gate
+        "mean_sharpe": float,
+        "n_folds": int,
+        "windows_with_zero_trades": int,
+      }
+
+    A fold with zero trades is treated as Sharpe=0 (not None) — this is
+    the conservative choice for the promotion gate (median across folds).
+    Strategies that never fire in some regimes look worse, which is
+    correct (you can't deploy a strategy that doesn't trade).
+    """
+    if n_folds < 2:
+        raise ValueError(f"n_folds must be >= 2, got {n_folds}")
+    if "start_date" not in config or "end_date" not in config:
+        raise ValueError("config must include start_date and end_date for walk-forward")
+
+    start_ts = _date_to_ts(config["start_date"])
+    end_ts = _date_to_ts(config["end_date"])
+    if end_ts <= start_ts:
+        raise ValueError(f"end_date must be after start_date for walk-forward")
+
+    span_s = end_ts - start_ts
+    fold_s = span_s // n_folds
+
+    folds_out = []
+    sharpes_for_agg = []
+    zero_trade_folds = 0
+
+    for k in range(n_folds):
+        fs = start_ts + k * fold_s
+        fe = start_ts + (k + 1) * fold_s if k < n_folds - 1 else end_ts
+        fold_config = dict(config)
+        fold_config["start_date"] = datetime.fromtimestamp(fs, tz=timezone.utc).strftime("%Y-%m-%d")
+        fold_config["end_date"] = datetime.fromtimestamp(fe, tz=timezone.utc).strftime("%Y-%m-%d")
+        # Each fold writes to its own raw subdir so we don't collide.
+        fold_config["raw_output_dir"] = str(Path(config.get("raw_output_dir", "/tmp")) / f"wf_fold_{k}")
+
+        try:
+            r = run_backtest(strategy_path, fold_config)
+            sh = float(r.get("oos_sharpe") or 0.0)
+            tc = int(r.get("trades_count") or 0)
+            dd = float(r.get("max_drawdown_pct") or 0.0)
+        except Exception as e:
+            # A fold can fail (insufficient bars, etc.). Treat as Sharpe=0,
+            # don't break the run; surface the error in the fold record.
+            sh, tc, dd = 0.0, 0, 0.0
+            folds_out.append({
+                "start": fold_config["start_date"], "end": fold_config["end_date"],
+                "sharpe": 0.0, "trades_count": 0, "max_drawdown_pct": 0.0,
+                "error": f"{type(e).__name__}: {e}",
+            })
+            sharpes_for_agg.append(0.0)
+            zero_trade_folds += 1
+            continue
+
+        if tc == 0:
+            zero_trade_folds += 1
+        folds_out.append({
+            "start": fold_config["start_date"], "end": fold_config["end_date"],
+            "sharpe": sh, "trades_count": tc, "max_drawdown_pct": dd,
+        })
+        sharpes_for_agg.append(sh)
+
+    sorted_sh = sorted(sharpes_for_agg)
+    n = len(sorted_sh)
+    median = sorted_sh[n // 2] if n % 2 == 1 else 0.5 * (sorted_sh[n // 2 - 1] + sorted_sh[n // 2])
+    return {
+        "folds": folds_out,
+        "median_sharpe": float(median),
+        "min_sharpe": float(min(sharpes_for_agg)) if sharpes_for_agg else 0.0,
+        "mean_sharpe": float(sum(sharpes_for_agg) / len(sharpes_for_agg)) if sharpes_for_agg else 0.0,
+        "n_folds": n_folds,
+        "windows_with_zero_trades": zero_trade_folds,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Paper trading
 # ---------------------------------------------------------------------------
 

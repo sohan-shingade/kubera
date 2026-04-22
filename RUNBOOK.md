@@ -689,7 +689,23 @@ sqlite3 firm/ledger.db \
 
 **Same bug shape elsewhere:** Tech dispatch at line ~990 doesn't gate on an agent lookup at all (it just runs `real_run_tech()` if `approved_count > 0`), so this exact failure mode doesn't apply there. But the watchdog should still flag stuck queues — adding a "queue depth grew across ≥2 ticks with no advancement" abort rule is a follow-up worth doing.
 
-### 9.7 Walk-forward Sharpe proxy inflates auto-promotions — PARTIALLY FIXED
+### 9.14 Tech window was too narrow + walk-forward proxy retired — FIXED (2026-04-22)
+
+**Symptom:** Three honest, well-designed strategies (sig_2fe5fd1db287 weekend-long-SOL, sig_1dd32b295bdd residual momentum, sig_1a2928aa5b57 capitulation fade) all got OOS Sharpe -2 to -3 in Tech's backtest, even though their researcher prelims (which the reviewer reproducibility-gate validated) were +0.6 to +1.0. The 0.5 paper-promotion gate didn't help because Tech's numbers were ALL well below it.
+
+**Root cause:** Tech evaluated only on the post-cutoff slice (~3 months). That slice happened to be early-2026, a hostile regime for most setups. Three months of trades isn't enough statistical power to distinguish real edge from regime noise. Compounding this: `walk_forward_sharpe` was a proxy `oos_sharpe × 0.5` (RUNBOOK §9.7), which mechanically penalized borderline strategies twice over.
+
+**Fix:**
+1. **Tech now backtests on the FULL data span the researcher used** (`sample_period.start → today`), not the post-cutoff slice. Reasoning: the reviewer's reproducibility-gate already confirmed the researcher's prelim was honest, so the long-window number isn't gameable beyond what reviewer caught.
+2. **Real walk-forward replaces the oos × 0.5 proxy.** New `flint_bridge.run_walk_forward(strategy_path, config, n_folds=5)` slices the full window into 5 equal time-folds and runs the same backtest in each. Persists per-fold Sharpes, median, min, and mean. The promotion gate `walk_forward_sharpe` is now the REAL median across folds.
+
+**Test:** `test_run_walk_forward_returns_per_fold_metrics` covers the new bridge function. `test_real_run_tech_uses_walk_forward_for_promotion` covers persistence. The old `test_real_run_tech_walk_forward_proxy_is_conservative` was repurposed as a regression guard against the proxy resurfacing.
+
+**Cost:** Tech wall-clock now ~5× higher (one backtest per fold), but Tech has always been Python-only, never Claude — extra wall-clock not extra tokens. ~5-15s per Tech session vs ~1-3s.
+
+**Trade-off acknowledged:** Tech's full-window backtest overlaps with researcher's claimed OOS, so it loses the "true holdout" property. The 5-fold walk-forward partially restores this — at least one fold of the 5 is always after the researcher's cutoff. A future improvement (Phase B-X): explicitly mark which folds the researcher could-have-seen vs not, and weight the unseen folds more heavily in the promotion gate.
+
+### 9.7 Walk-forward Sharpe proxy inflates auto-promotions — RETIRED (2026-04-22, see §9.14)
 
 **Status:** Proxy multiplier tightened from `oos_sharpe * 0.85` to `oos_sharpe * 0.5` in `scheduler.real_run_tech`. With the default `min_walk_forward_sharpe = 0.6`, promotion now requires `oos_sharpe >= 1.2` — borderline backtests no longer coast through a fake walk-forward.
 

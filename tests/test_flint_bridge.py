@@ -506,13 +506,15 @@ def test_validator_rejects_short_oos_gap(_tmp_path: Path | None = None) -> None:
         f"Expected insufficient_oos_gap rejection, got: {[f.category for f in fails]}"
 
 
-def test_real_run_tech_walk_forward_proxy_is_conservative(tmp_path: Path, monkeypatch) -> None:
-    """RUNBOOK §9.7 fix: when Flint doesn't compute walk-forward, the bridge uses
-    a CONSERVATIVE proxy of oos_sharpe * 0.5 (not 0.85 or higher). This makes
-    auto-promotion require oos_sharpe >= 1.2 given the default min_walk_forward_sharpe=0.6.
+def test_real_run_tech_walk_forward_no_longer_uses_proxy(tmp_path: Path, monkeypatch) -> None:
+    """SUPERSEDED 2026-04-22: the oos × 0.5 proxy is gone — replaced by
+    real walk-forward (test_real_run_tech_uses_walk_forward_for_promotion
+    covers the new behavior). This test now serves as a regression guard:
+    if the proxy ever sneaks back in, the assertion fails.
 
-    Stubs run_backtest to return a known oos_sharpe=1.5 so we can lock down the
-    exact proxy ratio — catches any regression that loosens the multiplier.
+    Setup: stub run_backtest to return oos=1.5 AND stub run_walk_forward
+    to return median 0.42 (clearly different from 1.5 × 0.5 = 0.75).
+    The persisted walk_forward_sharpe should be 0.42, NOT 0.75.
     """
     ledger_path = tmp_path / "ledger.db"
     firm_root = tmp_path / "firm"
@@ -584,6 +586,15 @@ def test_real_run_tech_walk_forward_proxy_is_conservative(tmp_path: Path, monkey
     }
     monkeypatch.setattr("orchestrator.flint_bridge.run_backtest",
                         lambda path, config: stub_bt_result)
+    # Stub walk-forward to return a median that's clearly NOT the proxy 1.5×0.5=0.75.
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_walk_forward",
+        lambda path, config, n_folds=5: {
+            "folds": [{"start": "2024-01", "end": "2024-06", "sharpe": 0.42, "trades_count": 12}] * 5,
+            "median_sharpe": 0.42, "min_sharpe": 0.42, "mean_sharpe": 0.42,
+            "n_folds": 5, "windows_with_zero_trades": 0,
+        },
+    )
     monkeypatch.setattr("orchestrator.flint_bridge._http_post_json",
                         lambda url, payload, timeout=120: {"session_id": "proxy_test_sess", "status": "running"})
 
@@ -602,11 +613,11 @@ def test_real_run_tech_walk_forward_proxy_is_conservative(tmp_path: Path, monkey
     oos = row["oos_sharpe"]
     wf = row["walk_forward_sharpe"]
     assert oos == 1.5
-    expected_wf = 1.5 * 0.5   # CONSERVATIVE proxy — RUNBOOK §9.7
-    assert abs(wf - expected_wf) < 0.001, (
-        f"walk_forward_sharpe should be oos_sharpe * 0.5 = {expected_wf}, got {wf}. "
-        f"A looser multiplier (e.g. 0.85) lets marginal backtests auto-promote to paper "
-        f"without real walk-forward validation. See RUNBOOK §9.7."
+    # walk_forward_sharpe MUST be 0.42 (the real walk-forward median),
+    # NOT 0.75 (the dead oos × 0.5 proxy).
+    assert abs(wf - 0.42) < 0.001, (
+        f"walk_forward_sharpe should be the REAL walk-forward median 0.42, got {wf}. "
+        f"If you see 0.75 ( = 1.5 × 0.5 ), the dead oos×0.5 proxy resurfaced."
     )
 
 
@@ -2233,6 +2244,157 @@ def test_run_backtest_works_with_concurrent_writer(tmp_path: Path) -> None:
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait(timeout=2)
+
+
+def test_run_walk_forward_returns_per_fold_metrics(tmp_path: Path) -> None:
+    """Phase A polish (2026-04-22): replace the oos_sharpe × 0.5 walk-forward
+    PROXY (RUNBOOK §9.7) with REAL walk-forward — divide the full data
+    range into N equal-time slices, run backtest on each, report per-fold
+    Sharpe + median + min. Auto-promoter then gates on the median across
+    folds, not a single noisy 3-month window.
+
+    Invariants:
+      1. Returns a dict with keys: folds (list of {start, end, sharpe,
+         trades_count}), median_sharpe, min_sharpe, mean_sharpe, n_folds.
+      2. Default n_folds = 5.
+      3. Each fold uses the same fee/slippage/rf model as run_backtest.
+      4. Total wall-clock ~= n_folds × single backtest (no parallelism
+         needed — single Tech session is fine).
+    """
+    from flint.store import FlintStore
+    from orchestrator.flint_bridge import run_walk_forward
+    db = tmp_path / "flint.duckdb"
+    store = FlintStore(str(db))
+    # 800 hourly bars = 33 days; 5 folds × ~6 days each. Just enough for
+    # the strategy to fire some trades in each fold.
+    store.upsert_candles(_make_synthetic_candles(n=800))
+    store.close()
+
+    strat_path = _write_test_strategy_py(tmp_path)
+    result = run_walk_forward(
+        strat_path,
+        {
+            "start_date": "2023-11-14",
+            "end_date":   "2023-12-17",
+            "initial_capital": 10_000.0,
+            "universe": "SOL-PERP",
+            "store_path": str(db),
+            "raw_output_dir": str(tmp_path / "wf"),
+        },
+        n_folds=5,
+    )
+
+    assert "folds" in result
+    assert isinstance(result["folds"], list)
+    assert len(result["folds"]) == 5, f"expected 5 folds, got {len(result['folds'])}"
+    for f in result["folds"]:
+        assert "start" in f and "end" in f
+        assert "sharpe" in f
+        assert "trades_count" in f
+    # Aggregate metrics
+    assert "median_sharpe" in result
+    assert "min_sharpe" in result
+    assert "mean_sharpe" in result
+    assert "n_folds" in result
+    assert result["n_folds"] == 5
+    # Sanity: median and min should be finite numbers (or None for zero-trade folds)
+    assert result["median_sharpe"] is not None
+    assert result["min_sharpe"] is not None
+
+
+def test_real_run_tech_uses_walk_forward_for_promotion(tmp_path: Path, monkeypatch) -> None:
+    """real_run_tech now stores the REAL walk-forward median in
+    strategies.walk_forward_sharpe (replacing the oos × 0.5 proxy). Test:
+    stub bridge.run_walk_forward to return a known median, verify the
+    persisted row matches."""
+    import importlib
+    import sqlite3
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+    (firm_root / "strategies").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    init_ledger(ledger_path)
+    from orchestrator import register_agent
+    register_agent("researcher_wf", role="researcher", daily_signal_quota=10)
+
+    sig_id = "sig_wf_test_0001"
+    sig_dir = firm_root / "signals" / sig_id
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    strategy_py_path = sig_dir / "strategy.py"
+    strategy_py_path.write_text(_TEST_STRATEGY_PY_CODE)
+    signal_json_path = sig_dir / "signal.json"
+    signal_json_path.write_text(_json_dumps_minimal_signal(sig_id, "researcher_wf"))
+
+    conn = sqlite3.connect(ledger_path)
+    conn.execute(
+        "INSERT INTO signals (signal_id, researcher_id, created_at, asset_class, "
+        "artifact_path, status, strategy_py_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sig_id, "researcher_wf", "2026-04-22T00:00:00Z", "crypto_perps",
+         str(signal_json_path), "approved", str(strategy_py_path)),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_backtest",
+        lambda path, config: {
+            "oos_sharpe": 0.6, "oos_sharpe_gross": 0.85, "risk_free_rate_annual": 0.05,
+            "walk_forward_sharpe": None,
+            "max_drawdown_pct": -5.0, "turnover_annualized": 30.0,
+            "total_return_pct": 5.0, "trades_count": 25,
+            "correlation_to_live_book": None,
+            "oos_period": {"start": "2023-11-01", "end": "2026-04-22"},
+            "transaction_costs_bps": 5.0, "slippage_model": "FillPipeline",
+            "raw_flint_output_path": str(path) + ".raw",
+        },
+    )
+    # Walk-forward returns a clearly-distinct median (0.42) so we can verify
+    # it's the value persisted, not the run_backtest 0.6.
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_walk_forward",
+        lambda path, config, n_folds=5: {
+            "folds": [
+                {"start": "2024-01", "end": "2024-06", "sharpe": 0.30, "trades_count": 10},
+                {"start": "2024-06", "end": "2024-12", "sharpe": 0.55, "trades_count": 12},
+                {"start": "2024-12", "end": "2025-06", "sharpe": 0.42, "trades_count": 14},
+                {"start": "2025-06", "end": "2025-12", "sharpe": 0.71, "trades_count": 11},
+                {"start": "2025-12", "end": "2026-04", "sharpe": -0.10, "trades_count": 8},
+            ],
+            "median_sharpe": 0.42,
+            "min_sharpe": -0.10,
+            "mean_sharpe": 0.376,
+            "n_folds": 5,
+        },
+    )
+
+    from orchestrator.scheduler import real_run_tech
+    result = real_run_tech(
+        store_path=str(tmp_path / "unused.duckdb"),
+        bt_window_override=("2025-10-01", "2026-04-15"),
+    )
+    assert len(result["produced"]) == 1
+    strat_id = result["produced"][0]
+
+    conn = sqlite3.connect(ledger_path)
+    row = conn.execute(
+        "SELECT oos_sharpe, walk_forward_sharpe FROM strategies WHERE strategy_id=?",
+        (strat_id,),
+    ).fetchone()
+    conn.close()
+    assert abs(row[0] - 0.6) < 1e-9, f"oos_sharpe should be the bridge's 0.6, got {row[0]}"
+    assert abs(row[1] - 0.42) < 1e-9, (
+        f"walk_forward_sharpe should be the REAL median 0.42 (not the proxy 0.30 = oos*0.5), got {row[1]}"
+    )
 
 
 def test_run_backtest_subtracts_risk_free_rate(tmp_path: Path) -> None:

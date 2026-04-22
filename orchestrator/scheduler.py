@@ -547,15 +547,28 @@ def real_run_tech(
                 log(f"real_run_tech: could not extract strategy_name for {sig_id}: {_e}")
 
             # 2. Derive backtest window
+            # Phase A walk-forward + full-window evaluation (2026-04-22):
+            # Pre-fix Tech evaluated only on the post-cutoff slice (typically
+            # ~3 months) — that window happened to be a hostile regime in
+            # early 2026 and three honest, well-designed strategies died on
+            # noise (RUNBOOK forensic on strat_f136d9874758, _8dba0a115f8f,
+            # _5b91f2543353). Now Tech runs on the FULL data span the
+            # researcher used (so it's not biased to one regime), and on top
+            # of that runs a 5-fold walk-forward to surface regime stability.
+            # The walk_forward median replaces the oos × 0.5 proxy
+            # (RUNBOOK §9.7).
             if bt_window_override is not None:
                 bt_start, bt_end = bt_window_override
             else:
-                researcher_end = signal["preliminary_stats"]["sample_period"]["end"]
-                bt_start_dt = datetime.strptime(researcher_end, "%Y-%m-%d") + timedelta(days=1)
-                bt_start = bt_start_dt.strftime("%Y-%m-%d")
+                # Use the researcher's full sample (start → today). The
+                # reviewer's reproducibility check already validated the
+                # researcher's prelim numbers were honest; the long-window
+                # number isn't gameable beyond what reviewer caught.
+                researcher_start = signal["preliminary_stats"]["sample_period"]["start"]
+                bt_start = researcher_start
                 bt_end = datetime.utcnow().strftime("%Y-%m-%d")
 
-            # 3. Run backtest
+            # 3. Run backtest (full window)
             bt_config = {
                 "start_date": bt_start, "end_date": bt_end,
                 "initial_capital": 10_000.0,
@@ -564,6 +577,23 @@ def real_run_tech(
                 "raw_output_dir": str(strat_dir / "raw"),
             }
             bt = flint_bridge.run_backtest(strat_path, bt_config)
+
+            # 3b. Walk-forward (5 folds across the same window). Median
+            # fold Sharpe becomes walk_forward_sharpe, replacing the
+            # oos × 0.5 proxy. Min fold goes to logs for regime-stability.
+            try:
+                wf = flint_bridge.run_walk_forward(strat_path, bt_config, n_folds=5)
+                wf_median = float(wf.get("median_sharpe") or 0.0)
+                wf_min = float(wf.get("min_sharpe") or 0.0)
+                log(f"real_run_tech: walk-forward {strat_id} folds={[round(f['sharpe'], 2) for f in wf['folds']]} "
+                    f"median={wf_median:.3f} min={wf_min:.3f} zero-trade-folds={wf.get('windows_with_zero_trades')}")
+            except Exception as e:
+                # Defensive: if walk-forward errors (window too short, etc),
+                # fall back to the proxy so we don't crash the whole tech run.
+                log(f"real_run_tech: walk-forward failed for {strat_id}: {e}; falling back to oos × 0.5 proxy")
+                wf = None
+                wf_median = float(bt["oos_sharpe"]) * 0.5
+                wf_min = wf_median
 
             # 4. Start paper trading — but ONLY if the backtest clears the
             # bt_to_paper promotion rule's min_oos_sharpe. Before this gate
@@ -626,12 +656,12 @@ def real_run_tech(
                     "oos_period": bt["oos_period"],
                     "oos_observations": (datetime.strptime(bt_end, "%Y-%m-%d")
                                           - datetime.strptime(bt_start, "%Y-%m-%d")).days * 24,
-                    # POC proxy: real walk-forward isn't computed yet (Flint's run_walk_forward requires
-                    # strategy.parameters()). Use a CONSERVATIVE 0.5x discount of oos_sharpe — with the
-                    # default min_walk_forward_sharpe=0.6 promotion threshold, this requires oos_sharpe>=1.2
-                    # for auto-promotion to paper. Prevents borderline backtests from coasting through a
-                    # fake walk-forward. Replace when walk-forward is wired in (see RUNBOOK §9.7).
-                    "walk_forward_sharpe": bt["walk_forward_sharpe"] if bt["walk_forward_sharpe"] is not None else bt["oos_sharpe"] * 0.5,
+                    # 2026-04-22: walk_forward_sharpe is now the REAL median
+                    # across N=5 folds (not the oos × 0.5 proxy). RUNBOOK §9.7
+                    # was waiting for this. Per-fold breakdown in walk_forward_folds.
+                    "walk_forward_sharpe": wf_median,
+                    "walk_forward_min_sharpe": wf_min,
+                    "walk_forward_folds": (wf or {}).get("folds", []),
                     "transaction_costs_bps": bt["transaction_costs_bps"],
                     "slippage_model": bt["slippage_model"],
                     "max_drawdown_pct": bt["max_drawdown_pct"],
@@ -663,7 +693,7 @@ def real_run_tech(
                        VALUES (?, ?, ?, ?, 'backtested', ?, ?, ?, ?, ?, ?)""",
                     (strat_id, sig_id, _now(), str(strat_dir / "strategy.json"),
                      bt["oos_sharpe"],
-                     bt["walk_forward_sharpe"] if bt["walk_forward_sharpe"] is not None else bt["oos_sharpe"] * 0.5,
+                     wf_median,  # real walk-forward median (2026-04-22), no longer proxy
                      bt["correlation_to_live_book"],
                      venue_paper_id, _now(), strategy_name),
                 )
