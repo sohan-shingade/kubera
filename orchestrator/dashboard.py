@@ -240,6 +240,36 @@ def api_strategy_detail(strategy_id):
     if filed.exists():
         result["filed_strategy_py"] = filed.read_text()
 
+    # Lifecycle: transitions for both the strategy and its parent signal,
+    # chronologically. This is what the user calls "current status, created,
+    # under review, etc" — the full lineage.
+    parent_sig = strategy.get("parent_signal_id")
+    with ledger() as conn:
+        if parent_sig:
+            tr_rows = conn.execute(
+                "SELECT entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning "
+                "FROM transitions WHERE entity_id IN (?, ?) ORDER BY occurred_at",
+                (strategy_id, parent_sig),
+            ).fetchall()
+            rej_rows = conn.execute(
+                "SELECT target_id, target_type, rejected_by, rejected_at, stage, category, reasoning "
+                "FROM rejections WHERE target_id IN (?, ?) ORDER BY rejected_at",
+                (strategy_id, parent_sig),
+            ).fetchall()
+        else:
+            tr_rows = conn.execute(
+                "SELECT entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning "
+                "FROM transitions WHERE entity_id = ? ORDER BY occurred_at",
+                (strategy_id,),
+            ).fetchall()
+            rej_rows = conn.execute(
+                "SELECT target_id, target_type, rejected_by, rejected_at, stage, category, reasoning "
+                "FROM rejections WHERE target_id = ? ORDER BY rejected_at",
+                (strategy_id,),
+            ).fetchall()
+    result["transitions"] = [dict(r) for r in tr_rows]
+    result["rejections"] = [dict(r) for r in rej_rows]
+
     return jsonify(result)
 
 
@@ -783,15 +813,76 @@ async function openStrategyDetail(strategyId) {
 
     let html = '';
 
-    // Header — strategy id, stage, parent signal, researcher
+    // Header — strategy id, stage, parent signal, researcher, parent signal status
+    const sigStatus = data.signal ? data.signal.status : null;
     html += `<div class="detail-section">
       <div class="mono" style="font-size: 14px;">${_esc(strategyId)}</div>
       <div class="muted" style="margin-top: 4px;">
-        Parent signal <span class="mono">${_esc(s.parent_signal_id)}</span>
+        Parent signal <span class="mono">${_esc(s.parent_signal_id)}</span>${sigStatus ? ` (status <span class="mono">${_esc(sigStatus)}</span>)` : ''}
         ${data.signal && data.signal.researcher_id ? ` · researcher <span class="mono">${_esc(data.signal.researcher_id)}</span>` : ''}
-        · stage <span class="mono">${_esc(s.stage)}</span>
+        · strategy stage <span class="mono">${_esc(s.stage)}</span>
       </div>
     </div>`;
+
+    // Lifecycle — chronological transitions from signal-creation through current state.
+    // Each row: timestamp, what changed, who changed it, reasoning if any.
+    const transitions = data.transitions || [];
+    if (transitions.length) {
+      html += `<div class="detail-section">
+        <h3>Lifecycle (${transitions.length} step${transitions.length === 1 ? '' : 's'})</h3>
+        <table style="width: 100%; font-size: 11px;">
+          <thead><tr>
+            <th style="text-align:left; padding: 4px 6px; color: #888;">When</th>
+            <th style="text-align:left; padding: 4px 6px; color: #888;">Entity</th>
+            <th style="text-align:left; padding: 4px 6px; color: #888;">Transition</th>
+            <th style="text-align:left; padding: 4px 6px; color: #888;">By</th>
+          </tr></thead>
+          <tbody>`;
+      for (const t of transitions) {
+        const when = new Date(t.occurred_at).toLocaleString();
+        const ent = t.entity_type === 'signal' ? 'sig' : 'strat';
+        let arrowClass = '';
+        if (t.to_status === 'rejected') arrowClass = 'reject';
+        else if (t.to_status === 'approved' || t.to_status === 'live_real') arrowClass = 'approve';
+        else if (String(t.to_status || '').startsWith('live')) arrowClass = 'promote';
+        else if (String(t.actor || '').includes('auto_promot')) arrowClass = 'promote';
+        const fromStatus = t.from_status || '∅';
+        let row = `<tr>
+          <td style="padding: 4px 6px; color: #aaa; white-space: nowrap;" class="mono">${_esc(when)}</td>
+          <td style="padding: 4px 6px;" class="muted">${_esc(ent)}</td>
+          <td style="padding: 4px 6px;"><span class="${arrowClass}">${_esc(fromStatus)} → ${_esc(t.to_status)}</span></td>
+          <td style="padding: 4px 6px;" class="muted mono">${_esc(t.actor)}</td>
+        </tr>`;
+        if (t.reasoning) {
+          row += `<tr><td colspan="4" style="padding: 0 6px 6px; color: #888; font-size: 11px; line-height: 1.4;">↳ ${_esc(t.reasoning).slice(0, 600)}${(t.reasoning || '').length > 600 ? '…' : ''}</td></tr>`;
+        }
+        html += row;
+      }
+      html += `</tbody></table></div>`;
+    }
+
+    // Rejections — only render if any. Most strategies that exist have an
+    // approved parent signal (so 0 rejections); but if a researcher
+    // resubmitted a similar idea and the parent signal had history, it
+    // shows up here.
+    const rejections = data.rejections || [];
+    if (rejections.length) {
+      html += `<div class="detail-section">
+        <h3>Rejections (${rejections.length})</h3>`;
+      for (const r of rejections) {
+        const when = new Date(r.rejected_at).toLocaleString();
+        html += `<div style="padding: 8px 0; border-bottom: 1px solid #2a2a2a;">
+          <div>
+            <span class="pill" style="background: #3a0a0a; color: #f87171;">${_esc(r.category)}</span>
+            <span class="muted mono" style="margin-left: 8px; font-size: 11px;">${_esc(when)}</span>
+            <span class="muted" style="margin-left: 8px; font-size: 11px;">by ${_esc(r.rejected_by)}</span>
+            ${r.target_id !== strategyId ? `<span class="muted" style="margin-left: 8px; font-size: 10px;">(target: <span class="mono">${_esc(r.target_id)}</span>)</span>` : ''}
+          </div>
+          <p style="margin: 6px 0 0; font-size: 11px; color: #d0d0d0; line-height: 1.5;">${_esc(r.reasoning)}</p>
+        </div>`;
+      }
+      html += `</div>`;
+    }
 
     // Researcher's claim + mechanism + why-persists
     if (eh.claim || eh.mechanism) {
