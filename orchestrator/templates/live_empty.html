@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/live.css">{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+{% call m.panel('LIVE BOOK · idle', heavy=True) %}
+  <div class="live-empty-hero">
+    <pre class="live-funnel">
+  submitted ──▶ approved ──▶ backtested ──▶ paper ──▶ livesim ──▶ pending ══▶ <b>live_real</b>
+    </pre>
+    <div class="muted">NO LIVE STRATEGIES — strategies reach this page only after human signoff.</div>
+  </div>
+{% endcall %}
+
+{% call m.panel('THRESHOLDS') %}
+  <table class="table">
+    {{ m.table_header(['rule','min OOS','min paper','min days']) }}
+    <tbody>
+    {% for t in thresholds %}
+      <tr><td>{{ t.rule_id }}</td><td>{{ t.min_oos_sharpe }}</td>
+          <td>{{ t.min_paper_sharpe }}</td><td>{{ t.min_days }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endcall %}
+
+{% call m.panel('CLOSEST TO PROMOTION · pending signoff') %}
+  <table class="table">
+    {{ m.table_header(['id','name','paper Sharpe','OOS','days']) }}
+    <tbody>
+    {% for p in pending %}
+      <tr><td>{{ p.strategy_id }}</td><td>{{ p.strategy_name or '—' }}</td>
+          <td>{{ '%.2f' % p.paper_sharpe if p.paper_sharpe is not none else '—' }}</td>
+          <td>{{ '%.2f' % p.oos_sharpe if p.oos_sharpe is not none else '—' }}</td>
+          <td>{{ p.paper_days_completed or 0 }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">— none waiting —</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endcall %}
+
+{% call m.panel('CLOSEST IN PAPER · live_simulated top 5') %}
+  <table class="table">
+    {{ m.table_header(['id','name','paper Sharpe','OOS','days']) }}
+    <tbody>
+    {% for p in livesim %}
+      <tr><td>{{ p.strategy_id }}</td><td>{{ p.strategy_name or '—' }}</td>
+          <td>{{ '%.2f' % p.paper_sharpe if p.paper_sharpe is not none else '—' }}</td>
+          <td>{{ '%.2f' % p.oos_sharpe if p.oos_sharpe is not none else '—' }}</td>
+          <td>{{ p.paper_days_completed or 0 }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">— none —</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endcall %}
+{% endblock %}
