@@ -1,3 +1,6 @@
 .live-funnel { color: var(--amber); line-height: 1.6; margin: 0; }
 .live-funnel b { color: var(--phosphor); }
 .live-empty-hero { padding: 10px 0; }
+.live-hero { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 20px; align-items: center; }
+.live-kill .btn--kill { display: inline-block; padding: 10px 18px; color: var(--loss); background: rgba(232,77,77,.08); border: 1px solid #5a2020; text-decoration: none; letter-spacing: var(--track-label); font-weight: 700; }
+.live-kill .btn--kill:hover { background: rgba(232,77,77,.14); }

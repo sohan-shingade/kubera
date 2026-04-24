@@ -1,7 +1,38 @@
-{# orchestrator/templates/live_populated.html — populated state filled in Task 17 #}
 {% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/live.css">{% endblock %}
 {% block content %}
-<section class="panel"><div class="panel__title">LIVE BOOK</div><div class="panel__body">
-Placeholder for populated state; see Task 17.
-</div></section>
+{% import 'macros.html' as m %}
+{% set total_cap = live_real | sum(attribute='live_capital_usd') %}
+{% set total_pnl = live_real | sum(attribute='live_pnl_usd') %}
+
+{% call m.panel('LIVE BOOK · real capital', heavy=True) %}
+  <div class="live-hero">
+    {{ m.stat('deployed capital', '$%s' % '{:,.0f}'.format(total_cap), tone='phosphor') }}
+    {{ m.stat('live PnL', ('+$' if total_pnl >= 0 else '-$') ~ '{:,.0f}'.format(total_pnl | abs),
+              tone='gain' if total_pnl>0 else ('loss' if total_pnl<0 else 'neutral')) }}
+    {{ m.stat('strategies', live_real|length, tone='phosphor') }}
+    <div class="live-kill">
+      <a class="btn btn--kill" href="/signoff/kill-all">KILL ALL</a>
+    </div>
+  </div>
+{% endcall %}
+
+{% call m.panel('POSITIONS') %}
+  <table class="table">
+    {{ m.table_header(['id','name','capital','PnL','drawdown','venue','positions']) }}
+    <tbody>
+    {% for s in live_real %}
+      <tr>
+        <td>{{ s.strategy_id }}</td>
+        <td>{{ s.strategy_name or '—' }}</td>
+        <td>${{ '{:,.0f}'.format(s.live_capital_usd or 0) }}</td>
+        <td>{{ ('+$' if (s.live_pnl_usd or 0) >= 0 else '-$') ~ '{:,.0f}'.format((s.live_pnl_usd or 0) | abs) if s.live_pnl_usd is not none else '—' }}</td>
+        <td>{{ '%.2f%%' % (s.live_drawdown_pct or 0) }}</td>
+        <td>{{ s.live_venue or '—' }}</td>
+        <td><code>{{ s.live_positions_json }}</code></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endcall %}
 {% endblock %}
