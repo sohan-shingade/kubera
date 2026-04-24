@@ -67,7 +67,7 @@ def _agents_heartbeat():
         )]
 
 
-_PARTIALS = {
+_PARTIALS: dict = {
     "pipeline":           ("partials/pipeline.html",           lambda: {"counts": _pipeline_counts()}),
     "vitals":             ("partials/vitals.html",             lambda: {"v": _vitals()}),
     "ticker":             ("partials/ticker.html",             lambda: {"rows": _ticker()}),

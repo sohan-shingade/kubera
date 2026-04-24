@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/paper.css">{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+{% call m.panel('PAPER PORTFOLIO', heavy=True) %}
+  <div id="paper-port" hx-get="/partials/paper_portfolio" hx-trigger="every 10s">
+    {% include 'partials/paper_portfolio.html' %}
+  </div>
+{% endcall %}
+
+{% call m.panel('PAPER STRATEGIES') %}
+  <div id="paper-strats" hx-get="/partials/paper_strategies" hx-trigger="every 10s">
+    {% include 'partials/paper_strategies.html' %}
+  </div>
+{% endcall %}
+
+{% call m.panel('PAPER PnL (AGGREGATE)') %}
+  <canvas id="paper-pnl-chart" width="900" height="220"></canvas>
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <script>
+    (function() {
+      var pts = {{ pnl_series | tojson }};
+      new Chart(document.getElementById('paper-pnl-chart'), {
+        type: 'line',
+        data: { labels: pts.map(function(p) { return p.t; }),
+                datasets: [{ data: pts.map(function(p) { return p.pnl; }),
+                             borderColor: '#e8a849', borderWidth: 1, fill: false, pointRadius: 0 }]},
+        options: { plugins: { legend: { display: false }},
+                   scales: { x: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { display: false }},
+                              y: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { color: '#1f1f1f' }}}}
+      });
+    })();
+  </script>
+{% endcall %}
+
+{% call m.panel('KILLED SESSIONS') %}
+  <div id="killed" hx-get="/partials/killed_sessions" hx-trigger="every 15s">
+    {% include 'partials/killed_sessions.html' %}
+  </div>
+{% endcall %}
+{% endblock %}

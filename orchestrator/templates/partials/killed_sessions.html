@@ -1,0 +1,13 @@
+{% import 'macros.html' as m %}
+<table class="table">
+  {{ m.table_header(['killed at','session','agent','reason','by']) }}
+  <tbody>
+  {% for k in killed %}
+    <tr><td>{{ k.killed_at[:19] if k.killed_at else '—' }}</td>
+        <td>{{ k.session_id }}</td><td>{{ k.agent_id }}</td>
+        <td>{{ k.reason }}</td><td>{{ k.killed_by }}</td></tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">— no killed sessions —</td></tr>
+  {% endfor %}
+  </tbody>
+</table>

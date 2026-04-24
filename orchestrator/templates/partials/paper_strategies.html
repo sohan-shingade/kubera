@@ -1,0 +1,18 @@
+{% import 'macros.html' as m %}
+<table class="table">
+  {{ m.table_header(['id','name','stage','initial','PnL','Sharpe','days','venue']) }}
+  <tbody>
+  {% for s in strategies %}
+    <tr>
+      <td>{{ s.strategy_id }}</td>
+      <td>{{ s.strategy_name or '—' }}</td>
+      <td>{{ m.stage_pill(s.stage) }}</td>
+      <td>${{ '{:,.0f}'.format(s.initial_capital_usd or 0) }}</td>
+      <td>{{ '%+.0f' % s.paper_pnl_usd if s.paper_pnl_usd is not none else '—' }}</td>
+      <td>{{ '%.2f' % s.paper_sharpe if s.paper_sharpe is not none else '—' }}</td>
+      <td>{{ s.paper_days_completed or 0 }}</td>
+      <td>{{ s.venue_paper_id or '—' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>

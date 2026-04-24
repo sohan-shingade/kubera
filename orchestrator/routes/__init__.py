@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from flask import Flask
 
-from orchestrator.routes import legacy_api, stream, home, partials, strategies
+from orchestrator.routes import legacy_api, stream, home, partials, strategies, paper
 
 
 def register_blueprints(app: Flask) -> None:
@@ -12,3 +12,10 @@ def register_blueprints(app: Flask) -> None:
     app.register_blueprint(home.bp)
     app.register_blueprint(partials.bp)
     app.register_blueprint(strategies.bp)
+    app.register_blueprint(paper.bp)
+    # Register paper-related partials now that paper module is imported
+    partials._PARTIALS.update({
+        "paper_portfolio":  ("partials/paper_portfolio.html",  lambda: {"portfolio": paper._portfolio()}),
+        "paper_strategies": ("partials/paper_strategies.html", lambda: {"strategies": paper._paper_strategies()}),
+        "killed_sessions":  ("partials/killed_sessions.html",  lambda: {"killed": paper._killed_sessions()}),
+    })
