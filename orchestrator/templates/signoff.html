@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/signoff.css">{% endblock %}
+{% block js %}<script src="/static/js/signoff.js" type="module" defer></script>{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+{% call m.panel('SIGNOFF RITUAL — live_real promotion', heavy=True) %}
+  <div class="signoff-grid">
+    <div class="signoff-summary">
+      <div class="label">STRATEGY</div>
+      <h1 class="signoff-id">{{ s.strategy_id }}</h1>
+      <div class="muted">{{ s.strategy_name or '(unnamed)' }}</div>
+
+      <div class="signoff-stats">
+        {{ m.stat('OOS', '%.2f' % s.oos_sharpe if s.oos_sharpe is not none else '—') }}
+        {{ m.stat('Paper Sharpe', '%.2f' % s.paper_sharpe if s.paper_sharpe is not none else '—') }}
+        {{ m.stat('Paper PnL', '%+.0f' % s.paper_pnl_usd if s.paper_pnl_usd is not none else '—',
+                  tone='gain' if (s.paper_pnl_usd or 0)>0 else 'neutral') }}
+        {{ m.stat('Days', s.paper_days_completed or 0) }}
+      </div>
+
+      <div class="label" style="margin-top:24px">RISK DISCLOSURES</div>
+      <ul class="signoff-disc">
+        {% for d in disclosures %}<li>{{ d }}</li>{% endfor %}
+      </ul>
+    </div>
+
+    <form class="signoff-form" method="post" action="/signoff/{{ s.strategy_id }}">
+      {% if error %}<div class="signoff-error">{{ error }}</div>{% endif %}
+      <label for="confirm-name">type the strategy id to confirm</label>
+      <input id="confirm-name" name="confirm_name" placeholder="{{ s.strategy_id }}" autocomplete="off" spellcheck="false">
+      <label for="reason" style="margin-top: 14px">reason</label>
+      <textarea id="reason" name="reason" rows="4" placeholder="validated thresholds, drawdown in bounds, liquidity OK"></textarea>
+      <button class="btn btn--signoff" type="submit" disabled>APPROVE · live_real</button>
+      <a class="btn btn--cancel" href="/">cancel</a>
+    </form>
+  </div>
+{% endcall %}
+{% endblock %}
