@@ -1,0 +1,28 @@
+:root {
+  --void:         #09090b;
+  --surface:      #0e0e12;
+  --panel:        #141418;
+  --panel-hi:     #1a1a1f;
+  --border:       #222228;
+  --border-hi:    #33333d;
+  --amber:        #e8a849;
+  --amber-dim:    #b8842e;
+  --phosphor:     #c8ff57;
+  --phosphor-d:   rgba(200,255,87,.15);
+  --terminal:     #c0c0c8;
+  --ghost:        #78788a;
+  --gain:         #57c84d;
+  --loss:         #e84d4d;
+  --pending:      #fbbf24;
+  --stage-bt:       #1a1a2e;
+  --stage-paper:    #1a2a1a;
+  --stage-livesim:  #2a2a0d;
+  --stage-pending:  #3a2a0a;
+  --stage-livereal: #0a3a1a;
+  --stage-paused:   #2a1a1a;
+  --stage-killed:   #3a0a0a;
+  --font-mono:    'JetBrains Mono', ui-monospace, monospace;
+  --font-display: 'Playfair Display', Georgia, serif;
+  --track-chrome: .15em;
+  --track-label:  .2em;
+}
