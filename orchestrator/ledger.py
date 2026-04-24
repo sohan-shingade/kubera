@@ -508,15 +508,23 @@ def start_session(
 def end_session(
     conn_or_path: str,
     session_id: str,
+    agent_id: str,
     outcome: str = "completed",
 ) -> None:
-    """Mark a session ended (by session_key) and emit session.ended."""
+    """Mark a session ended (by session_key) and emit session.ended.
+
+    Args:
+        conn_or_path: Path to the SQLite ledger file (or None for default).
+        session_id: The session_key of the session to end.
+        agent_id: The agent that owned this session; used as the event actor.
+        outcome: A short description of how the session ended (default: "completed").
+    """
     with ledger(conn_or_path) as conn:
         conn.execute(
             "UPDATE sessions SET ended_at = ?, exit_code = 0 WHERE session_key = ?",
             (_now_iso(), session_id),
         )
-    _emit("session.ended", "unknown", session_id, {"outcome": outcome})
+    _emit("session.ended", agent_id, session_id, {"outcome": outcome})
 
 
 def kill_session(
