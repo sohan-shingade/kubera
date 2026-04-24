@@ -1,0 +1,9 @@
+{% import 'macros.html' as m %}
+<div class="heartbeat">
+  {% for a in agents %}
+    <span class="heartbeat__agent">
+      {{ m.status_dot('in_flight' if a.in_flight else ('active' if a.active else 'idle')) }}
+      <span class="heartbeat__name">{{ a.agent_id }}</span>
+    </span>
+  {% endfor %}
+</div>

@@ -1,0 +1,8 @@
+{% import 'macros.html' as m %}
+<div class="ticker">
+  {% for r in rows %}
+    {% set tone = 'phosphor' if r.type in ('human.signoff',) else
+                  'loss' if r.type in ('session.killed','rejection.recorded') else 'amber' %}
+    {{ m.ticker_row(r.at[11:19], r.actor, r.type, r.target, tone) }}
+  {% endfor %}
+</div>

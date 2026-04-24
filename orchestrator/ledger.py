@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS signals (
         'submitted', 'under_review', 'rejected', 'approved',
         'in_implementation', 'live', 'archived'
     )),
-    tokens_used INTEGER NOT NULL DEFAULT 0
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    direct_code TEXT,
+    payload TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_signals_status ON signals(status);
 CREATE INDEX IF NOT EXISTS idx_signals_researcher ON signals(researcher_id);
@@ -67,7 +69,12 @@ CREATE TABLE IF NOT EXISTS strategies (
     live_sharpe REAL,
     stage_entered_at TEXT,
     human_signed_off_by TEXT,
-    human_signed_off_at TEXT
+    human_signed_off_at TEXT,
+    initial_capital_usd REAL DEFAULT 0,
+    live_capital_usd REAL DEFAULT 0,
+    live_venue TEXT,
+    live_positions_json TEXT,
+    live_drawdown_pct REAL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_strategies_stage ON strategies(stage);
 
@@ -140,7 +147,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     tokens_used INTEGER DEFAULT 0,
     artifacts_produced TEXT,
     notes TEXT,
-    session_key TEXT UNIQUE
+    session_key TEXT UNIQUE,
+    agent_id TEXT,
+    kill_reason TEXT,
+    killed_at TEXT,
+    killed_by TEXT,
+    reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_role ON sessions(role);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
@@ -183,6 +195,23 @@ CREATE TABLE IF NOT EXISTS events_log (
 );
 CREATE INDEX IF NOT EXISTS idx_events_log_at ON events_log(at);
 CREATE INDEX IF NOT EXISTS idx_events_log_type ON events_log(type);
+
+-- Task 14: strategy equity curve for the drawer chart.
+CREATE TABLE IF NOT EXISTS strategy_equity_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_id TEXT NOT NULL REFERENCES strategies(strategy_id),
+    t TEXT NOT NULL,
+    equity REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_seh_strategy ON strategy_equity_history(strategy_id, t);
+
+-- Task 15: aggregate paper PnL time-series for the paper page chart.
+CREATE TABLE IF NOT EXISTS paper_pnl_aggregate (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    t TEXT NOT NULL,
+    pnl REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ppa_t ON paper_pnl_aggregate(t);
 """
 
 # Backward-compat alias — existing code that references SCHEMA still works.
@@ -398,6 +427,7 @@ def insert_signal(
     The researcher must already be registered in the agents table.
     Raises ValueError if the researcher is not found.
     """
+    import json as _json
     with ledger(conn_or_path) as conn:
         existing_agent = conn.execute(
             "SELECT agent_id FROM agents WHERE agent_id = ?", (researcher_id,)
@@ -406,9 +436,11 @@ def insert_signal(
             raise ValueError(f"Researcher {researcher_id} not found")
         conn.execute(
             """INSERT OR IGNORE INTO signals
-               (signal_id, researcher_id, created_at, asset_class, artifact_path, status)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (signal_id, researcher_id, _now_iso(), "unknown", "", "submitted"),
+               (signal_id, researcher_id, created_at, asset_class, artifact_path, status,
+                direct_code, payload)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (signal_id, researcher_id, _now_iso(), "unknown", "", "submitted",
+             payload.get("direct_code"), _json.dumps(payload) if payload else None),
         )
     _emit("signal.submitted", researcher_id, signal_id,
           {k: payload[k] for k in ("title", "direct_code") if k in payload})

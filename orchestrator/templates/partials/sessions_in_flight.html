@@ -1,0 +1,13 @@
+<div class="sessions">
+  <div class="label">sessions in flight · {{ sessions|length }}</div>
+  {% for s in sessions %}
+    <div class="session-row">
+      <span class="session-id">{{ s.session_id }}</span>
+      <span class="session-agent">{{ s.agent_id }}</span>
+      <span class="session-role">{{ s.role }}</span>
+      <span class="session-started">{{ s.started_at }}</span>
+    </div>
+  {% else %}
+    <div class="session-row session-row--empty">— no active sessions —</div>
+  {% endfor %}
+</div>

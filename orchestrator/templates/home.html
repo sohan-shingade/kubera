@@ -1,6 +1,38 @@
 {% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/home.css">{% endblock %}
 {% block content %}
-<section class="panel"><div class="panel__title">HOME</div><div class="panel__body">
-  Phase 1 scaffold. Replaced in Task 12.
-</div></section>
+{% import 'macros.html' as m %}
+
+{% call m.panel('PROMOTION PIPELINE') %}
+  <div id="home-pipeline" hx-get="/partials/pipeline" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include 'partials/pipeline.html' %}
+  </div>
+  <div class="muted">auto · human signoff required only for <span class="stage-pill" data-stage="live_real">live_real</span></div>
+{% endcall %}
+
+<div class="home-grid">
+  {% call m.panel('LIVE TICKER') %}
+    <div id="home-ticker" hx-get="/partials/ticker" hx-trigger="every 15s" hx-swap="innerHTML">
+      {% include 'partials/ticker.html' %}
+    </div>
+  {% endcall %}
+
+  {% call m.panel('VITALS') %}
+    <div id="home-vitals" hx-get="/partials/vitals" hx-trigger="every 10s" hx-swap="innerHTML">
+      {% include 'partials/vitals.html' %}
+    </div>
+  {% endcall %}
+</div>
+
+{% call m.panel('AGENT HEARTBEAT') %}
+  <div id="home-heartbeat" hx-get="/partials/agents_heartbeat" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include 'partials/agents_heartbeat.html' %}
+  </div>
+{% endcall %}
+
+{% call m.panel('SESSIONS IN FLIGHT') %}
+  <div id="home-sessions" hx-get="/partials/sessions_in_flight" hx-trigger="every 5s" hx-swap="innerHTML">
+    {% include 'partials/sessions_in_flight.html' %}
+  </div>
+{% endcall %}
 {% endblock %}
