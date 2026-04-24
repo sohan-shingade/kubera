@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/explainer.css">{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+{% call m.panel('WHAT IS KUBERA', heavy=True) %}
+  <p>An autonomous multi-agent quant firm. Researcher agents propose signals, QSDs filter them,
+  Tech implements and backtests, and an auto-promoter advances strategies through
+  paper → live_simulated → live_pending_signoff. The only step requiring a human is the
+  final promotion to <span class="stage-pill" data-stage="live_real">live_real</span>.</p>
+{% endcall %}
+
+{% call m.panel('AGENTS') %}
+  <div class="explainer-agents">
+    <div class="agent-card"><pre class="ascii-portrait">
+   ╭──────╮
+   │ res. │
+   ╰──────╯</pre>
+      <h3>researcher</h3>
+      <p>Watches market data, proposes signals. One agent per style; each runs on its own quota.</p>
+    </div>
+    <div class="agent-card"><pre class="ascii-portrait">
+   ╭──────╮
+   │ qsd  │
+   ╰──────╯</pre>
+      <h3>qsd</h3>
+      <p>Reads the signal, flags data leakage / sizing / correlation issues. Approves or rejects.</p>
+    </div>
+    <div class="agent-card"><pre class="ascii-portrait">
+   ╭──────╮
+   │ tech │
+   ╰──────╯</pre>
+      <h3>tech</h3>
+      <p>Turns the signal into Python, runs it against historical data, produces OOS + walk-forward stats.</p>
+    </div>
+    <div class="agent-card"><pre class="ascii-portrait">
+   ╭──────╮
+   │ qt   │
+   ╰──────╯</pre>
+      <h3>qt</h3>
+      <p>Operates the paper/live book, monitors health, reports to the operator.</p>
+    </div>
+    <div class="agent-card"><pre class="ascii-portrait">
+   ╭──────╮
+   │human │
+   ╰──────╯</pre>
+      <h3>human</h3>
+      <p>Approves the last step to live_real. Can halt or kill at any moment.</p>
+    </div>
+  </div>
+{% endcall %}
+
+{% call m.panel('PIPELINE') %}
+  {{ m.ascii_flow(sample_counts) }}
+  <p class="muted">Every promotion between stages is automatic and driven by the rules below,
+  except the last one.</p>
+{% endcall %}
+
+{% call m.panel('PROMOTION RULES') %}
+  <table class="table">
+    {{ m.table_header(['rule','min OOS','min paper','min days']) }}
+    <tbody>
+    {% for r in rules %}
+      <tr><td>{{ r.rule_id }}</td><td>{{ r.min_oos_sharpe }}</td>
+          <td>{{ r.min_paper_sharpe }}</td><td>{{ r.min_days }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endcall %}
+
+{% call m.panel('KILL SWITCH') %}
+  <p><code>touch firm/HALT</code> pauses the scheduler globally.
+  The dashboard's kill palette can stop individual sessions; the KILL ALL affordance on
+  LIVE uses the signoff ritual to flatten everything.</p>
+{% endcall %}
+
+{% call m.panel('LEDGER') %}
+  <p>Everything is written to <code>firm/ledger.db</code> — signals, rejections, strategies,
+  transitions, sessions, rejections, signoffs, HALT toggles. The LOG page is just a reader
+  for this table.</p>
+{% endcall %}
+{% endblock %}

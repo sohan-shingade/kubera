@@ -1,0 +1,4 @@
+.explainer-agents { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 18px; }
+.agent-card { border: 1px solid var(--border); padding: 14px; }
+.agent-card h3 { font-size: 12px; color: var(--amber); letter-spacing: var(--track-chrome); margin: 8px 0; }
+.ascii-portrait { margin: 0; color: var(--phosphor); font-size: 11px; line-height: 1.1; }
