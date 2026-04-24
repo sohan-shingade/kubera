@@ -52,6 +52,20 @@ FIRM_ROOT = ROOT / "firm"
 HALT_FILE = FIRM_ROOT / "HALT"
 
 
+def halt_firm() -> None:
+    """Create firm/HALT to pause the scheduler. Emits firm.halt event."""
+    from orchestrator.ledger import _emit
+    HALT_FILE.touch()
+    _emit("firm.halt", "human", "firm", {})
+
+
+def resume_firm() -> None:
+    """Remove firm/HALT to resume the scheduler. Emits firm.resume event."""
+    from orchestrator.ledger import _emit
+    HALT_FILE.unlink(missing_ok=True)
+    _emit("firm.resume", "human", "firm", {})
+
+
 def log(msg: str) -> None:
     print(f"[{datetime.utcnow().isoformat()}Z] {msg}", flush=True)
 

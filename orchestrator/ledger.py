@@ -9,12 +9,19 @@ Extended for autonomous-across-time POC:
   live_pending_signoff, live_real, paused, killed
 """
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from contextlib import contextmanager
 
 LEDGER_PATH = Path(__file__).parent.parent / "firm" / "ledger.db"
 
-SCHEMA = """
+
+def _now_iso() -> str:
+    """Return current UTC time as ISO-8601 string with Z suffix."""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS agents (
     agent_id TEXT PRIMARY KEY,
     role TEXT NOT NULL CHECK(role IN ('researcher', 'qsd', 'tech', 'qt', 'risk')),
@@ -132,7 +139,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     exit_code INTEGER,
     tokens_used INTEGER DEFAULT 0,
     artifacts_produced TEXT,
-    notes TEXT
+    notes TEXT,
+    session_key TEXT UNIQUE
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_role ON sessions(role);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
@@ -161,7 +169,24 @@ CREATE TABLE IF NOT EXISTS paper_fills (
     pnl_contribution_usd REAL
 );
 CREATE INDEX IF NOT EXISTS idx_paper_fills_strategy ON paper_fills(strategy_id);
+
+-- Task 12 (dashboard.events_log page) consumes this table to show the operator a
+-- chronological audit trail of every ledger mutation. Seeded here in Task 4 so
+-- no schema migration is needed between tasks 4 and 12.
+CREATE TABLE IF NOT EXISTS events_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    type TEXT NOT NULL,
+    target TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_log_at ON events_log(at);
+CREATE INDEX IF NOT EXISTS idx_events_log_type ON events_log(type);
 """
+
+# Backward-compat alias — existing code that references SCHEMA still works.
+SCHEMA = SCHEMA_SQL
 
 
 DEFAULT_PROMOTION_RULES = [
@@ -259,7 +284,7 @@ def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(SCHEMA)
+    conn.executescript(SCHEMA_SQL)
     if seed_rules:
         for rule in DEFAULT_PROMOTION_RULES:
             cols = ", ".join(rule.keys())
@@ -300,6 +325,253 @@ def ledger(path: Path | None = None):
         raise
     finally:
         conn.close()
+
+
+# ---------- Event emission helpers ----------
+# Import deferred to avoid circular imports at module load time.
+# The events module has no dependency on ledger, so the deferred import
+# is purely defensive given that both modules live in orchestrator/.
+def _emit(event_type: str, actor: str, target: str, payload: dict) -> None:
+    """Emit a ledger event after a successful commit."""
+    from orchestrator.events import emit, Event
+    emit(Event(type=event_type, at=_now_iso(), actor=actor, target=target, payload=payload))
+
+
+# ---------- Dashboard mutation helpers ----------
+# These thin wrappers live here so Task 4 tests can import them from
+# orchestrator.ledger without depending on orchestrator/__init__.py
+# (which has heavier dependencies). Each helper emits AFTER commit so
+# subscriber errors can never roll back ledger writes.
+
+def insert_signal(
+    conn_or_path: str,
+    signal_id: str,
+    researcher_id: str,
+    payload: dict,
+) -> None:
+    """Insert a minimal signals row and emit signal.submitted."""
+    with ledger(conn_or_path) as conn:
+        # Ensure the agent row exists (FK constraint: signals.researcher_id → agents.agent_id)
+        conn.execute(
+            """INSERT OR IGNORE INTO agents
+               (agent_id, role, created_at, daily_token_budget)
+               VALUES (?, 'researcher', ?, 500000)""",
+            (researcher_id, _now_iso()),
+        )
+        conn.execute(
+            """INSERT OR IGNORE INTO signals
+               (signal_id, researcher_id, created_at, asset_class, artifact_path, status)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (signal_id, researcher_id, _now_iso(), "unknown", "", "submitted"),
+        )
+    _emit("signal.submitted", researcher_id, signal_id,
+          {k: payload[k] for k in ("title", "direct_code") if k in payload})
+
+
+def update_signal_status(
+    conn_or_path: str,
+    signal_id: str,
+    status: str,
+    reviewer: str,
+    reason: str,
+) -> None:
+    """Update a signal's status and emit signal.reviewed."""
+    with ledger(conn_or_path) as conn:
+        conn.execute(
+            "UPDATE signals SET status = ? WHERE signal_id = ?",
+            (status, signal_id),
+        )
+    _emit("signal.reviewed", reviewer, signal_id, {"verdict": status, "reason": reason})
+
+
+def record_rejection(
+    conn_or_path: str,
+    signal_id: str,
+    reviewer: str,
+    category: str,
+    reason: str,
+) -> None:
+    """Insert a rejections row and emit rejection.recorded."""
+    import uuid as _uuid
+    rejection_id = f"rej_{_uuid.uuid4().hex[:12]}"
+    with ledger(conn_or_path) as conn:
+        conn.execute(
+            """INSERT INTO rejections
+               (rejection_id, target_id, target_type, rejected_by, rejected_at,
+                stage, category, reasoning, resubmission_allowed)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (rejection_id, signal_id, "signal", reviewer, _now_iso(),
+             "qsd_review", category, reason, 1),
+        )
+        conn.execute(
+            "UPDATE signals SET status = 'rejected' WHERE signal_id = ?",
+            (signal_id,),
+        )
+    _emit("rejection.recorded", reviewer, signal_id, {"category": category, "reason": reason})
+
+
+def promote_strategy_stage(
+    conn_or_path: str,
+    strategy_id: str,
+    from_stage: str,
+    to_stage: str,
+    actor: str,
+) -> None:
+    """Advance a strategy's stage and emit transition.stage_changed.
+
+    Inserts stub parent rows if they do not exist (for test convenience).
+    """
+    with ledger(conn_or_path) as conn:
+        existing = conn.execute(
+            "SELECT strategy_id FROM strategies WHERE strategy_id = ?",
+            (strategy_id,),
+        ).fetchone()
+        if not existing:
+            # Ensure stub agent + signal for FK chain
+            stub_agent = f"_stub_{strategy_id[:8]}"
+            stub_signal = f"sig_stub_{strategy_id[:8]}"
+            conn.execute(
+                """INSERT OR IGNORE INTO agents
+                   (agent_id, role, created_at, daily_token_budget)
+                   VALUES (?, 'researcher', ?, 500000)""",
+                (stub_agent, _now_iso()),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO signals
+                   (signal_id, researcher_id, created_at, asset_class, artifact_path, status)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (stub_signal, stub_agent, _now_iso(), "unknown", "", "submitted"),
+            )
+            conn.execute(
+                """INSERT INTO strategies
+                   (strategy_id, parent_signal_id, created_at, artifact_path,
+                    stage, stage_entered_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (strategy_id, stub_signal, _now_iso(), "", from_stage, _now_iso()),
+            )
+        conn.execute(
+            "UPDATE strategies SET stage = ?, stage_entered_at = ? WHERE strategy_id = ?",
+            (to_stage, _now_iso(), strategy_id),
+        )
+        conn.execute(
+            """INSERT INTO transitions
+               (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
+               VALUES ('strategy', ?, ?, ?, ?, ?, ?)""",
+            (strategy_id, from_stage, to_stage, actor, _now_iso(), "stage promotion"),
+        )
+    _emit("transition.stage_changed", actor, strategy_id,
+          {"old_stage": from_stage, "new_stage": to_stage})
+
+
+def record_backtest_result(
+    conn_or_path: str,
+    strategy_id: str,
+    actor: str,
+    oos_sharpe: float,
+    walk_forward_sharpe: float,
+) -> None:
+    """Update a strategy's backtest metrics and emit strategy.backtested."""
+    with ledger(conn_or_path) as conn:
+        conn.execute(
+            """UPDATE strategies
+               SET oos_sharpe = ?, walk_forward_sharpe = ?
+               WHERE strategy_id = ?""",
+            (oos_sharpe, walk_forward_sharpe, strategy_id),
+        )
+    _emit("strategy.backtested", actor, strategy_id,
+          {"oos_sharpe": oos_sharpe, "walk_forward": walk_forward_sharpe})
+
+
+def start_session(
+    conn_or_path: str,
+    session_id: str,
+    agent_id: str,
+    role: str,
+) -> None:
+    """Insert a sessions row and emit session.started.
+
+    The session_id here is a stable string key stored in sessions.session_key
+    (NOT the INTEGER PK) so tests can identify sessions with predictable ids.
+    The scheduler uses its own start_session (in scheduler.py) which uses the
+    auto-increment integer PK.
+    """
+    with ledger(conn_or_path) as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO sessions
+               (role, prompt, started_at, session_key)
+               VALUES (?, ?, ?, ?)""",
+            (role, "", _now_iso(), session_id),
+        )
+    _emit("session.started", agent_id, session_id, {"role": role})
+
+
+def end_session(
+    conn_or_path: str,
+    session_id: str,
+    outcome: str = "completed",
+) -> None:
+    """Mark a session ended (by session_key) and emit session.ended."""
+    with ledger(conn_or_path) as conn:
+        conn.execute(
+            "UPDATE sessions SET ended_at = ?, exit_code = 0 WHERE session_key = ?",
+            (_now_iso(), session_id),
+        )
+    _emit("session.ended", "unknown", session_id, {"outcome": outcome})
+
+
+def kill_session(
+    conn_or_path: str,
+    session_id: str,
+    reason: str,
+    by: str,
+) -> None:
+    """Mark a session killed (by session_key) and emit session.killed."""
+    with ledger(conn_or_path) as conn:
+        conn.execute(
+            """UPDATE sessions SET ended_at = ?, exit_code = -1, notes = ?
+               WHERE session_key = ?""",
+            (_now_iso(), f"killed by {by}: {reason}", session_id),
+        )
+    _emit("session.killed", by, session_id, {"reason": reason})
+
+
+def human_approve_live(
+    conn_or_path: str,
+    strategy_id: str,
+    operator: str,
+    reason: str,
+) -> None:
+    """Promote a strategy to live_real (human signoff gate).
+
+    Emits human.signoff and transition.stage_changed (→ live_real).
+    The strategy must be in live_pending_signoff stage.
+    """
+    with ledger(conn_or_path) as conn:
+        current = conn.execute(
+            "SELECT stage FROM strategies WHERE strategy_id = ?", (strategy_id,)
+        ).fetchone()
+        if not current:
+            raise ValueError(f"Strategy {strategy_id} not found")
+        if current["stage"] != "live_pending_signoff":
+            raise ValueError(
+                f"Strategy {strategy_id} is in stage '{current['stage']}', "
+                f"not 'live_pending_signoff'. Cannot promote."
+            )
+        conn.execute(
+            """UPDATE strategies
+               SET stage = 'live_real', human_signed_off_by = ?, human_signed_off_at = ?
+               WHERE strategy_id = ?""",
+            (operator, _now_iso(), strategy_id),
+        )
+        conn.execute(
+            """INSERT INTO transitions
+               (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
+               VALUES ('strategy', ?, 'live_pending_signoff', 'live_real', ?, ?, ?)""",
+            (strategy_id, f"human:{operator}", _now_iso(), reason),
+        )
+    _emit("human.signoff", operator, strategy_id, {"reason": reason})
+    _emit("transition.stage_changed", "human", strategy_id,
+          {"old_stage": "live_pending_signoff", "new_stage": "live_real"})
 
 
 if __name__ == "__main__":
