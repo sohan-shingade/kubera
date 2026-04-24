@@ -1,0 +1,8 @@
+body[data-page="kiosk"] { cursor: none; overflow: hidden; }
+.scene { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 8vw; }
+.scene[hidden] { display: none; }
+.scene__label { font-family: var(--font-mono); color: var(--amber); font-size: 14px; letter-spacing: .35em; text-transform: uppercase; margin-bottom: 40px; }
+.scene__body { font-size: 28px; line-height: 1.6; color: var(--terminal); max-width: 1100px; }
+.scene__body--big { font-size: 18px; }
+.kiosk-row { font-size: 22px; padding: 8px 0; }
+.muted { color: var(--ghost); font-size: 14px; }
