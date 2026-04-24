@@ -3,3 +3,7 @@ flask>=3.0
 # flint is installed separately as an editable package in the same venv:
 #   pip install -e ../flint
 # Used by orchestrator/flint_bridge.py for backtests + paper trading.
+
+# Dev only — not imported by runtime code. Used for e2e browser tests.
+# Install browser binaries separately: python -m playwright install chromium
+playwright>=1.48
