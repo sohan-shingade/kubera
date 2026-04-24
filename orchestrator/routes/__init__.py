@@ -1,14 +1,10 @@
-"""Route blueprints for the Kubera dashboard.
-
-Each operational page + API surface lives in its own module. This file
-wires them all into the Flask app.
-"""
+"""Route blueprints for the Kubera dashboard."""
 from __future__ import annotations
 
 from flask import Flask
 
+from orchestrator.routes import legacy_api
+
 
 def register_blueprints(app: Flask) -> None:
-    """Register every route blueprint. Added incrementally per plan."""
-    # Blueprints registered in later tasks. Intentionally empty for scaffold.
-    return None
+    app.register_blueprint(legacy_api.bp)
