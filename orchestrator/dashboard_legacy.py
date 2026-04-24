@@ -445,9 +445,8 @@ def api_human_approve():
     if not strategy_id or not name:
         return jsonify({"error": "strategy_id and name required"}), 400
     try:
-        # Adapt: our human_approve_live expects 'live_pending_signoff' -> 'live'
-        # but our schema now uses 'live_real'. Update in place:
         from orchestrator import _now
+        from orchestrator.ledger import _emit
         with ledger() as conn:
             cur = conn.execute("SELECT stage FROM strategies WHERE strategy_id = ?", (strategy_id,)).fetchone()
             if not cur:
@@ -465,6 +464,9 @@ def api_human_approve():
                    VALUES ('strategy', ?, 'live_pending_signoff', 'live_real', ?, ?, ?)""",
                 (strategy_id, f"human:{name}", _now(), notes),
             )
+        _emit("human.signoff", name, strategy_id, {"reason": notes})
+        _emit("transition.stage_changed", "human", strategy_id,
+              {"old_stage": "live_pending_signoff", "new_stage": "live_real"})
         return jsonify({"ok": True, "strategy_id": strategy_id, "stage": "live_real"})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
