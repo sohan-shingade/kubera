@@ -1,0 +1,25 @@
+{# Reusable primitives for the Kubera dashboard. Keep these thin — no
+   page-specific logic. #}
+
+{%- macro panel(title, heavy=False) -%}
+  <section class="panel{% if heavy %} panel--heavy{% endif %}">
+    <div class="panel__title">{{ title }}</div>
+    <div class="panel__body">{{ caller() }}</div>
+  </section>
+{%- endmacro -%}
+
+{%- macro stat(label, value, tone='neutral') -%}
+  {% set tclass = 'stat' + ('' if tone=='neutral' else ' stat--' ~ tone) %}
+  <div class="{{ tclass }}">
+    <div class="stat__label">{{ label }}</div>
+    <div class="stat__value">{{ value }}</div>
+  </div>
+{%- endmacro -%}
+
+{%- macro stage_pill(stage) -%}
+  <span class="stage-pill" data-stage="{{ stage }}">{{ stage }}</span>
+{%- endmacro -%}
+
+{%- macro status_dot(state) -%}
+  <span class="status-dot" data-state="{{ state }}" aria-hidden="true"></span>
+{%- endmacro -%}
