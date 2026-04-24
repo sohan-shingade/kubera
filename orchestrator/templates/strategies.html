@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/strategies.css">{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+<div class="strat-grid">
+  <div class="strat-main">
+    {% call m.panel('SIGNALS') %}
+      <table class="table">
+        {{ m.table_header(['id','researcher','status','created']) }}
+        <tbody>
+        {% for s in signals %}
+          <tr data-signal-id="{{ s.signal_id }}"
+              hx-get="/partials/signal/{{ s.signal_id }}" hx-target="#drawer" hx-trigger="click">
+            <td>{{ s.signal_id }}</td><td>{{ s.researcher_id }}</td>
+            <td>{{ s.status }}</td><td>{{ s.created_at[:19] }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% endcall %}
+
+    {% call m.panel('STRATEGIES') %}
+      <div class="stage-filter">
+        <a href="/strategies" class="chip{% if not stage %} chip--on{% endif %}">all</a>
+        {% for s in stages %}
+          <a href="/strategies?stage={{ s }}" class="chip{% if stage == s %} chip--on{% endif %}">{{ s }}</a>
+        {% endfor %}
+      </div>
+      <table class="table">
+        {{ m.table_header(['id','name','stage','OOS','paper Sharpe','PnL','days']) }}
+        <tbody>
+        {% for st in strategies %}
+          <tr data-strategy-id="{{ st.strategy_id }}"
+              hx-get="/partials/strategy/{{ st.strategy_id }}" hx-target="#drawer" hx-trigger="click">
+            <td>{{ st.strategy_id }}</td>
+            <td>{{ st.strategy_name or '—' }}</td>
+            <td>{{ m.stage_pill(st.stage) }}</td>
+            <td>{{ '%.2f' % st.oos_sharpe if st.oos_sharpe is not none else '—' }}</td>
+            <td>{{ '%.2f' % st.paper_sharpe if st.paper_sharpe is not none else '—' }}</td>
+            <td>{{ '%+.0f' % st.paper_pnl_usd if st.paper_pnl_usd is not none else '—' }}</td>
+            <td>{{ st.paper_days_completed or 0 }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% endcall %}
+  </div>
+
+  <aside class="strat-aside">
+    {% call m.panel('REJECTIONS') %}
+      <table class="table">
+        {{ m.table_header(['category','count']) }}
+        <tbody>
+        {% for r in rejections %}
+          <tr><td>{{ r.category }}</td><td>{{ r.c }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% endcall %}
+  </aside>
+</div>
+
+<aside id="drawer" class="drawer"></aside>
+{% endblock %}

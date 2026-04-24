@@ -1,0 +1,6 @@
+.strat-grid { display:grid; grid-template-columns: 1fr 320px; gap:14px; }
+.stage-filter { display:flex; flex-wrap:wrap; gap:4px; margin-bottom: 10px; }
+.chip { font-size: 10px; letter-spacing: var(--track-chrome); text-transform: uppercase; padding: 3px 9px; border: 1px solid var(--border); color: var(--ghost); text-decoration:none; }
+.chip:hover { color: var(--terminal); }
+.chip--on { color: var(--amber); border-color: var(--border-hi); background: rgba(232,168,73,.06); }
+.table tr[data-strategy-id], .table tr[data-signal-id] { cursor: pointer; }

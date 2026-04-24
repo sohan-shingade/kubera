@@ -23,13 +23,12 @@ def fixture_ledger(tmp_path, monkeypatch):
     """
     import sys
     import importlib
+    from pathlib import Path
     # Ensure the module is loaded first
     importlib.import_module("orchestrator.ledger")
     L = sys.modules["orchestrator.ledger"]
     db = tmp_path / "ledger.db"
     monkeypatch.setattr(L, "LEDGER_PATH", str(db))
-    conn = sqlite3.connect(str(db))
-    conn.executescript(L.SCHEMA_SQL)
-    conn.commit()
-    conn.close()
+    # Use init_ledger so all migrations (strategy_name, venue_paper_id, etc.) run too
+    L.init_ledger(path=Path(db), seed_rules=True)
     return str(db)
