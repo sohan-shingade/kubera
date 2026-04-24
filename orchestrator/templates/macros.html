@@ -23,3 +23,75 @@
 {%- macro status_dot(state) -%}
   <span class="status-dot" data-state="{{ state }}" aria-hidden="true"></span>
 {%- endmacro -%}
+
+{%- macro ticker_row(timestamp, actor, action, target, tone='amber') -%}
+  <div class="ticker-row" data-tone="{{ tone }}">
+    <span class="ts">{{ timestamp }}</span>
+    <span class="actor">{{ actor }}</span>
+    <span class="arrow">▸</span>
+    <span class="action">{{ action }}</span>
+    <span class="target">{{ target }}</span>
+  </div>
+{%- endmacro -%}
+
+{%- macro progress_bar(value, max, style='block') -%}
+  {%- if max <= 0 -%}
+    <span class="progress progress--{{ style }}"></span>
+  {%- else -%}
+    {%- set pct_raw = (value / max) * 100 -%}
+    {%- set pct = (pct_raw | int) if (pct_raw == (pct_raw | int)) else (pct_raw | round(1)) -%}
+    {%- if style == 'block' -%}
+      {%- set filled = ((value / max) * 10) | round(0, 'floor') | int -%}
+      {%- set blocks = '█' * filled ~ '░' * (10 - filled) -%}
+      <span class="progress progress--block">{{ blocks }}</span>
+    {%- else -%}
+      <span class="progress progress--ember" style="--progress: {{ pct }}%"></span>
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro ascii_flow(counts) -%}
+  {# counts is a dict of stage→int; renders the 7-stage promotion pipeline. #}
+  {%- set order = ['backtested','paper_trading','live_simulated',
+                   'live_pending_signoff','live_real','paused','killed'] -%}
+  <div class="ascii-flow">
+    {%- for stage in order -%}
+      {%- set cls = 'ascii-flow__stage' -%}
+      {%- if stage == 'live_pending_signoff' %}{% set cls = cls + ' ascii-flow__stage--pending' %}{% endif -%}
+      {%- if stage == 'live_real'           %}{% set cls = cls + ' ascii-flow__stage--livereal' %}{% endif -%}
+      <span class="{{ cls }}" data-stage="{{ stage }}">
+        <span class="ascii-flow__name">{{ stage.split('_')[0] if stage != 'live_pending_signoff' else 'pending' }}</span>
+        <b>{{ counts.get(stage, 0) }}</b>
+      </span>
+      {%- if not loop.last -%}<span class="ascii-flow__arrow">{% if stage == 'live_pending_signoff' %}══▶{% else %}─▶{% endif %}</span>{%- endif -%}
+    {%- endfor -%}
+  </div>
+{%- endmacro -%}
+
+{%- macro sparkline(series, height=16) -%}
+  {%- if series and series|length > 1 -%}
+    {%- set w = (series|length - 1) * 4 -%}
+    {%- set mn = series | min -%}
+    {%- set mx = series | max -%}
+    {%- set rng = (mx - mn) if (mx - mn) > 0 else 1 -%}
+    {%- set points = [] -%}
+    {%- for v in series -%}
+      {%- set x = loop.index0 * 4 -%}
+      {%- set y = height - (((v - mn) / rng) * (height - 2)) - 1 -%}
+      {%- set _ = points.append(x ~ ',' ~ (y | round(1))) -%}
+    {%- endfor -%}
+    <svg class="sparkline" width="{{ w }}" height="{{ height }}" viewBox="0 0 {{ w }} {{ height }}" fill="none" aria-hidden="true">
+      <polyline points="{{ points | join(' ') }}" stroke="var(--phosphor)" stroke-width="1" fill="none"/>
+    </svg>
+  {%- else -%}
+    <span class="sparkline sparkline--empty">—</span>
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro table_header(columns) -%}
+  <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+{%- endmacro -%}
+
+{%- macro table_row(cells) -%}
+  <tr>{% for v in cells %}<td>{{ v }}</td>{% endfor %}</tr>
+{%- endmacro -%}
