@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/agents.css">{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+{% call m.panel('AGENTS') %}
+  <table class="table agents-table">
+    {{ m.table_header(['','agent','role','budget','quota','submitted','reviewed','rejected','24h']) }}
+    <tbody>
+    {% for a in agents %}
+      <tr hx-get="/partials/agent/{{ a.agent_id }}" hx-target="#drawer" hx-trigger="click">
+        <td>{{ m.status_dot('in_flight' if a.in_flight else ('active' if a.active else 'idle')) }}</td>
+        <td>{{ a.agent_id }}</td>
+        <td>{{ a.role }}</td>
+        <td>{{ m.progress_bar(0, a.daily_token_budget or 1, style='ember') }}</td>
+        <td>{{ m.progress_bar(a.submitted_today or 0, a.daily_signal_quota or 1, style='block') }}</td>
+        <td>{{ a.submitted_today }}</td>
+        <td>—</td>
+        <td>—</td>
+        <td>{{ m.sparkline(a.sparkline_series) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endcall %}
+
+<aside id="drawer" class="drawer"></aside>
+{% endblock %}

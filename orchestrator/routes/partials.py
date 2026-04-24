@@ -105,6 +105,22 @@ def strategy_drawer(strategy_id: str):
         s=dict(row), transitions=transitions, equity=equity)
 
 
+@bp.route("/partials/agent/<agent_id>")
+def agent_drawer(agent_id: str):
+    with L.ledger() as conn:
+        agent = conn.execute("SELECT * FROM agents WHERE agent_id=?", (agent_id,)).fetchone()
+        if not agent:
+            abort(404)
+        recent = [dict(r) for r in conn.execute(
+            "SELECT session_id, started_at, ended_at, role, kill_reason "
+            "FROM sessions WHERE agent_id=? ORDER BY started_at DESC LIMIT 30", (agent_id,))]
+        rejs = [dict(r) for r in conn.execute(
+            "SELECT category, COUNT(*) c FROM rejections WHERE rejected_by=? GROUP BY category",
+            (agent_id,))]
+    return render_template("partials/agent_drawer.html",
+        a=dict(agent), sessions=recent, rejections=rejs)
+
+
 @bp.route("/partials/signal/<signal_id>")
 def signal_drawer(signal_id: str):
     with L.ledger() as conn:

@@ -1,0 +1,29 @@
+{% import 'macros.html' as m %}
+<div class="drawer__header">
+  <h2>{{ a.agent_id }}</h2>
+  <button class="drawer__close" onclick="this.closest('.drawer').dataset.open='false'">close · esc</button>
+</div>
+<section><div class="label">ROLE</div>{{ a.role }}</section>
+<section>
+  <div class="label">RECENT SESSIONS</div>
+  <table class="table">
+    {{ m.table_header(['session','started','ended','role','kill reason']) }}
+    <tbody>
+    {% for s in sessions %}
+      <tr><td>{{ s.session_id }}</td><td>{{ s.started_at[:19] }}</td>
+          <td>{{ (s.ended_at or '—')[:19] }}</td><td>{{ s.role }}</td>
+          <td>{{ s.kill_reason or '—' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% if rejections %}
+<section>
+  <div class="label">REJECTIONS BY CATEGORY</div>
+  <table class="table">
+    {{ m.table_header(['category','count']) }}
+    <tbody>{% for r in rejections %}<tr><td>{{ r.category }}</td><td>{{ r.c }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
+<script>document.getElementById('drawer').dataset.open='true';</script>
