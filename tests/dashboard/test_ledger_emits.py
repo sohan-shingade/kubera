@@ -6,6 +6,7 @@ from orchestrator.ledger import (
     insert_signal, update_signal_status,
     record_rejection, start_session, end_session, kill_session,
     promote_strategy_stage, human_approve_live,
+    seed_test_parents,
 )
 import orchestrator
 
@@ -18,17 +19,21 @@ def bus_capture():
     reset_bus_for_tests()
 
 def test_insert_signal_emits_signal_submitted(fixture_ledger, bus_capture):
+    seed_test_parents(fixture_ledger, researcher_id="researcher_so")
     insert_signal(fixture_ledger, signal_id="sig_t1", researcher_id="researcher_so",
                   payload={"title": "test"})
     assert any(e.type == "signal.submitted" and e.target == "sig_t1" for e in bus_capture)
 
 def test_update_signal_status_emits_signal_reviewed(fixture_ledger, bus_capture):
-    insert_signal(fixture_ledger, signal_id="sig_t2", researcher_id="r", payload={})
+    seed_test_parents(fixture_ledger, researcher_id="r_reviewer", signal_id="sig_t2")
+    insert_signal(fixture_ledger, signal_id="sig_t2", researcher_id="r_reviewer", payload={})
     update_signal_status(fixture_ledger, "sig_t2", status="approved", reviewer="qsd_so", reason="ok")
     types = [e.type for e in bus_capture]
     assert "signal.reviewed" in types
 
 def test_promote_strategy_stage_emits_transition(fixture_ledger, bus_capture):
+    seed_test_parents(fixture_ledger, researcher_id="_r_t1", signal_id="_sig_t1",
+                      strategy_id="str_t1")
     promote_strategy_stage(fixture_ledger, strategy_id="str_t1",
                            from_stage="backtested", to_stage="paper_trading",
                            actor="auto")
@@ -59,7 +64,10 @@ def test_end_session_uses_agent_id_as_actor(fixture_ledger, bus_capture):
 def test_human_approve_live_emits_via_production_path(fixture_ledger, bus_capture):
     """orchestrator.human_approve_live (the production path) must emit
     human.signoff and transition.stage_changed → live_real."""
-    # Seed: advance a strategy to live_pending_signoff using the ledger helper.
+    # Seed parent rows so promote_strategy_stage finds the strategy.
+    seed_test_parents(fixture_ledger, researcher_id="_r_so1", signal_id="_sig_so1",
+                      strategy_id="str_signoff1")
+    # Advance a strategy to live_pending_signoff using the ledger helper.
     promote_strategy_stage(
         fixture_ledger, strategy_id="str_signoff1",
         from_stage="live_simulated", to_stage="live_pending_signoff",

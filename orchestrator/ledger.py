@@ -343,21 +343,67 @@ def _emit(event_type: str, actor: str, target: str, payload: dict) -> None:
 # (which has heavier dependencies). Each helper emits AFTER commit so
 # subscriber errors can never roll back ledger writes.
 
+def seed_test_parents(
+    conn_or_path,
+    *,
+    researcher_id: str | None = None,
+    signal_id: str | None = None,
+    strategy_id: str | None = None,
+) -> None:
+    """Seed minimal parent rows for use in tests.
+
+    Production code must NOT call this function. It exists solely so tests
+    can explicitly create the FK chain (agent → signal → strategy) before
+    exercising strict write helpers. Passing None for any parameter skips
+    that level of seeding.
+
+    Example usage::
+
+        seed_test_parents(db, researcher_id="researcher_so", signal_id="sig_1")
+        insert_signal(db, signal_id="sig_1", researcher_id="researcher_so", payload={})
+    """
+    with ledger(conn_or_path) as conn:
+        if researcher_id is not None:
+            conn.execute(
+                """INSERT OR IGNORE INTO agents
+                   (agent_id, role, created_at, daily_token_budget)
+                   VALUES (?, 'researcher', ?, 500000)""",
+                (researcher_id, _now_iso()),
+            )
+        if signal_id is not None and researcher_id is not None:
+            conn.execute(
+                """INSERT OR IGNORE INTO signals
+                   (signal_id, researcher_id, created_at, asset_class, artifact_path, status)
+                   VALUES (?, ?, ?, 'unknown', '', 'submitted')""",
+                (signal_id, researcher_id, _now_iso()),
+            )
+        if strategy_id is not None and signal_id is not None:
+            conn.execute(
+                """INSERT OR IGNORE INTO strategies
+                   (strategy_id, parent_signal_id, created_at, artifact_path,
+                    stage, stage_entered_at)
+                   VALUES (?, ?, ?, '', 'backtested', ?)""",
+                (strategy_id, signal_id, _now_iso(), _now_iso()),
+            )
+
+
 def insert_signal(
     conn_or_path: str,
     signal_id: str,
     researcher_id: str,
     payload: dict,
 ) -> None:
-    """Insert a minimal signals row and emit signal.submitted."""
+    """Insert a minimal signals row and emit signal.submitted.
+
+    The researcher must already be registered in the agents table.
+    Raises ValueError if the researcher is not found.
+    """
     with ledger(conn_or_path) as conn:
-        # Ensure the agent row exists (FK constraint: signals.researcher_id → agents.agent_id)
-        conn.execute(
-            """INSERT OR IGNORE INTO agents
-               (agent_id, role, created_at, daily_token_budget)
-               VALUES (?, 'researcher', ?, 500000)""",
-            (researcher_id, _now_iso()),
-        )
+        existing_agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE agent_id = ?", (researcher_id,)
+        ).fetchone()
+        if not existing_agent:
+            raise ValueError(f"Researcher {researcher_id} not found")
         conn.execute(
             """INSERT OR IGNORE INTO signals
                (signal_id, researcher_id, created_at, asset_class, artifact_path, status)
@@ -419,7 +465,8 @@ def promote_strategy_stage(
 ) -> None:
     """Advance a strategy's stage and emit transition.stage_changed.
 
-    Inserts stub parent rows if they do not exist (for test convenience).
+    The strategy must already exist in the strategies table.
+    Raises ValueError if the strategy is not found.
     """
     with ledger(conn_or_path) as conn:
         existing = conn.execute(
@@ -427,28 +474,7 @@ def promote_strategy_stage(
             (strategy_id,),
         ).fetchone()
         if not existing:
-            # Ensure stub agent + signal for FK chain
-            stub_agent = f"_stub_{strategy_id[:8]}"
-            stub_signal = f"sig_stub_{strategy_id[:8]}"
-            conn.execute(
-                """INSERT OR IGNORE INTO agents
-                   (agent_id, role, created_at, daily_token_budget)
-                   VALUES (?, 'researcher', ?, 500000)""",
-                (stub_agent, _now_iso()),
-            )
-            conn.execute(
-                """INSERT OR IGNORE INTO signals
-                   (signal_id, researcher_id, created_at, asset_class, artifact_path, status)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (stub_signal, stub_agent, _now_iso(), "unknown", "", "submitted"),
-            )
-            conn.execute(
-                """INSERT INTO strategies
-                   (strategy_id, parent_signal_id, created_at, artifact_path,
-                    stage, stage_entered_at)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (strategy_id, stub_signal, _now_iso(), "", from_stage, _now_iso()),
-            )
+            raise ValueError(f"Strategy {strategy_id} not found")
         conn.execute(
             "UPDATE strategies SET stage = ?, stage_entered_at = ? WHERE strategy_id = ?",
             (to_stage, _now_iso(), strategy_id),

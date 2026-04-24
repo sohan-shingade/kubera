@@ -35,11 +35,14 @@ def test_snapshot_arrives_on_connect(client, fixture_ledger):
 
 def test_emitted_events_stream_to_connected_client(app, client, fixture_ledger):
     from orchestrator.events import emit, Event
-    from orchestrator.ledger import insert_signal
+    from orchestrator.ledger import insert_signal, seed_test_parents
+
+    # Seed the researcher so insert_signal passes the strict FK check.
+    seed_test_parents(fixture_ledger, researcher_id="r_stream")
 
     def _later():
         time.sleep(0.1)
-        insert_signal(fixture_ledger, signal_id="sig_s1", researcher_id="r", payload={})
+        insert_signal(fixture_ledger, signal_id="sig_s1", researcher_id="r_stream", payload={})
     threading.Thread(target=_later, daemon=True).start()
 
     events = _read_events(client, n=2)
