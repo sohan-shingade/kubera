@@ -1,0 +1,79 @@
+// Pure logic — safe to import in node --test.
+export function parseSSEMessage(raw) {
+  if (!raw || raw.startsWith(":")) return null;
+  let eventType = null, dataLines = [];
+  for (const line of raw.split("\n")) {
+    if (line.startsWith("event: ")) eventType = line.slice(7).trim();
+    else if (line.startsWith("data: ")) dataLines.push(line.slice(6));
+  }
+  if (!dataLines.length) return null;
+  let payload; try { payload = JSON.parse(dataLines.join("")); }
+  catch { return null; }
+  return { type: eventType || payload.type, payload };
+}
+
+export function nextBackoffMs(step) {
+  return Math.min(1000 * Math.pow(2, step), 10000);
+}
+
+export function classifyTone(ev) {
+  if (ev.type === "human.signoff") return "phosphor";
+  if (ev.type === "session.killed") return "loss";
+  if (ev.type === "transition.stage_changed") {
+    const ns = ev.payload?.payload?.new_stage ?? ev.payload?.new_stage;
+    if (ns === "live_real" || ns === "paper_trading") return "phosphor";
+    if (ns === "killed" || ns === "paused")          return "loss";
+    return "amber";
+  }
+  if (ev.type === "signal.reviewed") {
+    const v = ev.payload?.payload?.verdict ?? ev.payload?.verdict;
+    return v === "approved" ? "phosphor" : v === "rejected" ? "loss" : "amber";
+  }
+  if (ev.type === "rejection.recorded") return "loss";
+  return "amber";
+}
+
+// Browser wiring — only runs when there's a document to touch.
+if (typeof document !== "undefined") {
+  const stateEl = () => document.getElementById("sse-state");
+  let step = 0;
+  let es = null;
+
+  function setState(s) {
+    const el = stateEl();
+    if (!el) return;
+    el.dataset.state = s;
+    el.textContent = (s === "open" ? "● live" : s === "connecting" ? "○ connecting" : "○ reconnecting");
+  }
+
+  function connect() {
+    setState(step === 0 ? "connecting" : "reconnecting");
+    es = new EventSource("/stream/events");
+    es.onopen = () => { step = 0; setState("open"); };
+    es.onerror = () => {
+      try { es.close(); } catch {}
+      setTimeout(connect, nextBackoffMs(step++));
+    };
+    es.onmessage = (e) => {
+      const msg = parseSSEMessage(`data: ${e.data}`);
+      if (msg) dispatch(msg);
+    };
+    // Named events (what our server sends)
+    for (const t of ["snapshot","transition.stage_changed","signal.submitted",
+                     "signal.reviewed","strategy.backtested","session.started",
+                     "session.ended","session.killed","rejection.recorded",
+                     "human.signoff","firm.halt","firm.resume"]) {
+      es.addEventListener(t, (e) => {
+        const msg = parseSSEMessage(`event: ${t}\ndata: ${e.data}`);
+        if (msg) dispatch(msg);
+      });
+    }
+  }
+
+  function dispatch(msg) {
+    const tone = classifyTone(msg);
+    window.dispatchEvent(new CustomEvent(`kubera:${msg.type}`, { detail: { ...msg, tone } }));
+  }
+
+  connect();
+}
