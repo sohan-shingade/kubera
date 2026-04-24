@@ -1,0 +1,27 @@
+{% import 'macros.html' as m %}
+<div class="drawer__header">
+  <h2>{{ s.signal_id }}</h2>
+  <button class="drawer__close" onclick="this.closest('.drawer').dataset.open='false'">close · esc</button>
+</div>
+<section>
+  <div class="label">RESEARCHER</div><div>{{ s.researcher_id }}</div>
+  <div class="label" style="margin-top:10px">STATUS</div><div>{{ s.status }}</div>
+</section>
+{% if s.direct_code %}
+<section>
+  <div class="label">CODE</div>
+  <pre class="code-block">{{ s.direct_code }}</pre>
+</section>
+{% endif %}
+{% if rejections %}
+<section>
+  <div class="label">REJECTIONS</div>
+  <table class="table">
+    {{ m.table_header(['category','reason','at']) }}
+    <tbody>
+    {% for r in rejections %}<tr><td>{{ r.category }}</td><td>{{ r.reason }}</td><td>{{ r.at[:19] }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+<script>document.getElementById('drawer')?.setAttribute('data-open','true');</script>

@@ -83,3 +83,7 @@
 .topnav__sse[data-state="reconnecting"]{ color: var(--amber); }
 .page { max-width: 1400px; margin: 0 auto; padding: 24px 20px 40px; }
 #ember { position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .6; }
+
+.drawer__header { display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px; }
+.drawer__stats  { display:grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 14px 0; }
+.code-block { background: var(--surface); border: 1px solid var(--border); padding: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--terminal); white-space: pre; overflow: auto; max-height: 300px; }

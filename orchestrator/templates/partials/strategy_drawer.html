@@ -1,0 +1,52 @@
+{% import 'macros.html' as m %}
+<div class="drawer__header">
+  <h2>{{ s.strategy_id }} — {{ s.strategy_name or '(unnamed)' }}</h2>
+  <button class="drawer__close" onclick="this.closest('.drawer').dataset.open='false'">close · esc</button>
+</div>
+
+<section>
+  <div class="label">STAGE</div>
+  {{ m.stage_pill(s.stage) }}
+</section>
+
+<section class="drawer__stats">
+  {{ m.stat('OOS', '%.2f' % s.oos_sharpe if s.oos_sharpe is not none else '—') }}
+  {{ m.stat('WF',  '%.2f' % s.walk_forward_sharpe if s.walk_forward_sharpe is not none else '—') }}
+  {{ m.stat('PnL', '%+.0f' % s.paper_pnl_usd if s.paper_pnl_usd is not none else '—',
+           tone='gain' if (s.paper_pnl_usd or 0) > 0 else ('loss' if (s.paper_pnl_usd or 0) < 0 else 'neutral')) }}
+  {{ m.stat('days', s.paper_days_completed or 0) }}
+</section>
+
+<section>
+  <div class="label">EQUITY</div>
+  <canvas id="equity-chart" width="560" height="180"></canvas>
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <script>
+    (function() {
+      var pts = {{ equity | tojson }};
+      new Chart(document.getElementById('equity-chart'), {
+        type: 'line',
+        data: { labels: pts.map(function(p) { return p.t; }),
+                datasets: [{ data: pts.map(function(p) { return p.equity; }),
+                             borderColor: '#c8ff57', borderWidth: 1, fill: false, pointRadius: 0 }] },
+        options: { plugins: { legend: { display: false } },
+                   scales: { x: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { display: false }},
+                              y: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { color: '#1f1f1f' }}}}
+      });
+    })();
+  </script>
+</section>
+
+<section>
+  <div class="label">TRANSITIONS</div>
+  <table class="table">
+    {{ m.table_header(['at','from','to','actor']) }}
+    <tbody>
+    {% for t in transitions %}
+      <tr><td>{{ t.at[:19] }}</td><td>{{ t.from_stage }}</td><td>{{ t.to_stage }}</td><td>{{ t.actor }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<script>document.getElementById('drawer')?.setAttribute('data-open','true');</script>

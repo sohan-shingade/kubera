@@ -83,3 +83,37 @@ def partial(name: str):
         abort(404)
     template, ctx = spec
     return render_template(template, **ctx())
+
+
+@bp.route("/partials/strategy/<strategy_id>")
+def strategy_drawer(strategy_id: str):
+    with L.ledger() as conn:
+        row = conn.execute(
+            "SELECT * FROM strategies WHERE strategy_id=?", (strategy_id,)
+        ).fetchone()
+        if not row:
+            abort(404)
+        transitions = [dict(r) for r in conn.execute(
+            "SELECT from_status AS from_stage, to_status AS to_stage, occurred_at AS at, actor "
+            "FROM transitions "
+            "WHERE entity_id=? AND entity_type='strategy' ORDER BY occurred_at ASC",
+            (strategy_id,))]
+        equity = [dict(r) for r in conn.execute(
+            "SELECT t, equity FROM strategy_equity_history WHERE strategy_id=? "
+            "ORDER BY t ASC", (strategy_id,))]
+    return render_template("partials/strategy_drawer.html",
+        s=dict(row), transitions=transitions, equity=equity)
+
+
+@bp.route("/partials/signal/<signal_id>")
+def signal_drawer(signal_id: str):
+    with L.ledger() as conn:
+        row = conn.execute(
+            "SELECT signal_id, researcher_id, status, created_at, payload, direct_code "
+            "FROM signals WHERE signal_id=?", (signal_id,)).fetchone()
+        if not row:
+            abort(404)
+        rejs = [dict(r) for r in conn.execute(
+            "SELECT category, reasoning AS reason, rejected_at AS at "
+            "FROM rejections WHERE target_id=?", (signal_id,))]
+    return render_template("partials/signal_drawer.html", s=dict(row), rejections=rejs)
