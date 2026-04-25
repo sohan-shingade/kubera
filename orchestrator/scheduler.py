@@ -47,6 +47,7 @@ sys.path.insert(0, str(ROOT))
 
 from orchestrator.ledger import ledger, init_ledger
 from orchestrator import _now, _gen_id, _transition_signal
+from orchestrator import strategy_config as _sc
 
 FIRM_ROOT = ROOT / "firm"
 HALT_FILE = FIRM_ROOT / "HALT"
@@ -121,13 +122,15 @@ def run_claude_headless(prompt: str, allowed_tools: str, max_turns: int = 30, cw
         return 124, "claude -p timed out after 30 minutes"
 
 
-# Parallel-researcher cap. Each researcher session is its own claude -p
-# subprocess; they run concurrently in the same scheduler tick. Bumped from
-# 1 (sequential) to 3 (2026-04-22) per user mandate to maximize the number
-# of independent hypothesis attempts. At 3-parallel × ~6 ticks/hr = 18
-# researcher dispatches/hr peak when the queue is below the gate. Each
-# subprocess uses Anthropic's Max-plan quota; rate-limit headroom is fine.
-MAX_PARALLEL_RESEARCHERS = 3
+# Parallel-researcher cap + global hourly rate gate.
+# Each researcher session is a claude -p subprocess on the operator's Max
+# plan. 2026-04-24: throttled to 1 dispatch per hour (was 3 parallel ×
+# 2 ticks/hr = 6/hr) to keep weekly Max quota under control while the
+# scheduler is left running unattended.
+# Knob lives in firm/strategy_config.yaml#/research/hourly_dispatch_throttle_minutes.
+# Change it there and restart — no code edit needed.
+MAX_PARALLEL_RESEARCHERS = 1
+RESEARCHER_MIN_SECONDS_BETWEEN_DISPATCHES = _sc.hourly_throttle_seconds()  # default 3600
 
 
 def _spawn_claude_headless(prompt: str, allowed_tools: str, max_turns: int = 30,
@@ -449,6 +452,35 @@ def mock_run_tech() -> dict:
     return {"produced": produced}
 
 
+# ---------- Helpers ----------
+
+def _resolve_paper_config(signal: dict, flint_api_base: str) -> dict:
+    """Build the paper_config dict for flint_bridge.start_paper from a signal.
+
+    Reads defaults from strategy_config.yaml. Validates venue against allowlist;
+    falls back to the first allowed venue if the signal's declared venue is
+    blocked or missing (defensive path — validators should catch this earlier).
+
+    Returns a dict with keys: initial_capital, max_position_size, kill_switch_pct,
+    venues, market, flint_api_base.
+    """
+    from orchestrator import flint_bridge as _fb
+    signal_venues = (signal.get("universe") or {}).get("venues") or []
+    allowed = [v for v in signal_venues if _sc.is_venue_allowed(v)]
+    if allowed:
+        venues_for_paper = allowed[:1]
+    else:
+        fallback = _sc.allowed_venues()[0]
+        log(f"_resolve_paper_config: signal venues {signal_venues!r} not in allowlist; "
+            f"falling back to {fallback}")
+        venues_for_paper = [fallback]
+    cfg = _sc.default_paper_config()
+    cfg["venues"] = venues_for_paper
+    cfg["market"] = _fb._parse_market_from_universe(signal["universe"]["specification"])
+    cfg["flint_api_base"] = flint_api_base
+    return cfg
+
+
 # ---------- Real tech dispatch (Flint bridge) ----------
 def real_run_tech(
     store_path: str = "./data/flint.duckdb",
@@ -618,14 +650,10 @@ def real_run_tech(
                     f"min_oos_sharpe={min_oos_for_paper:.2f}. Filed at stage=backtested "
                     f"with venue_paper_id=NULL. Retune promotion_rules.bt_to_paper to change.")
             else:
-                paper_config = {
-                    "initial_capital": 10_000.0,
-                    "max_position_size": 0.95,
-                    "venues": ["drift"],
-                    "kill_switch_pct": 0.15,
-                    "market": flint_bridge._parse_market_from_universe(signal["universe"]["specification"]),
-                    "flint_api_base": flint_api_base,
-                }
+                # Resolve paper config from strategy_config.yaml + signal.
+                # Allowlist enforcement and fallback logic live in the helper.
+                paper_config = _resolve_paper_config(signal, flint_api_base)
+                venues_for_paper = paper_config["venues"]
                 try:
                     venue_paper_id = flint_bridge.start_paper(strat_path, paper_config)
                 except RuntimeError as e:
@@ -675,7 +703,8 @@ def real_run_tech(
                     "stop_conditions": [f"kill if drawdown > {0.15*100:.0f}%"],
                 },
                 "execution_assumptions": {
-                    "order_types": ["market"], "venue": "drift",
+                    "order_types": ["market"],
+                    "venue": (venues_for_paper[0] if 'venues_for_paper' in locals() else "hyperliquid"),
                     "latency_tolerance": "minute-bar tolerant",
                 },
                 "promotion_status": {"stage": "backtested", "human_signoff_required": True},
@@ -1092,11 +1121,30 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
     else:
         # Real mode: spawn actual claude -p processes
         if researcher_needed:
-            # Phase A throughput change (2026-04-22): dispatch up to
-            # MAX_PARALLEL_RESEARCHERS researchers per tick instead of one.
-            # Pick the N agents with fewest signals submitted today (rotation
-            # is preserved across the wider parallel cohort). Cap by the
-            # gate so we don't push under_review past 6.
+            # Hourly throttle (2026-04-24): even if the queue has capacity,
+            # skip the dispatch if a researcher session started within the
+            # last RESEARCHER_MIN_SECONDS_BETWEEN_DISPATCHES seconds.
+            with ledger() as conn:
+                last_started_row = conn.execute(
+                    "SELECT MAX(started_at) AS t FROM sessions WHERE role='researcher'"
+                ).fetchone()
+            last_started = last_started_row["t"] if last_started_row else None
+            if last_started:
+                from datetime import datetime, timezone
+                try:
+                    last_dt = datetime.fromisoformat(last_started.replace("Z", "+00:00"))
+                    elapsed = (datetime.now(timezone.utc) - last_dt).total_seconds()
+                    if elapsed < RESEARCHER_MIN_SECONDS_BETWEEN_DISPATCHES:
+                        log(f"Researcher throttle: {elapsed/60:.1f}m since last dispatch "
+                            f"(need {RESEARCHER_MIN_SECONDS_BETWEEN_DISPATCHES/60:.0f}m); skipping")
+                        researcher_needed = False
+                except (ValueError, TypeError):
+                    pass
+
+        if researcher_needed:
+            # 2026-04-24: capped at MAX_PARALLEL_RESEARCHERS (now 1) per
+            # hourly throttle above. Pick the agent with fewest signals
+            # submitted today; cap by the under-review gate.
             n_to_dispatch = min(MAX_PARALLEL_RESEARCHERS, max(1, 6 - under_review_count))
             with ledger() as conn:
                 researcher_rows = conn.execute(

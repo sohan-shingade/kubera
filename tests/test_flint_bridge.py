@@ -535,7 +535,7 @@ class DirectSubmittedMomentum(Strategy):
         "researcher_id": "researcher_direct",
         "asset_class": "crypto_perps",
         "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1,
-                      "liquidity_filter": "24h volume > $50M"},
+                      "venues": ["hyperliquid"], "liquidity_filter": "24h volume > $50M"},
         "economic_hypothesis": {
             "claim": "Persistent positive momentum on SOL-PERP after liquidation cascades. "
                      "Overnight MM inventory saturation drives predictable continuation during the "
@@ -634,7 +634,7 @@ class BadImports(Strategy):
         "researcher_id": "researcher_bad_code",
         "asset_class": "crypto_perps",
         "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1,
-                      "liquidity_filter": "n/a"},
+                      "venues": ["hyperliquid"], "liquidity_filter": "n/a"},
         "economic_hypothesis": {
             "claim": "Dummy for validation test.",
             "mechanism": "n/a",
@@ -765,7 +765,7 @@ def test_real_run_tech_walk_forward_no_longer_uses_proxy(tmp_path: Path, monkeyp
     signal = {
         "researcher_id": "researcher_test", "asset_class": "crypto_perps",
         "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1,
-                      "liquidity_filter": "24h volume > $50M"},
+                      "venues": ["hyperliquid"], "liquidity_filter": "24h volume > $50M"},
         "economic_hypothesis": {
             "claim": "Drift perp funding rates above the 95th percentile of their 30-day distribution predict 8-hour mean-reversion of the mark price, because overleveraged longs are being forced to pay shorts at unsustainable rates.",
             "mechanism": "When perp funding spikes, longs are overextended relative to spot. Market makers providing liquidity to longs accumulate short inventory and require compensation. Spikes resolve via retail capitulation or position-uneconomic-unwinds within 4-12 hours.",
@@ -882,7 +882,7 @@ def test_real_run_tech_skips_paper_below_promotion_threshold(tmp_path: Path, mon
     signal = {
         "researcher_id": "researcher_skip_test", "asset_class": "crypto_perps",
         "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1,
-                      "liquidity_filter": "24h volume > $50M"},
+                      "venues": ["hyperliquid"], "liquidity_filter": "24h volume > $50M"},
         "economic_hypothesis": {
             "claim": "Drift perp funding rates above the 95th percentile of their 30-day distribution predict 8-hour mean-reversion of the mark price, because overleveraged longs are being forced to pay shorts at unsustainable rates.",
             "mechanism": "When perp funding spikes, longs are overextended relative to spot. Market makers providing liquidity to longs accumulate short inventory and require compensation. Spikes resolve via retail capitulation or position-uneconomic-unwinds within 4-12 hours.",
@@ -1076,7 +1076,7 @@ def _json_dumps_minimal_signal(sig_id: str, researcher_id: str) -> str:
         "signal_id": sig_id, "researcher_id": researcher_id, "created_at": "2026-04-21T00:00:00Z",
         "asset_class": "crypto_perps",
         "universe": {"specification": "SOL-PERP on Hyperliquid",
-                      "instrument_count_estimate": 1, "liquidity_filter": "n/a"},
+                      "instrument_count_estimate": 1, "venues": ["hyperliquid"], "liquidity_filter": "n/a"},
         "economic_hypothesis": {
             "claim": "direct-code A-2 test marker",
             "mechanism": "test only — mechanism placeholder that is at least two hundred characters "
@@ -2009,12 +2009,12 @@ def test_real_run_tech_processes_one_signal(tmp_path: Path, monkeypatch) -> None
     signal = {
         "researcher_id": "researcher_test",
         "asset_class": "solana_perps",
-        "universe": {"specification": "SOL-PERP on Drift", "instrument_count_estimate": 1,
-                      "liquidity_filter": "24h volume > $50M"},
+        "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1,
+                      "venues": ["hyperliquid"], "liquidity_filter": "24h volume > $50M"},
         "economic_hypothesis": {
             "claim": "Drift perp funding rates above the 95th percentile of their 30-day distribution predict 8-hour mean-reversion of the mark price, because overleveraged longs are being forced to pay shorts at unsustainable rates.",
             "mechanism": "When perp funding spikes, longs are overextended relative to spot. Market makers providing liquidity to longs accumulate short inventory and require compensation. Spikes resolve via retail capitulation or position-uneconomic-unwinds within 4-12 hours.",
-            "why_persists": "Retail on Drift is sticky and arb capacity is bounded by orderbook depth (~$5M/side). Capacity constraint not information gap.",
+            "why_persists": "Retail on Hyperliquid is sticky and arb capacity is bounded by orderbook depth (~$5M/side). Capacity constraint not information gap.",
             "expected_capacity_usd": 2_000_000, "expected_half_life_days": 90,
         },
         "signal_construction": {

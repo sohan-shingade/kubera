@@ -45,6 +45,7 @@ def main():
         "universe": {
             "specification": "S&P 500",
             "instrument_count_estimate": 500,
+            "venues": ["hyperliquid"],
         },
         "economic_hypothesis": {
             "claim": "Stocks with high recent returns tend to keep going up for a while afterwards based on momentum.",
@@ -101,8 +102,9 @@ def main():
         "researcher_id": "researcher_alice",
         "asset_class": "solana_perps",
         "universe": {
-            "specification": "SOL-PERP, ETH-PERP, BTC-PERP on Drift",
-            "instrument_count_estimate": 3,
+            "specification": "SOL-PERP on Hyperliquid",
+            "instrument_count_estimate": 1,
+            "venues": ["hyperliquid"],
             "liquidity_filter": "24h perp volume > $50M on venue",
         },
         "economic_hypothesis": {

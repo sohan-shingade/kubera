@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from orchestrator.ledger import ledger
 from orchestrator import flint_bridge
+from orchestrator import strategy_config as _sc
 
 
 def main() -> None:
@@ -71,13 +72,21 @@ def main() -> None:
             except Exception:
                 pass
 
-        paper_config = {
-            "initial_capital": 10_000.0,
-            "max_position_size": 0.95,
-            "venues": ["hyperliquid"],   # use real venue (drift offline)
-            "kill_switch_pct": 0.15,
-            "market": market,
-        }
+        # Build paper config from strategy_config.yaml defaults.
+        # Venue comes from the parent signal if available; falls back to
+        # the first allowed venue in strategy_config (drift is blocked).
+        signal_venues: list[str] = []
+        if sig_json_path.exists():
+            try:
+                sig_data = json.loads(sig_json_path.read_text())
+                signal_venues = (sig_data.get("universe") or {}).get("venues") or []
+            except Exception:
+                pass
+        allowed_venues = [v for v in signal_venues if _sc.is_venue_allowed(v)]
+        venue = allowed_venues[0] if allowed_venues else _sc.allowed_venues()[0]
+        paper_config = _sc.default_paper_config()
+        paper_config["venues"] = [venue]
+        paper_config["market"] = market
 
         try:
             session_id = flint_bridge.start_paper(strat_py, paper_config)
