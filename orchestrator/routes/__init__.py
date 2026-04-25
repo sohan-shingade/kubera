@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from flask import Flask
 
-from orchestrator.routes import legacy_api, stream, home, partials, strategies, paper, live, agents, log, explainer, kiosk, signoff, command
+from orchestrator.routes import legacy_api, stream, home, partials, paper, live, agents, log, explainer, kiosk, signoff, command
 
 
 def register_blueprints(app: Flask) -> None:
@@ -11,7 +11,6 @@ def register_blueprints(app: Flask) -> None:
     app.register_blueprint(stream.bp)
     app.register_blueprint(home.bp)
     app.register_blueprint(partials.bp)
-    app.register_blueprint(strategies.bp)
     app.register_blueprint(paper.bp)
     app.register_blueprint(live.bp)
     app.register_blueprint(agents.bp)

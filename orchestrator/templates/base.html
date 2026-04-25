@@ -27,10 +27,9 @@
 <nav class="topnav">
   <a class="topnav__brand" href="/">KUBERA</a>
   <ul class="topnav__items">
-    {% set items = [('/', 'HOME', '1'), ('/strategies','STRAT','2'),
-                    ('/paper','PAPER','3'), ('/live','LIVE','4'),
-                    ('/agents','AGENTS','5'), ('/log','LOG','6'),
-                    ('/explainer','EXPLAIN','7')] %}
+    {% set items = [('/', 'HOME', '1'), ('/paper','PAPER','2'),
+                    ('/live','LIVE','3'), ('/agents','AGENTS','4'),
+                    ('/log','LOG','5'), ('/explainer','EXPLAIN','6')] %}
     {% for href,label,key in items %}
       <li><a class="topnav__link" href="{{ href }}" data-key="{{ key }}"
              {% if request.path == href or (href == '/' and request.path == '/') %}aria-current="page"{% endif %}>

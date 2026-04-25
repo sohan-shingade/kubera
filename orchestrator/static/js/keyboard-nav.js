@@ -1,7 +1,6 @@
 // Global key router: digit keys navigate, K enters kiosk, Esc closes overlays,
 // clock ticks every second. Shift+? shows shortcuts.
-const DIGIT_TO_PATH = {"1":"/","2":"/strategies","3":"/paper","4":"/live",
-                      "5":"/agents","6":"/log","7":"/explainer"};
+const DIGIT_TO_PATH = {"1":"/","2":"/paper","3":"/live","4":"/agents","5":"/log","6":"/explainer"};
 
 function ignoreTarget(t) {
   return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement ||

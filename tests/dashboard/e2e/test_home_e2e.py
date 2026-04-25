@@ -10,22 +10,22 @@ import pytest
 from playwright.sync_api import Page, expect
 
 
-def test_home_renders_seven_nav_items_and_pipeline_panel(page: Page) -> None:
-    """HOME renders all seven nav labels and the ASCII pipeline flow."""
+def test_home_renders_six_nav_items_and_pipeline_panel(page: Page) -> None:
+    """HOME renders all six nav labels and the ASCII pipeline flow."""
     page.goto("/")
     # Check nav labels via the topnav links; use the topnav__label span to
     # avoid strict-mode violations from elements that share text (e.g. "PAPER"
     # appears in both the nav and the pipeline stats panel).
-    for label in ["HOME", "STRAT", "PAPER", "LIVE", "AGENTS", "LOG", "EXPLAIN"]:
+    for label in ["HOME", "PAPER", "LIVE", "AGENTS", "LOG", "EXPLAIN"]:
         expect(page.locator(".topnav__label").get_by_text(label, exact=False).first).to_be_visible()
     # Pipeline panel is present
     expect(page.locator(".ascii-flow")).to_be_visible()
 
 
-def test_keyboard_4_navigates_to_live(page: Page) -> None:
-    """Pressing '4' from HOME navigates to /live."""
+def test_keyboard_3_navigates_to_live(page: Page) -> None:
+    """Pressing '3' from HOME navigates to /live (digit 4 now maps to /agents)."""
     page.goto("/")
-    page.keyboard.press("4")
+    page.keyboard.press("3")
     page.wait_for_url(re.compile(r"/live$"))
     assert re.search(r"/live$", page.url)
 

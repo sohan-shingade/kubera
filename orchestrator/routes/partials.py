@@ -1,7 +1,7 @@
 """htmx fragments — each returns a small HTML snippet, no layout chrome."""
 import sys
 import importlib
-from flask import Blueprint, render_template, abort
+from flask import Blueprint, render_template, abort, request
 
 importlib.import_module("orchestrator.ledger")
 L = sys.modules["orchestrator.ledger"]
@@ -146,3 +146,34 @@ def signal_drawer(signal_id: str):
             "SELECT category, reasoning AS reason, rejected_at AS at "
             "FROM rejections WHERE target_id=?", (signal_id,))]
     return render_template("partials/signal_drawer.html", s=dict(row), rejections=rejs)
+
+
+@bp.route("/partials/home_signals")
+def home_signals():
+    with L.ledger() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT signal_id, researcher_id, status, created_at "
+            "FROM signals ORDER BY created_at DESC LIMIT 12")]
+    return render_template("partials/home_signals.html", signals=rows)
+
+
+_HOME_STAGES = ["backtested", "paper_trading", "live_simulated",
+                "live_pending_signoff", "live_real", "paused", "killed"]
+
+
+@bp.route("/partials/home_strategies")
+def home_strategies():
+    stage = request.args.get("stage") or None
+    with L.ledger() as conn:
+        if stage:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT strategy_id, strategy_name, stage, oos_sharpe, paper_sharpe, "
+                "       paper_pnl_usd, paper_days_completed FROM strategies "
+                "WHERE stage=? ORDER BY stage_entered_at DESC LIMIT 30", (stage,))]
+        else:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT strategy_id, strategy_name, stage, oos_sharpe, paper_sharpe, "
+                "       paper_pnl_usd, paper_days_completed FROM strategies "
+                "ORDER BY stage_entered_at DESC LIMIT 30")]
+    return render_template("partials/home_strategies.html",
+                           strategies=rows, stage=stage, stages=_HOME_STAGES)

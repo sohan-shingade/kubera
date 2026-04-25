@@ -38,4 +38,20 @@
     </div>
   {% endcall %}
 </div>
+
+<div class="home-row">
+  {% call m.panel('SIGNALS') %}
+    <div id="home-signals" hx-get="/partials/home_signals" hx-trigger="every 10s" hx-swap="innerHTML">
+      {% include 'partials/home_signals.html' %}
+    </div>
+  {% endcall %}
+
+  {% call m.panel('STRATEGIES') %}
+    <div id="home-strategies" hx-get="/partials/home_strategies" hx-trigger="every 10s" hx-swap="innerHTML">
+      {% include 'partials/home_strategies.html' %}
+    </div>
+  {% endcall %}
+</div>
+
+<aside id="drawer" class="drawer"></aside>
 {% endblock %}

@@ -5,7 +5,7 @@ def test_home_page_renders_base_chrome(client, fixture_ledger):
     assert r.status_code == 200
     body = r.get_data(as_text=True)
     # nav items present in order
-    order = ["HOME","STRAT","PAPER","LIVE","AGENTS","LOG","EXPLAIN"]
+    order = ["HOME","PAPER","LIVE","AGENTS","LOG","EXPLAIN"]
     positions = [body.find(f">{label}<") for label in order]
     assert all(p > 0 for p in positions), f"missing nav label: {positions}"
     assert positions == sorted(positions), "nav items out of order"
