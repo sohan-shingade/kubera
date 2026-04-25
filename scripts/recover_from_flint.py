@@ -100,6 +100,7 @@ def _ensure_ledger():
         ("sessions", "kill_reason", "TEXT"),
         ("sessions", "killed_at", "TEXT"),
         ("sessions", "killed_by", "TEXT"),
+        ("sessions", "reason", "TEXT"),
         ("sessions", "session_key", "TEXT"),
     ]
     for tbl, col, typ in additive_columns:
