@@ -121,6 +121,162 @@ def test_strategies_table_has_strategy_name_column(tmp_path: Path) -> None:
     apply_strategy_name_migration(db)
 
 
+def test_real_run_tech_uses_venue_from_signal_universe(tmp_path: Path, monkeypatch) -> None:
+    """2026-04-24: scheduler must honor the signal's declared execution
+    venue. Hardcoding venues=['drift'] caused every paper session to silently
+    run on Drift's DLOB (which is currently 503-ing), and the 10 live sessions
+    had delivered zero candles in 37h as a result.
+
+    Test with signal.universe.venues=['hyperliquid'] and assert the
+    paper_config passed to start_paper uses hyperliquid."""
+    import importlib
+    import sqlite3
+    import json as _j
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+    (firm_root / "strategies").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    init_ledger(ledger_path)
+    from orchestrator import register_agent
+    register_agent("researcher_venue", role="researcher", daily_signal_quota=10)
+
+    sig_id = "sig_venue_test01"
+    sig_dir = firm_root / "signals" / sig_id
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    strategy_py_path = sig_dir / "strategy.py"
+    strategy_py_path.write_text(_TEST_STRATEGY_PY_CODE)
+    sig = _j.loads(_json_dumps_minimal_signal(sig_id, "researcher_venue"))
+    sig["universe"]["venues"] = ["hyperliquid"]
+    signal_json_path = sig_dir / "signal.json"
+    signal_json_path.write_text(_j.dumps(sig))
+
+    conn = sqlite3.connect(ledger_path)
+    conn.execute(
+        "INSERT INTO signals (signal_id, researcher_id, created_at, asset_class, "
+        "artifact_path, status, strategy_py_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sig_id, "researcher_venue", "2026-04-24T00:00:00Z", "crypto_perps",
+         str(signal_json_path), "approved", str(strategy_py_path)),
+    )
+    conn.commit()
+    conn.close()
+
+    # Stub run_backtest to return an oos above the paper gate so start_paper
+    # actually gets called.
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_backtest",
+        lambda path, config: {
+            "oos_sharpe": 1.2, "walk_forward_sharpe": None,
+            "max_drawdown_pct": -3.0, "turnover_annualized": 30.0,
+            "total_return_pct": 5.0, "trades_count": 12,
+            "correlation_to_live_book": None,
+            "oos_period": {"start": "2025-10-01", "end": "2026-04-15"},
+            "transaction_costs_bps": 5.0, "slippage_model": "FillPipeline",
+            "raw_flint_output_path": str(path) + ".raw",
+        },
+    )
+
+    captured = {}
+    def _fake_start_paper(strat_path, config):
+        captured["config"] = config
+        return "session_hl_001"
+    monkeypatch.setattr("orchestrator.flint_bridge.start_paper", _fake_start_paper)
+
+    from orchestrator.scheduler import real_run_tech
+    real_run_tech(
+        store_path=str(tmp_path / "unused.duckdb"),
+        bt_window_override=("2025-10-01", "2026-04-15"),
+    )
+
+    assert "config" in captured, "start_paper must be called when oos clears gate"
+    assert captured["config"].get("venues") == ["hyperliquid"], \
+        f"paper_config should use venues from signal; got {captured['config'].get('venues')!r}"
+
+
+def test_real_run_tech_defaults_venue_to_hyperliquid_when_absent(tmp_path: Path, monkeypatch) -> None:
+    """Backward-compat: older signals don't have universe.venues. Scheduler
+    must default to hyperliquid — NEVER drift, which has been offline since
+    the post-exploit period."""
+    import importlib
+    import sqlite3
+    import json as _j
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+    (firm_root / "strategies").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    init_ledger(ledger_path)
+    from orchestrator import register_agent
+    register_agent("researcher_nov", role="researcher", daily_signal_quota=10)
+
+    sig_id = "sig_novenue_test01"
+    sig_dir = firm_root / "signals" / sig_id
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    strategy_py_path = sig_dir / "strategy.py"
+    strategy_py_path.write_text(_TEST_STRATEGY_PY_CODE)
+    # Old-style signal WITHOUT universe.venues.
+    signal_json_path = sig_dir / "signal.json"
+    signal_json_path.write_text(_json_dumps_minimal_signal(sig_id, "researcher_nov"))
+
+    conn = sqlite3.connect(ledger_path)
+    conn.execute(
+        "INSERT INTO signals (signal_id, researcher_id, created_at, asset_class, "
+        "artifact_path, status, strategy_py_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sig_id, "researcher_nov", "2026-04-24T00:00:00Z", "crypto_perps",
+         str(signal_json_path), "approved", str(strategy_py_path)),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_backtest",
+        lambda path, config: {
+            "oos_sharpe": 1.2, "walk_forward_sharpe": None,
+            "max_drawdown_pct": -3.0, "turnover_annualized": 30.0,
+            "total_return_pct": 5.0, "trades_count": 12,
+            "correlation_to_live_book": None,
+            "oos_period": {"start": "2025-10-01", "end": "2026-04-15"},
+            "transaction_costs_bps": 5.0, "slippage_model": "FillPipeline",
+            "raw_flint_output_path": str(path) + ".raw",
+        },
+    )
+
+    captured = {}
+    def _fake_start_paper(strat_path, config):
+        captured["config"] = config
+        return "session_def_001"
+    monkeypatch.setattr("orchestrator.flint_bridge.start_paper", _fake_start_paper)
+
+    from orchestrator.scheduler import real_run_tech
+    real_run_tech(
+        store_path=str(tmp_path / "unused.duckdb"),
+        bt_window_override=("2025-10-01", "2026-04-15"),
+    )
+
+    assert "config" in captured
+    venues = captured["config"].get("venues")
+    assert venues == ["hyperliquid"], \
+        f"absent-venues should default to ['hyperliquid']; got {venues!r} (DRIFT IS DOWN — never fall back to it)"
+
+
 def test_real_run_tech_persists_strategy_name(tmp_path: Path, monkeypatch) -> None:
     """real_run_tech now instantiates the researcher's Strategy class via
     Flint's loader and writes .name into strategies.strategy_name. The
@@ -210,6 +366,75 @@ class FooBarBaz(Strategy):
     assert row is not None
     assert row[0] == "FooBarBaz-Distinctive-2026", \
         f"strategy_name should be 'FooBarBaz-Distinctive-2026' (the .name property), got {row[0]!r}"
+
+
+def test_killed_sessions_migration_creates_table(tmp_path: Path) -> None:
+    """2026-04-23: the dashboard needs a record of killed paper sessions so
+    operators can audit what was shut down and why. This migration adds a
+    `killed_sessions` table with one row per kill. Idempotent."""
+    from orchestrator.ledger import apply_killed_sessions_migration
+    db = _bare_ledger(tmp_path)
+
+    conn = sqlite3.connect(db)
+    pre = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='killed_sessions'"
+    ).fetchone()
+    conn.close()
+    assert pre is None, "killed_sessions table should not exist before migration"
+
+    apply_killed_sessions_migration(db)
+
+    cols = _columns(db, "killed_sessions")
+    required = {
+        "session_id", "strategy_id", "strategy_name", "market", "venue",
+        "initial_capital", "final_equity", "final_pnl", "total_trades",
+        "killed_at", "killed_by", "reason",
+    }
+    missing = required - cols
+    assert not missing, f"killed_sessions missing columns: {missing}"
+
+    # Idempotent: second call must not raise.
+    apply_killed_sessions_migration(db)
+
+
+def test_record_killed_session_persists_row(tmp_path: Path) -> None:
+    """record_killed_session writes one row to killed_sessions with the
+    given fields. Works for orphans (strategy_id=None)."""
+    from orchestrator.ledger import apply_killed_sessions_migration, record_killed_session
+    db = _bare_ledger(tmp_path)
+    apply_killed_sessions_migration(db)
+
+    record_killed_session(
+        db,
+        session_id="3e5df42f",
+        strategy_id=None,  # orphan
+        strategy_name="RSI(14)",
+        market="SOL-PERP",
+        venue="hyperliquid",
+        initial_capital=10000.0,
+        final_equity=4315.17,
+        final_pnl=-3145.09,
+        total_trades=425,
+        killed_by="orphan_cleanup",
+        reason="over-trading, 425 trades in 11h, kill switch never fired",
+    )
+
+    conn = sqlite3.connect(db)
+    rows = conn.execute(
+        "SELECT session_id, strategy_id, strategy_name, final_pnl, total_trades, killed_by "
+        "FROM killed_sessions WHERE session_id = ?",
+        ("3e5df42f",),
+    ).fetchall()
+    conn.close()
+
+    assert len(rows) == 1, "exactly one row should be written"
+    sid, strat_id, name, pnl, trades, killed_by = rows[0]
+    assert sid == "3e5df42f"
+    assert strat_id is None, "orphan sessions must allow NULL strategy_id"
+    assert name == "RSI(14)"
+    assert abs(pnl - (-3145.09)) < 0.01
+    assert trades == 425
+    assert killed_by == "orphan_cleanup"
 
 
 def test_phase_a1_migration_adds_direct_code_columns(tmp_path: Path) -> None:
@@ -477,7 +702,7 @@ def test_validator_rejects_short_oos_gap(_tmp_path: Path | None = None) -> None:
     sig = {
         "signal_id": "sig_shortoos0000", "created_at": "2026-04-17T00:00:00Z",
         "researcher_id": "test", "asset_class": "crypto_perps",
-        "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1},
+        "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1, "venues": ["hyperliquid"]},
         "economic_hypothesis": {
             "claim": "SOL perp funding z-score > 2 predicts 8h mean reversion on Hyperliquid due to overleveraged longs paying shorts at unsustainable rates.",
             "mechanism": "When funding spikes, longs are overextended vs spot. Market makers providing liquidity to longs accumulate short inventory and require compensation. Spikes resolve via retail capitulation or position-uneconomic-unwinds within 4-12 hours. Inventory risk + retail stickiness.",
@@ -1398,7 +1623,7 @@ def test_validator_accepts_adequate_oos_gap(_tmp_path: Path | None = None) -> No
     sig = {
         "signal_id": "sig_oldoos000000", "created_at": "2026-04-17T00:00:00Z",
         "researcher_id": "test", "asset_class": "crypto_perps",
-        "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1},
+        "universe": {"specification": "SOL-PERP on Hyperliquid", "instrument_count_estimate": 1, "venues": ["hyperliquid"]},
         "economic_hypothesis": {
             "claim": "SOL perp funding z-score > 2 predicts 8h mean reversion on Hyperliquid due to overleveraged longs paying shorts at unsustainable rates.",
             "mechanism": "When funding spikes, longs are overextended vs spot. Market makers providing liquidity to longs accumulate short inventory and require compensation. Spikes resolve via retail capitulation or position-uneconomic-unwinds within 4-12 hours. Inventory risk + retail stickiness.",
@@ -2496,6 +2721,8 @@ def _run_all() -> None:
             test_migration_adds_columns,
             test_migration_is_idempotent,
             test_migration_adds_is_mock_column,
+            test_killed_sessions_migration_creates_table,
+            test_record_killed_session_persists_row,
             test_validator_rejects_short_oos_gap,
             test_validator_accepts_adequate_oos_gap,
             test_run_backtest_loads_funding_when_requested,

@@ -39,15 +39,22 @@
     "universe": {
       "type": "object",
       "description": "What instruments this signal applies to",
-      "required": ["specification", "instrument_count_estimate"],
+      "required": ["specification", "instrument_count_estimate", "venues"],
       "properties": {
         "specification": {
           "type": "string",
-          "description": "E.g. 'SOL-PERP, ETH-PERP on Drift' or 'Russell 1000 ex-financials'"
+          "description": "E.g. 'SOL-PERP, ETH-PERP on Hyperliquid' or 'Russell 1000 ex-financials'"
         },
         "instrument_count_estimate": {
           "type": "integer",
           "minimum": 1
+        },
+        "venues": {
+          "type": "array",
+          "items": {"type": "string"},
+          "minItems": 1,
+          "maxItems": 1,
+          "description": "Execution venue (single-element array). Must be in firm/strategy_config.yaml#/venues/allowed and NOT in #/venues/blocked. The default is 'hyperliquid'. Drift is currently blocked — see firm/strategy_config.yaml for the reason."
         },
         "liquidity_filter": {
           "type": "string",

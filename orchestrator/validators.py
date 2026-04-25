@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 import jsonschema
 
+from orchestrator import strategy_config as _sc
+
 SCHEMA_DIR = Path(__file__).parent.parent / "schemas"
 
 
@@ -28,6 +30,46 @@ class ValidationResult:
 def _load_schema(name: str) -> dict:
     with open(SCHEMA_DIR / f"{name}.schema.json") as f:
         return json.load(f)
+
+
+def _check_venue_allowlist(signal: dict, failures: list[ValidationResult]) -> None:
+    """Second-pass venue check against strategy_config.yaml.
+
+    The JSON schema already enforces venues is present and has exactly 1 item.
+    This check enforces the CONTENT of that item against the live allowlist.
+    """
+    venues = signal.get("universe", {}).get("venues") or []
+    if not venues:
+        failures.append(ValidationResult(
+            passed=False,
+            category="execution_infeasible",
+            message="universe.venues: required (list with exactly 1 entry from strategy_config allowed list)",
+            suggested_fix="Add universe.venues: [\"hyperliquid\"] to your signal.json.",
+        ))
+        return
+    if len(venues) != 1:
+        failures.append(ValidationResult(
+            passed=False,
+            category="execution_infeasible",
+            message=f"universe.venues: expected exactly 1 entry, got {len(venues)}",
+            suggested_fix="Declare exactly one execution venue in universe.venues.",
+        ))
+        return
+    v = venues[0]
+    if v in _sc.blocked_venues():
+        failures.append(ValidationResult(
+            passed=False,
+            category="execution_infeasible",
+            message=f"universe.venues: '{v}' is blocked (see strategy_config.yaml)",
+            suggested_fix=f"Use an allowed venue from {_sc.allowed_venues()}. '{v}' is currently blocked.",
+        ))
+    elif v not in _sc.allowed_venues():
+        failures.append(ValidationResult(
+            passed=False,
+            category="execution_infeasible",
+            message=f"universe.venues: '{v}' not in allowed list {_sc.allowed_venues()}",
+            suggested_fix=f"Use one of the allowed venues: {_sc.allowed_venues()}",
+        ))
 
 
 def validate_signal_structure(signal: dict) -> Tuple[bool, list[ValidationResult]]:
@@ -49,6 +91,13 @@ def validate_signal_structure(signal: dict) -> Tuple[bool, list[ValidationResult
             suggested_fix="Fix the structural error and resubmit"
         ))
         return False, failures  # don't bother with semantic checks if structure is broken
+
+    # 1b. Venue allowlist check (strategy_config.yaml second pass).
+    # JSON schema confirmed venues is present and has exactly 1 entry; now
+    # check that the declared venue is allowed and not blocked.
+    _check_venue_allowlist(signal, failures)
+    if failures:
+        return False, failures
 
     # 2. Economic hypothesis substance
     hyp = signal["economic_hypothesis"]
