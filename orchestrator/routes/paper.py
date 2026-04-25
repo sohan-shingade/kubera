@@ -9,26 +9,34 @@ bp = Blueprint("paper", __name__)
 
 
 def _portfolio():
-    with L.ledger() as conn:
-        r = conn.execute(
-            "SELECT COUNT(*) active, COALESCE(SUM(initial_capital_usd),0) init, "
-            "       COALESCE(SUM(paper_pnl_usd),0) pnl "
-            "FROM strategies WHERE stage IN ('paper_trading','live_simulated')"
-        ).fetchone()
-    d = dict(r)
-    d["equity"] = d["init"] + d["pnl"]
-    d["pnl_pct"] = (d["pnl"] / d["init"] * 100.0) if d["init"] else 0.0
-    return d
+    """Read paper portfolio from Flint as source of truth.
+    Flint's /api/v1/paper/portfolio has a known total_pnl=0 bug; we
+    compute totals ourselves from per_strategy pnl + equity."""
+    from orchestrator.routes.partials import _flint_paper_state
+    p, _ = _flint_paper_state()
+    init = p.get("_initial") or 0.0
+    pnl = p.get("pnl", 0.0)
+    return {
+        "active":  p.get("active", 0),
+        "init":    init,
+        "pnl":     pnl,
+        "equity":  p.get("equity", 0.0),
+        "pnl_pct": (pnl / init * 100.0) if init else 0.0,
+    }
 
 
 def _paper_strategies():
-    with L.ledger() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT strategy_id, strategy_name, stage, initial_capital_usd, "
-            "       paper_pnl_usd, paper_sharpe, paper_days_completed, venue_paper_id "
-            "FROM strategies WHERE stage IN ('paper_trading','live_simulated') "
-            "ORDER BY COALESCE(paper_pnl_usd, -999999) DESC"
-        )]
+    """Per-session detail keyed off Flint sessions (not Kubera columns).
+    Sums equity = initial + pnl per Flint, sorts by PnL desc."""
+    from orchestrator.routes.partials import _flint_paper_state
+    p, sessions = _flint_paper_state()
+    # If Flint reports 0 in its portfolio sum but per-session pnl is non-zero,
+    # patch the global-portfolio view too so the hero numbers don't lie.
+    p["pnl"] = sum(float(s.get("paper_pnl_usd") or 0) for s in sessions) or p.get("pnl", 0.0)
+    p["equity"] = p.get("_initial") + p["pnl"] if p.get("_initial") else p.get("equity", 0.0)
+    if p.get("_initial"):
+        p["pnl_pct"] = (p["pnl"] / p["_initial"]) * 100.0
+    return sorted(sessions, key=lambda s: float(s.get("paper_pnl_usd") or 0), reverse=True)
 
 
 def _killed_sessions():
@@ -50,9 +58,25 @@ def _pnl_series():
 
 @bp.route("/paper")
 def paper():
+    """Paper page reads Flint as source of truth (Kubera mirrored
+    columns are deprecated)."""
+    from orchestrator.routes.partials import _flint_paper_state
+    p, sessions = _flint_paper_state()
+    pnl = sum(float(s.get("paper_pnl_usd") or 0) for s in sessions)
+    init = p.get("_initial") or 0.0
+    portfolio = {
+        "active":  p.get("active", 0),
+        "init":    init,
+        "pnl":     pnl,
+        "equity":  init + pnl if init else p.get("equity", 0.0),
+        "pnl_pct": (pnl / init * 100.0) if init else 0.0,
+    }
+    strategies = sorted(sessions,
+                        key=lambda s: float(s.get("paper_pnl_usd") or 0),
+                        reverse=True)
     return render_template("paper.html", active_page="paper",
-        portfolio=_portfolio(),
-        strategies=_paper_strategies(),
+        portfolio=portfolio,
+        strategies=strategies,
         killed=_killed_sessions(),
         pnl_series=_pnl_series(),
     )
