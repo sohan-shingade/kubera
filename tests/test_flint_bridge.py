@@ -1439,15 +1439,14 @@ def test_tick_handles_researcher_quota_exhausted(tmp_path: Path, monkeypatch) ->
     assert "timestamp" in summary
 
 
-def test_tick_dispatches_multiple_researchers_in_parallel(tmp_path: Path, monkeypatch) -> None:
-    """User mandate (2026-04-22): 'spawn more researchers, we want a LOT of
-    researchers, most of these will understandably fail so the more we have
-    the more likely we are at finding meaningful edge'.
+def test_tick_dispatches_one_researcher_when_throttle_clear(tmp_path: Path, monkeypatch) -> None:
+    """2026-04-25 throttle: tick() dispatches exactly MAX_PARALLEL_RESEARCHERS
+    (= 1) researcher per tick, AND only when the hourly throttle is clear
+    (no researcher session started within RESEARCHER_MIN_SECONDS_BETWEEN_DISPATCHES).
 
-    Phase A throughput change: tick() must dispatch up to MAX_PARALLEL_RESEARCHERS
-    (currently 3) researchers per tick when (a) the under_review queue has
-    headroom and (b) there are at least that many researcher agents whose
-    daily quota allows another submission. Each gets its own session row.
+    Replaces the prior 3-parallel test (the 3-parallel design from 2026-04-22
+    was reverted to 1/hr to keep weekly Max-plan quota under control while
+    the scheduler runs unattended). See firm/strategy_config.yaml#/research.
     """
     import importlib
     import sqlite3
@@ -1523,19 +1522,29 @@ def test_tick_dispatches_multiple_researchers_in_parallel(tmp_path: Path, monkey
     from orchestrator.scheduler import tick
     tick(mock=False)
 
-    # Assertion: 3 spawn_claude_headless calls (one per parallel researcher)
-    assert len(spawn_calls) == 3, (
-        f"expected 3 parallel researcher spawns per tick (MAX_PARALLEL_RESEARCHERS=3); "
+    # Assertion: exactly 1 spawn_claude_headless call (throttle-gated single dispatch)
+    assert len(spawn_calls) == 1, (
+        f"expected 1 researcher spawn per tick (MAX_PARALLEL_RESEARCHERS=1); "
         f"got {len(spawn_calls)}. Check scheduler.py researcher dispatch loop."
     )
 
-    # All 3 sessions logged in ledger
+    # 1 session logged in ledger
     conn = sqlite3.connect(ledger_path)
     rows = conn.execute(
         "SELECT COUNT(*) FROM sessions WHERE role='researcher'"
     ).fetchone()
     conn.close()
-    assert rows[0] == 3, f"expected 3 researcher sessions in ledger, got {rows[0]}"
+    assert rows[0] == 1, f"expected 1 researcher session in ledger, got {rows[0]}"
+
+    # Second tick within the same minute should be throttle-gated to 0 dispatches
+    # (the first tick just started a session ~now, well under the 60-min gate).
+    spawn_calls.clear()
+    from orchestrator.scheduler import tick as tick2
+    tick2(mock=False)
+    assert len(spawn_calls) == 0, (
+        f"expected throttle to gate the second tick (no dispatch within 60m of "
+        f"the first); got {len(spawn_calls)} spawns."
+    )
 
 
 def test_tick_warns_when_role_unstaffed(tmp_path: Path, monkeypatch, capsys) -> None:
