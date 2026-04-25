@@ -5,6 +5,14 @@
 {% import 'macros.html' as m %}
 
 <div class="home-row">
+{% call m.panel('AGENTS · LIVE TOPOLOGY') %}
+  <div id="home-agents" hx-get="/partials/agent_diagram" hx-trigger="every 5s" hx-swap="innerHTML">
+    {{ m.agent_diagram(agent_roles, agent_in_flight) }}
+  </div>
+{% endcall %}
+</div>
+
+<div class="home-row">
 {% call m.panel('PROMOTION PIPELINE') %}
   <div id="home-pipeline" hx-get="/partials/pipeline" hx-trigger="every 10s" hx-swap="innerHTML">
     {% include 'partials/pipeline.html' %}

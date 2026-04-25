@@ -106,6 +106,30 @@
   <tr>{% for v in cells %}<td>{{ v }}</td>{% endfor %}</tr>
 {%- endmacro -%}
 
+{%- macro agent_diagram(roles, in_flight_by_role) -%}
+  {# roles: list of role names to show, in pipeline order
+     in_flight_by_role: dict mapping role -> count of currently in-flight sessions #}
+  <div class="agent-diagram">
+    {%- for role in roles -%}
+      {%- set n = in_flight_by_role.get(role, 0) -%}
+      {%- set state = 'active' if n > 0 else 'idle' -%}
+      <div class="agent-node" data-role="{{ role }}" data-state="{{ state }}">
+        <pre class="agent-node__box">
+╭──────────╮
+│ {{ role.ljust(8)[:8] }} │
+│ {{ ('●' if n > 0 else '○').ljust(8) }} │
+╰──────────╯</pre>
+        <div class="agent-node__count">{{ n }} {{ 'session' if n == 1 else 'sessions' }}</div>
+      </div>
+      {%- if not loop.last -%}
+        <div class="agent-link" data-from="{{ role }}" data-to="{{ roles[loop.index] }}">
+          <pre class="agent-link__line">─────▶</pre>
+        </div>
+      {%- endif -%}
+    {%- endfor -%}
+  </div>
+{%- endmacro -%}
+
 {%- macro ascii_sparkline(series, width=24) -%}
   {%- if series and series|length > 0 -%}
     {%- set bars = '▁▂▃▄▅▆▇█' -%}

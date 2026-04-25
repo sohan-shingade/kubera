@@ -161,6 +161,27 @@ _HOME_STAGES = ["backtested", "paper_trading", "live_simulated",
                 "live_pending_signoff", "live_real", "paused", "killed"]
 
 
+_AGENT_DIAGRAM_ROLES = ["researcher", "qsd", "tech", "qt"]
+
+
+def _in_flight_by_role():
+    with L.ledger() as conn:
+        rows = conn.execute(
+            "SELECT role, COUNT(*) as cnt "
+            "FROM sessions "
+            "WHERE ended_at IS NULL "
+            "GROUP BY role"
+        ).fetchall()
+    return {r["role"]: r["cnt"] for r in rows}
+
+
+@bp.route("/partials/agent_diagram")
+def agent_diagram_partial():
+    return render_template("partials/agent_diagram.html",
+                           roles=_AGENT_DIAGRAM_ROLES,
+                           in_flight=_in_flight_by_role())
+
+
 @bp.route("/partials/home_strategies")
 def home_strategies():
     stage = request.args.get("stage") or None

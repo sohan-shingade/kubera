@@ -41,3 +41,10 @@ def test_home_partials_endpoints_respond(client, fixture_ledger):
         r = client.get(f"/partials/{name}")
         assert r.status_code == 200
         assert r.mimetype == "text/html"
+
+
+def test_home_renders_live_agent_diagram(client, fixture_ledger):
+    body = client.get("/").get_data(as_text=True)
+    assert "AGENTS · LIVE TOPOLOGY" in body
+    for role in ["researcher", "qsd", "tech", "qt"]:
+        assert f'data-role="{role}"' in body

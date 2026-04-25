@@ -75,6 +75,17 @@ if (typeof document !== "undefined") {
     window.dispatchEvent(new CustomEvent(`kubera:${msg.type}`, { detail: { ...msg, tone } }));
   }
 
+  addEventListener('kubera:signal.submitted',    () => lightLink('researcher', 'qsd'));
+  addEventListener('kubera:signal.reviewed',     () => lightLink('qsd', 'tech'));
+  addEventListener('kubera:strategy.backtested', () => lightLink('tech', 'qt'));
+
+  function lightLink(from, to) {
+    const link = document.querySelector(`.agent-link[data-from="${from}"][data-to="${to}"]`);
+    if (!link) return;
+    link.dataset.active = '1';
+    setTimeout(() => { delete link.dataset.active; }, 1200);
+  }
+
   addEventListener('kubera:transition.stage_changed', (e) => pulsePanel('home-pipeline', e.detail.tone));
   addEventListener('kubera:signal.submitted',         () => pulsePanel('home-signals', 'phosphor'));
   addEventListener('kubera:signal.reviewed',          (e) => pulsePanel('home-signals', e.detail.tone));
