@@ -261,11 +261,90 @@ def home_strategies():
 # HOME extended panels — re-use sibling route helpers, no SQL duplication
 # ---------------------------------------------------------------------------
 
+# ---------- Flint as source of truth for paper trading ----------
+# Architectural decision (2026-04-25): Flint owns paper-trading
+# lifecycle. Kubera reads paper state at request time via HTTP.
+
+import os
+import urllib.request
+import urllib.error
+import json as _json
+
+_FLINT_API_BASE = os.environ.get("FLINT_API_BASE", "http://127.0.0.1:8000")
+_FLINT_TIMEOUT_S = 1.5
+
+
+def _flint_get(path: str):
+    """GET <FLINT_API_BASE><path>; return parsed JSON or None on any failure.
+    Bounded timeout so the dashboard renders even if Flint is unreachable."""
+    try:
+        with urllib.request.urlopen(_FLINT_API_BASE + path, timeout=_FLINT_TIMEOUT_S) as r:
+            return _json.loads(r.read().decode())
+    except (urllib.error.URLError, urllib.error.HTTPError, _json.JSONDecodeError, TimeoutError, OSError):
+        return None
+
+
+def _kubera_strategies_by_venue():
+    """Map venue_paper_id → kubera strategy row dict, for joining with Flint."""
+    with L.ledger() as conn:
+        rows = conn.execute(
+            "SELECT strategy_id, strategy_name, parent_signal_id, stage, "
+            "       venue_paper_id, initial_capital_usd "
+            "FROM strategies WHERE venue_paper_id IS NOT NULL"
+        )
+        return {r["venue_paper_id"]: dict(r) for r in rows}
+
+
+def _flint_paper_state():
+    """Returns (portfolio_dict, [session_dict, ...]) keyed off Flint as
+    source of truth, joined with Kubera strategies via venue_paper_id.
+
+    Falls back to a sensible empty shape when Flint is unreachable so the
+    rest of the dashboard still renders.
+    """
+    sessions_resp = _flint_get("/api/v1/paper/sessions")
+    portfolio_resp = _flint_get("/api/v1/paper/portfolio")
+    if not sessions_resp or not portfolio_resp:
+        return {"active": 0, "equity": 0.0, "pnl": 0.0, "pnl_pct": 0.0}, []
+
+    by_venue = _kubera_strategies_by_venue()
+    sessions = sessions_resp.get("sessions", []) or []
+    merged = []
+    for s in sessions:
+        sid = s.get("session_id") or s.get("id")
+        kub = by_venue.get(sid, {})
+        merged.append({
+            "strategy_id":  kub.get("strategy_id", f"flint:{sid[:10] if sid else '?'}"),
+            "strategy_name": kub.get("strategy_name") or s.get("strategy_name") or "—",
+            "stage":        kub.get("stage", "paper_trading"),
+            "venue_paper_id": sid,
+            "market":       s.get("market") or "—",
+            "venue":        s.get("venue") or "—",
+            "status":       s.get("status") or "?",
+            "initial_capital_usd": s.get("initial_capital") or kub.get("initial_capital_usd") or 0,
+            "paper_pnl_usd":    s.get("pnl") or s.get("realized_pnl") or 0,
+            "paper_sharpe":     s.get("sharpe"),
+            "paper_days_completed": s.get("days_running") or s.get("days_completed") or 0,
+            "started_at":   s.get("started_at"),
+        })
+    portfolio = {
+        "active":   int(portfolio_resp.get("active_sessions", 0)),
+        "equity":   float(portfolio_resp.get("total_equity", 0)),
+        "pnl":      float(portfolio_resp.get("total_pnl", 0)),
+        "pnl_pct":  float(portfolio_resp.get("total_pnl_pct", 0)),
+        "_initial": float(portfolio_resp.get("total_initial_capital", 0)),
+    }
+    if portfolio.get("_initial") and not portfolio["pnl_pct"]:
+        portfolio["pnl_pct"] = (portfolio["pnl"] / portfolio["_initial"]) * 100.0
+    return portfolio, merged
+
+
 def _paper_summary():
-    from orchestrator.routes import paper as _paper
-    portfolio = _paper._portfolio()
-    strategies = _paper._paper_strategies()[:5]
-    return portfolio, strategies
+    """HOME's PAPER · BOOK SUMMARY panel. Reads Flint."""
+    portfolio, sessions = _flint_paper_state()
+    # Top 5 by paper PnL desc
+    top5 = sorted(sessions, key=lambda r: (r.get("paper_pnl_usd") or 0), reverse=True)[:5]
+    return portfolio, top5
 
 
 def _live_summary():
