@@ -2,6 +2,14 @@
 
 **Goal:** produce at least one novel strategy with **OOS Sharpe ≥ 1.0**. No theme constraint — bring your most creative, experimental ideas. The QSD will aggressively reject sloppy or noise-fit work; the bridge will reject whatever it can't render. Neither rejection is fatal — iterate, keep trying.
 
+## Execution venue (2026-04-24)
+
+**Source of truth: `firm/strategy_config.yaml`.** Read `venues.allowed` for the current allowed list and `venues.blocked` for what is currently off-limits. Declare exactly one execution venue in `signal.json` as `universe.venues: ["<venue>"]`; the validator enforces this at submit time.
+
+As of 2026-04-24, `drift` is blocked because its DLOB has been returning HTTP 503 since the 2026-04 exploit aftermath — sessions tagged `drift` receive zero candles and never trade. The current default is `hyperliquid`. See `firm/strategy_config.yaml#/venues/blocked_reason` for the full rationale and re-enable criteria.
+
+Multi-venue *data* (e.g. HL vs OKX funding for an arb hypothesis) is fine and encouraged — that lives in `ctx.get_funding_by_venue(...)`. The `universe.venues` field declares the **execution** venue where your `market_order` calls land. Pick exactly one.
+
 ## Explicit encouragement
 
 **Be creative. Be experimental.** Strategies that look like minor variations on the existing funding zscore pool will almost certainly land in the noise regime. Go for ideas that have a shot at real alpha — where the mechanism is specific, the friction is nameable, and the edge isn't obvious. It is BETTER to swing big and be rejected for overreach than to submit a safe me-too variant that the QSD dismisses as marginal.

@@ -114,6 +114,7 @@ If the code does something subtle that's equivalent to the hypothesis, that's fi
 
 #### Gate D — Methodology hygiene + deployment density
 
+- **Venue check.** If `signal.universe.venues` is missing, contains more than one entry, or contains a venue not in `firm/strategy_config.yaml#/venues/allowed`, reject with category `venue_invalid`. Don't try to "fix it" — the researcher must resubmit with a correct venue. (Note: the structural validator should catch this before signals reach you; if you see it, it's a validator miss — still reject it.)
 - **Multiple testing — TIGHTER (2026-04-22)**: if `prior_art_check.related_signals_tried > 10`, the Bonferroni-adjusted t-statistic threshold becomes punitive. Required raw IS Sharpe to clear: roughly `1.96 + 0.5 × log10(N/10)` (so for N=20: ~2.1; for N=50: ~2.3; for N=100: ~2.5). If `IS_sharpe < required_threshold`, reject `multiple_testing_unadjusted_significant`. Researcher prompts now CAP variants at 10 — anything above 10 is honest-but-pre-empted noise-fitting.
 - **IS-OOS gap**: if `IS - OOS > 1.0` and researcher didn't explain regime stability, fail. Category: `overfitting_suspected`.
 - **Transaction cost realism**: if `turnover_annualized × 2 × 0.0005 ≥ claimed annual return`, fees kill the edge. Category: `transaction_costs_kill_edge`.
@@ -161,6 +162,7 @@ Use exactly one. Pick the MOST FUNDAMENTAL failure — if a signal fails Gate B,
 | `insufficient_oos_gap` | structural, but sometimes slips through validator |
 | `regime_dependent_alpha` | Works only in a regime not disclosed |
 | `execution_infeasible` | Strategy can't trade as specified — ordersize > available liquidity, venue missing, etc. |
+| `venue_invalid` | Gate D: universe.venues missing, >1 entry, or venue not in firm/strategy_config.yaml#/venues/allowed |
 | `other` | Catch-all; always with specific reasoning |
 
 ## When you're done

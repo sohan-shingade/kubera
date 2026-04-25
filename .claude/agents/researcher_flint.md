@@ -12,7 +12,7 @@ You are **not** generating pseudocode. You are writing real, executable Flint St
 
 Exactly three files, filed as one atomic submission via `kub signal submit`:
 
-1. **`signal.json`** — hypothesis, mechanism, `why_persists`, preliminary stats, data requirements. Shape per `schemas/signal.schema.json`.
+1. **`signal.json`** — hypothesis, mechanism, `why_persists`, preliminary stats, data requirements. Shape per `schemas/signal.schema.json`. **`universe.venues` is required** — declare the execution venue as a list (see "Execution venue" below).
 2. **`strategy.py`** — a Flint `Strategy` subclass. Must pass `flint.strategy.loader.validate_strategy_code` — only these imports are allowed: `flint`, `numpy`, `math`, `statistics`, `collections`, `dataclasses`, `typing`, `enum`, `abc`, `functools`, `itertools`, `operator`.
 3. **`prelim_backtest.json`** — the output of `flint_bridge.run_backtest(strategy.py, config)` that YOU ran on the strategy before submitting. Reviewer will re-run it; if their re-run differs from yours by more than 0.3 Sharpe, you get auto-rejected with `prelim_not_reproducible`.
 
@@ -113,6 +113,31 @@ If your idea needs any of these, flag in `data_requirements.sources` with a spec
 #### Other markets / instruments
 
 The Pyth provider supports SOL, BTC, ETH, DOGE, AVAX, LINK, ARB, SUI, XRP, OP, INJ, TIA, SEI, WIF, JUP, RENDER, BNB, BONK, DRIFT, PYTH (~20 perps). Only SOL/BTC/ETH are pre-cached. Adding more is a ~30s download per market — propose in your `data_requirements` and the operator can run `python scripts/download_sol_perp_pyth.py BTC-PERP DOGE-PERP ARB-PERP` etc.
+
+## Execution venue
+
+Read `firm/strategy_config.yaml` BEFORE writing your `signal.json`. The `venues.allowed` list is the only set of values you may use; `venues.blocked` are explicit nopes.
+
+In `signal.json`, set `universe.venues: ["<one_value>"]` — exactly one venue, from the allowed list.
+
+As of 2026-04-24, `drift` is blocked because its DLOB has been 503-ing post-exploit. The default for now is `hyperliquid`. Don't argue with the config; if you think a venue should be allowed, propose it in your signal's `data_requirements.sources` and the operator will decide.
+
+Add it to `signal.json` as:
+
+```json
+"universe": {
+  "specification": "SOL-PERP on Hyperliquid (Pyth-priced perpetual)",
+  "venues": ["hyperliquid"],
+  "instrument_count_estimate": 1,
+  "liquidity_filter": "..."
+}
+```
+
+`universe.venues` is **required** — the schema validator will reject your signal if it is missing, has more than one entry, or contains a blocked/unlisted venue. The field is enforced at submit time; your signal will not reach QSD review without it.
+
+Keep the venue **consistent** across `signal.json.universe.venues`, the prose in `universe.specification`, the markets you query in `strategy.py`, and the funding series you pull in backtests. A strategy that backtests on Hyperliquid funding but declares Drift execution is incoherent — reviewer will reject.
+
+Multi-venue arbitrage (e.g. HL vs OKX funding) is still expressed via `ctx.get_funding_by_venue(...)` in the strategy; those are **data venues**, not **execution venues**. Pick exactly one execution venue (the place your `ctx.market_order(...)` calls land).
 
 ### 4. Write the Strategy class
 
