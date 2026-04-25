@@ -71,7 +71,7 @@
 .topnav__items { display:flex; gap: 2px; list-style:none; padding:0; margin:0; }
 .topnav__link { display:inline-block; padding:4px 10px; color: var(--ghost); font-size: 11px; letter-spacing: var(--track-chrome); text-transform: uppercase; text-decoration: none; border: 1px solid transparent; }
 .topnav__link:hover { color: var(--terminal); }
-.topnav__link[aria-current="page"] { color: var(--amber); border-color: var(--border-hi); background: rgba(232,168,73,.06); }
+.topnav__link[aria-current="page"] { color: var(--cyan); border-color: var(--border-hi); background: var(--cyan-glow); }
 .topnav__key { color: var(--ghost); opacity: .6; margin-right: 4px; }
 .topnav__right { margin-left: auto; display: flex; gap: 14px; align-items: center; }
 .topnav__kiosk { color: var(--ghost); font-size: 10px; letter-spacing: var(--track-chrome); text-decoration: none; border: 1px solid var(--border); padding: 3px 8px; }

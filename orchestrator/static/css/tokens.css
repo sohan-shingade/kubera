@@ -1,26 +1,54 @@
 :root {
-  --void:         #09090b;
-  --surface:      #0e0e12;
-  --panel:        #141418;
-  --panel-hi:     #1a1a1f;
-  --border:       #222228;
-  --border-hi:    #33333d;
-  --amber:        #e8a849;
-  --amber-dim:    #b8842e;
-  --phosphor:     #c8ff57;
-  --phosphor-d:   rgba(200,255,87,.15);
-  --terminal:     #c0c0c8;
-  --ghost:        #78788a;
-  --gain:         #57c84d;
-  --loss:         #e84d4d;
-  --pending:      #fbbf24;
-  --stage-bt:       #1a1a2e;
-  --stage-paper:    #1a2a1a;
-  --stage-livesim:  #2a2a0d;
-  --stage-pending:  #3a2a0a;
-  --stage-livereal: #0a3a1a;
-  --stage-paused:   #2a1a1a;
-  --stage-killed:   #3a0a0a;
+  /* Surfaces — cool blue-black */
+  --void:        #080b14;
+  --surface:     #0c1020;
+  --panel:       #0f1428;
+  --panel-hi:    #161c34;
+  --border:      #1f2842;
+  --border-hi:   #2f3a5a;
+
+  /* Primary accent: cyan (replaces amber) */
+  --cyan:        #5fffd7;
+  --cyan-dim:    #3acba8;
+  --cyan-glow:   rgba(95, 255, 215, 0.10);
+
+  /* Alerts: magenta (replaces loss-red) */
+  --magenta:     #ff5f87;
+  --magenta-dim: #c83a64;
+
+  /* Pending / warning: lemon */
+  --lemon:       #ffd75f;
+
+  /* Session / info: violet */
+  --violet:      #b48cff;
+
+  /* Text */
+  --terminal:    #c8d0e8;
+  --ghost:       #6678a0;
+
+  /* P&L tones */
+  --gain:        #5fff9f;
+  --loss:        #ff5f87;
+  --pending:     #ffd75f;
+
+  /* Stage tints (deep backgrounds for stage pills) */
+  --stage-bt:        #1a2348;
+  --stage-paper:     #1a3548;
+  --stage-livesim:   #2a234a;
+  --stage-pending:   #4a3a14;
+  --stage-livereal:  #1a4a3a;
+  --stage-paused:    #2a1a3a;
+  --stage-killed:    #3a1a2a;
+
+  /* Legacy aliases — keep so tests/code that reference --amber, --phosphor
+     continue to render meaningfully. Point them at the new accent. */
+  --amber:       var(--cyan);
+  --amber-dim:   var(--cyan-dim);
+  --amber-glow:  var(--cyan-glow);
+  --phosphor:    var(--cyan);
+  --phosphor-d:  var(--cyan-glow);
+
+  /* Type + tracking */
   --font-mono:    'JetBrains Mono', ui-monospace, monospace;
   --font-display: 'Playfair Display', Georgia, serif;
   --track-chrome: .15em;

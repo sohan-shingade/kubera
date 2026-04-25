@@ -11,4 +11,4 @@
 .btn--signoff { color: var(--phosphor); background: rgba(200,255,87,.06); border-color: #1a6a3a; margin-top: 18px; }
 .btn--signoff:disabled { opacity: .4; cursor: not-allowed; }
 .btn--cancel { color: var(--ghost); background: none; border-color: var(--border); margin-left: 10px; }
-.signoff-error { color: var(--loss); font-size: 12px; padding: 8px 10px; border: 1px solid #5a2020; background: rgba(232,77,77,.06); margin-bottom: 12px; }
+.signoff-error { color: var(--loss); font-size: 12px; padding: 8px 10px; border: 1px solid #5a2020; background: rgba(255,95,135,.06); margin-bottom: 12px; }
