@@ -7,7 +7,7 @@
 <div class="home-row">
 {% call m.panel('AGENTS · LIVE TOPOLOGY') %}
   <div id="home-agents" hx-get="/partials/agent_diagram" hx-trigger="every 5s" hx-swap="innerHTML">
-    {{ m.agent_diagram(agent_roles, agent_in_flight) }}
+    {{ m.agent_diagram(agent_groups) }}
   </div>
 {% endcall %}
 </div>

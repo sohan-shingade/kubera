@@ -106,23 +106,33 @@
   <tr>{% for v in cells %}<td>{{ v }}</td>{% endfor %}</tr>
 {%- endmacro -%}
 
-{%- macro agent_diagram(roles, in_flight_by_role) -%}
-  {# roles: list of role names to show, in pipeline order
-     in_flight_by_role: dict mapping role -> count of currently in-flight sessions #}
+{%- macro agent_diagram(groups) -%}
+  {# groups: list of (role_name, [{agent_id, active, in_flight}, ...]) in pipeline order. #}
   <div class="agent-diagram">
-    {%- for role in roles -%}
-      {%- set n = in_flight_by_role.get(role, 0) -%}
-      {%- set state = 'active' if n > 0 else 'idle' -%}
-      <div class="agent-node" data-role="{{ role }}" data-state="{{ state }}">
-        <pre class="agent-node__box">
-╭──────────╮
-│ {{ role.ljust(8)[:8] }} │
-│ {{ ('●' if n > 0 else '○').ljust(8) }} │
-╰──────────╯</pre>
-        <div class="agent-node__count">{{ n }} {{ 'session' if n == 1 else 'sessions' }}</div>
+    {%- for role, agents in groups -%}
+      <div class="agent-column" data-role="{{ role }}">
+        <div class="agent-column__label">{{ role }}</div>
+        <div class="agent-column__nodes">
+          {%- if agents -%}
+            {%- for a in agents -%}
+              {%- set state = 'active' if a.in_flight else ('idle' if a.active else 'inactive') -%}
+              {%- set glyph = '●' if a.in_flight else ('○' if a.active else '·') -%}
+              {%- set short = a.agent_id[:10].ljust(10) -%}
+              <div class="agent-node" data-agent-id="{{ a.agent_id }}" data-state="{{ state }}">
+                <pre class="agent-node__box">╭────────────╮
+│ {{ short }} │
+│ {{ glyph }}          │
+╰────────────╯</pre>
+              </div>
+            {%- endfor -%}
+          {%- else -%}
+            <div class="agent-node agent-node--empty">— no {{ role }} —</div>
+          {%- endif -%}
+        </div>
       </div>
       {%- if not loop.last -%}
-        <div class="agent-link" data-from="{{ role }}" data-to="{{ roles[loop.index] }}">
+        {%- set next_role = groups[loop.index][0] -%}
+        <div class="agent-link" data-from="{{ role }}" data-to="{{ next_role }}">
           <pre class="agent-link__line">─────▶</pre>
         </div>
       {%- endif -%}

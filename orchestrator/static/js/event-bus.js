@@ -86,6 +86,37 @@ if (typeof document !== "undefined") {
     setTimeout(() => { delete link.dataset.active; }, 1200);
   }
 
+  function lightAgentNode(agentId) {
+    if (!agentId) return;
+    const node = document.querySelector(`.agent-node[data-agent-id="${agentId}"]`);
+    if (!node) return;
+    const prev = node.dataset.state;
+    node.dataset.state = 'active';
+    // Restore previous state after a short pulse (the next htmx refresh will
+    // canonicalize this anyway, but we don't want to leave it pinned active).
+    setTimeout(() => { if (node.dataset.state === 'active' && prev) node.dataset.state = prev; }, 1500);
+  }
+
+  addEventListener('kubera:session.started', (e) => {
+    // Event payload: e.detail.payload.actor === agent_id (per Event dataclass).
+    const agentId = e.detail?.payload?.actor;
+    lightAgentNode(agentId);
+  });
+  addEventListener('kubera:session.ended', (e) => {
+    const agentId = e.detail?.payload?.actor;
+    if (agentId) {
+      const node = document.querySelector(`.agent-node[data-agent-id="${agentId}"]`);
+      if (node) node.dataset.state = 'idle';
+    }
+  });
+  addEventListener('kubera:session.killed', (e) => {
+    const agentId = e.detail?.payload?.actor;
+    if (agentId) {
+      const node = document.querySelector(`.agent-node[data-agent-id="${agentId}"]`);
+      if (node) node.dataset.state = 'idle';
+    }
+  });
+
   addEventListener('kubera:transition.stage_changed', (e) => pulsePanel('home-pipeline', e.detail.tone));
   addEventListener('kubera:signal.submitted',         () => pulsePanel('home-signals', 'phosphor'));
   addEventListener('kubera:signal.reviewed',          (e) => pulsePanel('home-signals', e.detail.tone));

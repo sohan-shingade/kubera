@@ -164,7 +164,33 @@ _HOME_STAGES = ["backtested", "paper_trading", "live_simulated",
 _AGENT_DIAGRAM_ROLES = ["researcher", "qsd", "tech", "qt"]
 
 
+def _agents_grouped_by_role():
+    """Returns [(role, [agent dicts]), ...] in pipeline order.
+    Each agent dict has: agent_id, active (bool), in_flight (bool)."""
+    with L.ledger() as conn:
+        agents = [dict(r) for r in conn.execute(
+            "SELECT agent_id, role, active FROM agents "
+            "WHERE role IN ('researcher','qsd','tech','qt') "
+            "ORDER BY role, agent_id"
+        )]
+        in_flight = {r["agent_id"]: r["c"] for r in conn.execute(
+            "SELECT agent_id, COUNT(*) c FROM sessions "
+            "WHERE ended_at IS NULL AND agent_id IS NOT NULL GROUP BY agent_id"
+        )}
+    grouped = {r: [] for r in _AGENT_DIAGRAM_ROLES}
+    for a in agents:
+        if a["role"] not in grouped:
+            continue
+        grouped[a["role"]].append({
+            "agent_id": a["agent_id"],
+            "active":   bool(a["active"]),
+            "in_flight": in_flight.get(a["agent_id"], 0) > 0,
+        })
+    return [(role, grouped[role]) for role in _AGENT_DIAGRAM_ROLES]
+
+
 def _in_flight_by_role():
+    """Thin wrapper kept for any callers that still expect role→count dict."""
     with L.ledger() as conn:
         rows = conn.execute(
             "SELECT role, COUNT(*) as cnt "
@@ -178,8 +204,7 @@ def _in_flight_by_role():
 @bp.route("/partials/agent_diagram")
 def agent_diagram_partial():
     return render_template("partials/agent_diagram.html",
-                           roles=_AGENT_DIAGRAM_ROLES,
-                           in_flight=_in_flight_by_role())
+                           groups=_agents_grouped_by_role())
 
 
 @bp.route("/partials/home_strategies")

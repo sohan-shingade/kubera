@@ -2,7 +2,7 @@
 from flask import Blueprint, render_template
 from orchestrator.routes.partials import (
     _pipeline_counts, _vitals, _ticker, _sessions_in_flight, _agents_heartbeat,
-    _HOME_STAGES, _AGENT_DIAGRAM_ROLES, _in_flight_by_role,
+    _HOME_STAGES, _agents_grouped_by_role,
 )
 import sys
 import importlib
@@ -34,6 +34,5 @@ def home():
         strategies=strategies,
         stage=None,
         stages=_HOME_STAGES,
-        agent_roles=_AGENT_DIAGRAM_ROLES,
-        agent_in_flight=_in_flight_by_role(),
+        agent_groups=_agents_grouped_by_role(),
     )
