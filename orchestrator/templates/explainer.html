@@ -1,7 +1,29 @@
 {% extends "base.html" %}
 {% block css %}<link rel="stylesheet" href="/static/css/pages/explainer.css">{% endblock %}
+{% block js %}<script src="/static/js/story-mode.js" type="module" defer></script>{% endblock %}
 {% block content %}
 {% import 'macros.html' as m %}
+
+{% call m.panel('STORY MODE · WATCH A SIGNAL BECOME LIVE_REAL', heavy=True) %}
+  <div class="story-mode">
+    <div class="story-mode__head">
+      <div class="story-mode__meta">
+        <div><span class="label">stage</span> <span id="story-stage" class="stage-pill" data-stage="submitted">submitted</span></div>
+        <div><span class="label">actor</span> <span id="story-actor">researcher_so</span></div>
+      </div>
+      <div class="story-mode__controls">
+        <button id="story-prev"  class="story-btn">←</button>
+        <button id="story-play"  class="story-btn story-btn--primary">▶ PLAY</button>
+        <button id="story-next"  class="story-btn">→</button>
+        <button id="story-reset" class="story-btn">⟲</button>
+      </div>
+    </div>
+    <div id="story-progress" class="story-mode__progress"></div>
+    <h2 id="story-headline" class="story-mode__headline">researcher_so submits sig_demo</h2>
+    <p id="story-body" class="story-mode__body">A researcher agent reads firm/research_agenda.md, writes a Flint Strategy in Python, and submits via `kub signal submit`. The signal lands in the under_review queue.</p>
+    <p class="muted story-mode__hint">space play/pause · ←/→ step · esc reset · scripted, never writes the ledger</p>
+  </div>
+{% endcall %}
 
 {% call m.panel('WHAT IS KUBERA', heavy=True) %}
   <p>An autonomous multi-agent quant firm. Researcher agents propose signals, QSDs filter them,
