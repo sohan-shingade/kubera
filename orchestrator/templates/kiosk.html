@@ -61,9 +61,32 @@
 
 {% if has_live_real %}
 <section class="scene" data-scene="live-book" hidden>
-  <h1 class="scene__label" style="color: var(--phosphor)">LIVE BOOK</h1>
+  <h1 class="scene__label" style="color: var(--cyan)">LIVE BOOK</h1>
   <div class="scene__body muted">(populated view lands in Phase 2)</div>
 </section>
 {% endif %}
+
+{# Phase 2 — high-weight breaking scenes (kept hidden; the interrupt rule
+   in kiosk-rotator.js shows them on the matching kubera:* event). #}
+<section class="scene scene--breaking" data-scene="breaking-signoff" hidden>
+  <h1 class="scene__label" style="color: var(--cyan)">SIGNOFF · LIVE_REAL</h1>
+  <div class="scene__body scene__body--big">a strategy just went live with real capital.</div>
+</section>
+<section class="scene scene--breaking" data-scene="breaking-kill" hidden>
+  <h1 class="scene__label" style="color: var(--magenta)">KILL</h1>
+  <div class="scene__body scene__body--big">a session was killed.</div>
+</section>
+<section class="scene scene--breaking" data-scene="breaking-halt" hidden>
+  <h1 class="scene__label" style="color: var(--magenta)">HALTED</h1>
+  <div class="scene__body scene__body--big">firm scheduling is paused.</div>
+</section>
+<section class="scene scene--breaking" data-scene="breaking-resume" hidden>
+  <h1 class="scene__label" style="color: var(--cyan)">RESUMED</h1>
+  <div class="scene__body scene__body--big">firm scheduling is back online.</div>
+</section>
+<section class="scene scene--breaking" data-scene="breaking-livereal" hidden>
+  <h1 class="scene__label" style="color: var(--cyan)">PROMOTED · LIVE_REAL</h1>
+  <div class="scene__body scene__body--big">automatic promotion into the live book.</div>
+</section>
 </body>
 </html>
