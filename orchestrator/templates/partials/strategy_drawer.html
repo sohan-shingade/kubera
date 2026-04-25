@@ -25,7 +25,14 @@
 </section>
 {% endif %}
 
-{% if sig_payload.get('economic_hypothesis') %}
+{% if docstrings.class %}
+<section>
+  <div class="label">DESCRIPTION · FROM STRATEGY DOCSTRING</div>
+  <p class="drawer__prose">{{ docstrings.class }}</p>
+</section>
+{% endif %}
+
+{% if sig_payload.get('economic_hypothesis') and 'Recovered after' not in (sig_payload.economic_hypothesis.mechanism or '') %}
 <section>
   <div class="label">HYPOTHESIS · MECHANISM</div>
   <p class="drawer__prose">{{ sig_payload.economic_hypothesis.mechanism or '—' }}</p>
@@ -33,6 +40,11 @@
     <div class="label" style="margin-top:8px">PERSISTENCE</div>
     <p class="drawer__prose">{{ sig_payload.economic_hypothesis.persistence }}</p>
   {% endif %}
+</section>
+{% elif sig_payload.get('economic_hypothesis') %}
+<section>
+  <div class="label">HYPOTHESIS</div>
+  <p class="muted drawer__meta">— signal text was lost in the 2026-04-25 ledger wipe; class docstring above is the best-available description —</p>
 </section>
 {% endif %}
 

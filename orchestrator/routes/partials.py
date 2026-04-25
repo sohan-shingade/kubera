@@ -117,6 +117,32 @@ def _parse_signal_payload(raw):
         return {}
 
 
+def _strategy_py_text(strategy_id: str):
+    """Return the on-disk strategy.py file content, or '' if missing."""
+    from pathlib import Path
+    p = Path(__file__).resolve().parent.parent.parent / "firm" / "strategies" / strategy_id / "strategy.py"
+    try:
+        return p.read_text()
+    except Exception:
+        return ""
+
+
+def _extract_strategy_docstrings(source: str) -> dict:
+    """Pull module + class-level docstrings out of strategy.py source.
+    Returns {'module': str, 'class': str}. Tolerates malformed input."""
+    import re
+    out = {"module": "", "class": ""}
+    if not source:
+        return out
+    # Module docstring: triple-quoted block at top of file
+    m = re.match(r'\s*"""(.*?)"""', source, re.S)
+    if m: out["module"] = m.group(1).strip()
+    # Class docstring: first triple-quoted block after `class X(...):`
+    m = re.search(r'class\s+\w+[^:]*:\s*"""(.*?)"""', source, re.S)
+    if m: out["class"] = m.group(1).strip()
+    return out
+
+
 @bp.route("/partials/strategy/<strategy_id>")
 def strategy_drawer(strategy_id: str):
     with L.ledger() as conn:
@@ -137,18 +163,21 @@ def strategy_drawer(strategy_id: str):
             "FROM transitions "
             "WHERE entity_id=? AND entity_type='strategy' ORDER BY occurred_at ASC",
             (strategy_id,))]
-    # Paper trading state from Flint (source of truth) — equity curve, trades,
-    # computed summary metrics. Empty when Flint is down or session missing.
     venue = s.get("venue_paper_id")
     equity_curve = _flint_equity_history(venue)
     trades = _flint_trades(venue)
     metrics = _compute_paper_metrics(equity_curve, trades)
-    # Render-friendly equity series ({t, equity}) for Chart.js.
     equity = [{"t": pt.get("ts"), "equity": pt.get("equity")} for pt in equity_curve]
+    # Pull the actual strategy code + its docstrings from disk so the drawer
+    # has real description text even when the recovered signal payload is
+    # the post-wipe placeholder.
+    strategy_py = _strategy_py_text(strategy_id)
+    docstrings = _extract_strategy_docstrings(strategy_py)
     return render_template("partials/strategy_drawer.html",
         s=s, transitions=transitions, equity=equity,
         trades=trades, metrics=metrics,
-        sig=sig, sig_payload=sig_payload)
+        sig=sig, sig_payload=sig_payload,
+        strategy_py=strategy_py, docstrings=docstrings)
 
 
 @bp.route("/partials/agent/<agent_id>")

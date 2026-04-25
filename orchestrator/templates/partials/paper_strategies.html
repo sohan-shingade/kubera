@@ -3,14 +3,16 @@
   {{ m.table_header(['id','name','stage','initial','PnL','Sharpe','days','venue']) }}
   <tbody>
   {% for s in strategies %}
-    <tr>
+    <tr data-strategy-id="{{ s.strategy_id }}"
+        hx-get="/partials/strategy/{{ s.strategy_id }}"
+        hx-target="#drawer" hx-trigger="click">
       <td>{{ s.strategy_id }}</td>
       <td>{{ s.strategy_name or '—' }}</td>
       <td>{{ m.stage_pill(s.stage) }}</td>
-      <td>${{ '{:,.0f}'.format(s.initial_capital_usd or 0) }}</td>
-      <td>{{ '%+.0f' % s.paper_pnl_usd if s.paper_pnl_usd is not none else '—' }}</td>
-      <td>{{ '%.2f' % s.paper_sharpe if s.paper_sharpe is not none else '—' }}</td>
-      <td>{{ s.paper_days_completed or 0 }}</td>
+      <td class="num">${{ '{:,.0f}'.format(s.initial_capital_usd or 0) }}</td>
+      <td class="num {{ 'num--pos' if (s.paper_pnl_usd or 0) > 0 else ('num--neg' if (s.paper_pnl_usd or 0) < 0 else '') }}">{{ ('%+.0f' % s.paper_pnl_usd) if s.paper_pnl_usd is not none else '—' }}</td>
+      <td class="num">{{ '%.2f' % s.paper_sharpe if s.paper_sharpe is not none else '—' }}</td>
+      <td class="num">{{ s.paper_days_completed or 0 }}</td>
       <td>{{ s.venue_paper_id or '—' }}</td>
     </tr>
   {% endfor %}
