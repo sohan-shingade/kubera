@@ -6,8 +6,9 @@ def test_panel_css_defines_standard_and_heavy_variants():
     t = (CSS / "panel.css").read_text()
     assert ".panel" in t
     assert ".panel--heavy" in t
-    # title notch renders via a pseudo element in the top border
-    assert "::before" in t or "::after" in t
+    # chrome now uses real HTML elements with box-drawing chars, not pseudo-elements
+    assert ".panel__chrome" in t
+    assert ".panel__corner" in t
 
 def test_component_css_covers_every_primitive():
     t = (CSS / "components.css").read_text()

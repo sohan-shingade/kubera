@@ -3,8 +3,18 @@
 
 {%- macro panel(title, heavy=False) -%}
   <section class="panel{% if heavy %} panel--heavy{% endif %}">
-    <div class="panel__title">{{ title }}</div>
+    <div class="panel__chrome panel__chrome--top">
+      <span class="panel__corner">{% if heavy %}╔══{% else %}╭──{% endif %}</span>
+      <span class="panel__title">{{ title }}</span>
+      <span class="panel__rule"></span>
+      <span class="panel__corner panel__corner--right">{% if heavy %}══╗{% else %}──╮{% endif %}</span>
+    </div>
     <div class="panel__body">{{ caller() }}</div>
+    <div class="panel__chrome panel__chrome--bot">
+      <span class="panel__corner">{% if heavy %}╚══{% else %}╰──{% endif %}</span>
+      <span class="panel__rule"></span>
+      <span class="panel__corner panel__corner--right">{% if heavy %}══╝{% else %}──╯{% endif %}</span>
+    </div>
   </section>
 {%- endmacro -%}
 
