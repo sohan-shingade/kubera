@@ -3,16 +3,62 @@
   <h2>{{ s.signal_id }}</h2>
   <button class="drawer__close" onclick="this.closest('.drawer').dataset.open='false'">close · esc</button>
 </div>
+
 <section>
   <div class="label">RESEARCHER</div><div>{{ s.researcher_id }}</div>
   <div class="label" style="margin-top:10px">STATUS</div><div>{{ s.status }}</div>
+  {% if s.created_at %}<div class="label" style="margin-top:10px">CREATED</div><div>{{ s.created_at[:19] }}</div>{% endif %}
 </section>
-{% if s.direct_code %}
+
+{% if payload.get('universe') %}
 <section>
-  <div class="label">CODE</div>
-  <pre class="code-block">{{ s.direct_code }}</pre>
+  <div class="label">UNIVERSE</div>
+  <p class="drawer__prose">{{ payload.universe.specification or '—' }}</p>
+  {% if payload.universe.venues %}<p class="muted drawer__meta">venue: {{ payload.universe.venues|join(', ') }}</p>{% endif %}
+  {% if payload.universe.liquidity_filter %}<p class="muted drawer__meta">liquidity: {{ payload.universe.liquidity_filter }}</p>{% endif %}
 </section>
 {% endif %}
+
+{% if payload.get('economic_hypothesis') %}
+<section>
+  <div class="label">HYPOTHESIS · MECHANISM</div>
+  <p class="drawer__prose">{{ payload.economic_hypothesis.mechanism or '—' }}</p>
+  {% if payload.economic_hypothesis.persistence %}
+    <div class="label" style="margin-top:8px">PERSISTENCE</div>
+    <p class="drawer__prose">{{ payload.economic_hypothesis.persistence }}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if payload.get('signal_construction') %}
+<section>
+  <div class="label">SIGNAL · CONSTRUCTION</div>
+  {% set sc = payload.signal_construction %}
+  {% if sc.signal_logic %}<p class="drawer__prose">{{ sc.signal_logic }}</p>{% endif %}
+  {% if sc.trigger_conditions %}
+    <div class="label" style="margin-top:6px">TRIGGER</div>
+    <p class="drawer__prose">{{ sc.trigger_conditions }}</p>
+  {% endif %}
+  {% if sc.holding_period_hours %}<p class="muted drawer__meta">holding period: {{ sc.holding_period_hours }}h</p>{% endif %}
+</section>
+{% endif %}
+
+{% if payload.get('preliminary_stats') %}
+<section>
+  <div class="label">PRELIMINARY STATS</div>
+  {% set ps = payload.preliminary_stats %}
+  <div class="drawer__stats">
+    {% if ps.oos_sharpe is defined %}{{ m.stat('OOS Sharpe', '%.2f' % ps.oos_sharpe) }}{% endif %}
+    {% if ps.sample_size is defined %}{{ m.stat('Sample N', ps.sample_size) }}{% endif %}
+  </div>
+  {% if ps.oos_window %}<p class="muted drawer__meta">oos window: {{ ps.oos_window.start }} → {{ ps.oos_window.end }}</p>{% endif %}
+  {% if ps.key_assumptions %}
+    <div class="label" style="margin-top:6px">KEY ASSUMPTIONS</div>
+    <ul class="drawer__list">{% for a in ps.key_assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if rejections %}
 <section>
   <div class="label">REJECTIONS</div>
@@ -24,4 +70,12 @@
   </table>
 </section>
 {% endif %}
+
+{% if s.direct_code %}
+<section>
+  <div class="label">STRATEGY CODE</div>
+  <pre class="code-block">{{ s.direct_code }}</pre>
+</section>
+{% endif %}
+
 <script>document.getElementById('drawer')?.setAttribute('data-open','true');</script>

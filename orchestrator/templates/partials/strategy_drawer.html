@@ -17,6 +17,50 @@
   {{ m.stat('days', s.paper_days_completed or 0) }}
 </section>
 
+{% if sig_payload.get('universe') %}
+<section>
+  <div class="label">UNIVERSE</div>
+  <p class="drawer__prose">{{ sig_payload.universe.specification or '—' }}</p>
+  {% if sig_payload.universe.venues %}<p class="muted drawer__meta">venue: {{ sig_payload.universe.venues|join(', ') }}</p>{% endif %}
+</section>
+{% endif %}
+
+{% if sig_payload.get('economic_hypothesis') %}
+<section>
+  <div class="label">HYPOTHESIS · MECHANISM</div>
+  <p class="drawer__prose">{{ sig_payload.economic_hypothesis.mechanism or '—' }}</p>
+  {% if sig_payload.economic_hypothesis.persistence %}
+    <div class="label" style="margin-top:8px">PERSISTENCE</div>
+    <p class="drawer__prose">{{ sig_payload.economic_hypothesis.persistence }}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if sig_payload.get('signal_construction') %}
+<section>
+  <div class="label">SIGNAL · CONSTRUCTION</div>
+  {% set sc = sig_payload.signal_construction %}
+  {% if sc.signal_logic %}<p class="drawer__prose">{{ sc.signal_logic }}</p>{% endif %}
+  {% if sc.trigger_conditions %}
+    <div class="label" style="margin-top:6px">TRIGGER</div>
+    <p class="drawer__prose">{{ sc.trigger_conditions }}</p>
+  {% endif %}
+  {% if sc.holding_period_hours %}
+    <p class="muted drawer__meta">holding period: {{ sc.holding_period_hours }}h</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if sig.researcher_id or sig.signal_id %}
+<section>
+  <div class="label">PARENT SIGNAL</div>
+  <p class="drawer__meta">
+    <span class="muted">id</span> {{ sig.signal_id or '—' }} &nbsp;·&nbsp;
+    <span class="muted">researcher</span> {{ sig.researcher_id or '—' }}
+  </p>
+</section>
+{% endif %}
+
 <section>
   <div class="label">EQUITY</div>
   <canvas id="equity-chart" width="560" height="180"></canvas>
@@ -28,10 +72,10 @@
         type: 'line',
         data: { labels: pts.map(function(p) { return p.t; }),
                 datasets: [{ data: pts.map(function(p) { return p.equity; }),
-                             borderColor: '#c8ff57', borderWidth: 1, fill: false, pointRadius: 0 }] },
+                             borderColor: '#5fffd7', borderWidth: 1, fill: false, pointRadius: 0 }] },
         options: { plugins: { legend: { display: false } },
-                   scales: { x: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { display: false }},
-                              y: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { color: '#1f1f1f' }}}}
+                   scales: { x: { ticks: { color: '#6678a0', font: { size: 10 }}, grid: { display: false }},
+                              y: { ticks: { color: '#6678a0', font: { size: 10 }}, grid: { color: '#1f2842' }}}}
       });
     })();
   </script>
@@ -48,5 +92,12 @@
     </tbody>
   </table>
 </section>
+
+{% if sig.direct_code %}
+<section>
+  <div class="label">STRATEGY CODE</div>
+  <pre class="code-block">{{ sig.direct_code }}</pre>
+</section>
+{% endif %}
 
 <script>document.getElementById('drawer')?.setAttribute('data-open','true');</script>
