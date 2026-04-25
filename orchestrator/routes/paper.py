@@ -50,10 +50,14 @@ def _killed_sessions():
 
 
 def _pnl_series():
-    with L.ledger() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT t, pnl FROM paper_pnl_aggregate ORDER BY t ASC"
-        )]
+    """Aggregate equity series for the PAPER PNL (AGGREGATE) chart.
+    Computed from Flint per-session equity-history (sum at each ts)."""
+    from orchestrator.routes.partials import _flint_aggregate_equity_curve
+    series = _flint_aggregate_equity_curve()
+    if not series:
+        return []
+    base = float(series[0]["equity"]) if series else 0.0
+    return [{"t": pt["t"], "pnl": float(pt["equity"]) - base} for pt in series]
 
 
 @bp.route("/paper")

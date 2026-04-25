@@ -126,8 +126,6 @@ def strategy_drawer(strategy_id: str):
         if not row:
             abort(404)
         s = dict(row)
-        # Parent signal — gives us hypothesis + signal_construction +
-        # universe specification so the drawer can describe the strategy.
         sig_row = conn.execute(
             "SELECT signal_id, researcher_id, payload, direct_code FROM signals "
             "WHERE signal_id=?", (s.get("parent_signal_id"),)
@@ -139,11 +137,17 @@ def strategy_drawer(strategy_id: str):
             "FROM transitions "
             "WHERE entity_id=? AND entity_type='strategy' ORDER BY occurred_at ASC",
             (strategy_id,))]
-        equity = [dict(r) for r in conn.execute(
-            "SELECT t, equity FROM strategy_equity_history WHERE strategy_id=? "
-            "ORDER BY t ASC", (strategy_id,))]
+    # Paper trading state from Flint (source of truth) — equity curve, trades,
+    # computed summary metrics. Empty when Flint is down or session missing.
+    venue = s.get("venue_paper_id")
+    equity_curve = _flint_equity_history(venue)
+    trades = _flint_trades(venue)
+    metrics = _compute_paper_metrics(equity_curve, trades)
+    # Render-friendly equity series ({t, equity}) for Chart.js.
+    equity = [{"t": pt.get("ts"), "equity": pt.get("equity")} for pt in equity_curve]
     return render_template("partials/strategy_drawer.html",
         s=s, transitions=transitions, equity=equity,
+        trades=trades, metrics=metrics,
         sig=sig, sig_payload=sig_payload)
 
 
@@ -342,9 +346,86 @@ def _flint_paper_state():
 def _paper_summary():
     """HOME's PAPER · BOOK SUMMARY panel. Reads Flint."""
     portfolio, sessions = _flint_paper_state()
-    # Top 5 by paper PnL desc
+    # Override the buggy total_pnl from /portfolio with our own sum.
+    pnl = sum(float(s.get("paper_pnl_usd") or 0) for s in sessions)
+    init = portfolio.get("_initial") or 0.0
+    portfolio["pnl"] = pnl
+    portfolio["equity"] = init + pnl if init else portfolio.get("equity", 0.0)
+    portfolio["pnl_pct"] = (pnl / init * 100.0) if init else 0.0
     top5 = sorted(sessions, key=lambda r: (r.get("paper_pnl_usd") or 0), reverse=True)[:5]
     return portfolio, top5
+
+
+def _flint_equity_history(venue_paper_id: str):
+    """Returns Flint's equity_curve list for one paper session, or [] on failure."""
+    if not venue_paper_id:
+        return []
+    data = _flint_get(f"/api/v1/paper/{venue_paper_id}/equity-history")
+    return (data or {}).get("equity_curve", []) or []
+
+
+def _flint_trades(venue_paper_id: str):
+    """Returns Flint's trade list for one paper session, or [] on failure."""
+    if not venue_paper_id:
+        return []
+    data = _flint_get(f"/api/v1/paper/trades/{venue_paper_id}")
+    return (data or {}).get("trades", []) or []
+
+
+def _compute_paper_metrics(equity_curve, trades):
+    """Pure-logic summary metrics from Flint's equity_curve + trades.
+    Returns: {trades_n, wins, losses, win_rate, avg_win, avg_loss,
+              gross_pnl, total_fees, max_drawdown_pct, return_pct, days}"""
+    out = {
+        "trades_n": len(trades), "wins": 0, "losses": 0,
+        "win_rate": 0.0, "avg_win": 0.0, "avg_loss": 0.0,
+        "gross_pnl": 0.0, "total_fees": 0.0,
+        "max_drawdown_pct": 0.0, "return_pct": 0.0, "days": 0,
+    }
+    if trades:
+        wins  = [t.get("pnl", 0) for t in trades if (t.get("pnl") or 0) > 0]
+        losses = [t.get("pnl", 0) for t in trades if (t.get("pnl") or 0) < 0]
+        out["wins"], out["losses"] = len(wins), len(losses)
+        out["win_rate"] = (len(wins) / len(trades)) * 100 if trades else 0.0
+        out["avg_win"]  = sum(wins) / len(wins) if wins else 0.0
+        out["avg_loss"] = sum(losses) / len(losses) if losses else 0.0
+        out["gross_pnl"] = sum(t.get("pnl", 0) for t in trades)
+        out["total_fees"] = sum(t.get("fees", 0) for t in trades)
+    if equity_curve and len(equity_curve) > 1:
+        eq0 = float(equity_curve[0].get("equity") or 0)
+        eq_last = float(equity_curve[-1].get("equity") or 0)
+        if eq0:
+            out["return_pct"] = ((eq_last - eq0) / eq0) * 100.0
+        # Max drawdown — running peak / trough on equity series
+        peak = eq0
+        max_dd = 0.0
+        for pt in equity_curve:
+            e = float(pt.get("equity") or 0)
+            if e > peak: peak = e
+            if peak > 0:
+                dd = (peak - e) / peak
+                if dd > max_dd: max_dd = dd
+        out["max_drawdown_pct"] = max_dd * 100.0
+        # Days = (last_ts - first_ts) / 86400
+        first_ts = equity_curve[0].get("ts", 0)
+        last_ts  = equity_curve[-1].get("ts", 0)
+        if last_ts and first_ts:
+            out["days"] = round((last_ts - first_ts) / 86400, 1)
+    return out
+
+
+def _flint_aggregate_equity_curve():
+    """Sum of equity across all live Flint sessions, time-aligned by ts.
+    Useful for /paper's PAPER PNL (AGGREGATE) chart."""
+    portfolio, sessions = _flint_paper_state()
+    by_ts: dict[int, float] = {}
+    for s in sessions:
+        venue = s.get("venue_paper_id")
+        for pt in _flint_equity_history(venue):
+            ts = pt.get("ts")
+            if ts is None: continue
+            by_ts[ts] = by_ts.get(ts, 0.0) + float(pt.get("equity") or 0)
+    return [{"t": ts, "equity": v} for ts, v in sorted(by_ts.items())]
 
 
 def _live_summary():

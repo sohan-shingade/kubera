@@ -62,24 +62,77 @@
 {% endif %}
 
 <section>
-  <div class="label">EQUITY</div>
+  <div class="label">PAPER METRICS</div>
+  <div class="drawer__stats" style="grid-template-columns: repeat(4, 1fr);">
+    {{ m.stat('trades', metrics.trades_n) }}
+    {{ m.stat('win rate', '%.0f%%' % metrics.win_rate if metrics.trades_n else '—',
+              tone='gain' if metrics.win_rate > 50 else ('loss' if metrics.win_rate < 50 and metrics.trades_n else 'neutral')) }}
+    {{ m.stat('return', '%+.2f%%' % metrics.return_pct,
+              tone='gain' if metrics.return_pct > 0 else ('loss' if metrics.return_pct < 0 else 'neutral')) }}
+    {{ m.stat('max DD', '%.2f%%' % metrics.max_drawdown_pct,
+              tone='loss' if metrics.max_drawdown_pct > 5 else 'neutral') }}
+  </div>
+  <div class="drawer__stats" style="grid-template-columns: repeat(4, 1fr); margin-top: 6px;">
+    {{ m.stat('avg win', '$%+,.0f' % metrics.avg_win if metrics.wins else '—', tone='gain') }}
+    {{ m.stat('avg loss', '$%+,.0f' % metrics.avg_loss if metrics.losses else '—', tone='loss') }}
+    {{ m.stat('fees', '$%.2f' % metrics.total_fees) }}
+    {{ m.stat('days', metrics.days) }}
+  </div>
+</section>
+
+<section>
+  <div class="label">EQUITY CURVE · FROM FLINT</div>
   <canvas id="equity-chart" width="560" height="180"></canvas>
   <script src="/static/vendor/chart.umd.min.js"></script>
   <script>
     (function() {
       var pts = {{ equity | tojson }};
+      if (!pts || !pts.length) {
+        var el = document.getElementById('equity-chart');
+        if (el) el.outerHTML = '<div class="muted">— no equity history yet —</div>';
+        return;
+      }
+      // Convert epoch seconds → readable hour labels
+      var labels = pts.map(function(p) {
+        var d = new Date((p.t || 0) * 1000);
+        return d.toISOString().slice(5, 16).replace('T', ' ');
+      });
       new Chart(document.getElementById('equity-chart'), {
         type: 'line',
-        data: { labels: pts.map(function(p) { return p.t; }),
+        data: { labels: labels,
                 datasets: [{ data: pts.map(function(p) { return p.equity; }),
-                             borderColor: '#5fffd7', borderWidth: 1, fill: false, pointRadius: 0 }] },
+                             borderColor: '#5fffd7', backgroundColor: 'rgba(95,255,215,0.08)',
+                             borderWidth: 1, fill: true, pointRadius: 0, tension: 0.1 }] },
         options: { plugins: { legend: { display: false } },
-                   scales: { x: { ticks: { color: '#6678a0', font: { size: 10 }}, grid: { display: false }},
-                              y: { ticks: { color: '#6678a0', font: { size: 10 }}, grid: { color: '#1f2842' }}}}
+                   scales: { x: { ticks: { color: '#6678a0', font: { size: 9 }, maxTicksLimit: 8 }, grid: { display: false }},
+                              y: { ticks: { color: '#6678a0', font: { size: 9 }}, grid: { color: '#1f2842' }}}}
       });
     })();
   </script>
 </section>
+
+{% if trades %}
+<section>
+  <div class="label">TRADES · {{ trades|length }}</div>
+  <table class="table">
+    {{ m.table_header(['side', 'size', 'entry', 'exit', 'pnl', 'replay']) }}
+    <tbody>
+    {% for t in trades[:30] %}
+      <tr>
+        <td>{{ t.side or '—' }}</td>
+        <td class="num">{{ '%.4f' % (t.size or 0) }}</td>
+        <td class="num">{{ '%.2f' % (t.entry_price or 0) }}</td>
+        <td class="num">{{ ('%.2f' % t.exit_price) if t.exit_price else '—' }}</td>
+        <td class="num {{ 'num--pos' if (t.pnl or 0) > 0 else ('num--neg' if (t.pnl or 0) < 0 else '') }}">
+          {{ '%+.0f' % (t.pnl or 0) }}
+        </td>
+        <td>{{ '↩' if t.is_replay else '·' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 
 <section>
   <div class="label">TRANSITIONS</div>
