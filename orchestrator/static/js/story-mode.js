@@ -69,14 +69,18 @@ if (typeof document !== 'undefined' && document.body?.dataset?.page === 'explain
     if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
   }
 
-  async function loadAndWire() {
-    try {
-      const r = await fetch('/static/explainer/story.json');
-      const data = await r.json();
-      state.scenes = data.scenes || [];
-    } catch {
-      state.scenes = [];
-    }
+  function loadInlineScenes() {
+    // Server inlines the story JSON in <script type="application/json"
+    // id="story-data"> to avoid the async fetch race that left clicks
+    // on ▶ PLAY firing before scenes had loaded.
+    const el = document.getElementById('story-data');
+    if (!el) return [];
+    try { return JSON.parse(el.textContent).scenes || []; }
+    catch { return []; }
+  }
+
+  function wire() {
+    state.scenes = loadInlineScenes();
     renderScene();
     document.querySelector('#story-play')?.addEventListener('click',
       () => dispatch(state.playing ? 'pause' : 'play'));
@@ -96,8 +100,8 @@ if (typeof document !== 'undefined' && document.body?.dataset?.page === 'explain
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', loadAndWire);
+    document.addEventListener('DOMContentLoaded', wire);
   } else {
-    loadAndWire();
+    wire();
   }
 }

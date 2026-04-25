@@ -48,9 +48,15 @@ if (typeof document !== 'undefined') {
   const fired = {};
 
   function ensureContext() {
-    if (ctx) return ctx;
+    if (ctx) {
+      // Browser autoplay policy: ctx may be 'suspended' until a user gesture.
+      // We always try to resume — no-op if already running.
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      return ctx;
+    }
     try { ctx = new (window.AudioContext || window.webkitAudioContext)(); }
     catch { return null; }
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
   }
 
@@ -148,8 +154,16 @@ if (typeof document !== 'undefined') {
       saveMutedState((k, v) => localStorage.setItem(k, v), muted);
       btn.textContent = muted ? '♪ off' : '♪ on';
       btn.dataset.state = muted ? 'off' : 'on';
-      if (muted) stopHum();
-      else { ensureContext(); startHum(); }
+      if (muted) {
+        stopHum();
+      } else {
+        // The click itself is the user gesture — create + resume the context here.
+        ensureContext();
+        startHum();
+        // Fire a tiny audible confirmation so the user knows sound is now on
+        // (otherwise the hum is barely perceptible without other events).
+        chime([523.25, 659.25], 200);
+      }
     });
     right.insertBefore(btn, right.firstChild);
   }

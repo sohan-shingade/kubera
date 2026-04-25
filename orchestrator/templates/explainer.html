@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block css %}<link rel="stylesheet" href="/static/css/pages/explainer.css">{% endblock %}
-{% block js %}<script src="/static/js/story-mode.js" type="module" defer></script>{% endblock %}
+{% block js %}
+<script type="application/json" id="story-data">{{ story_json|safe }}</script>
+<script src="/static/js/story-mode.js" type="module" defer></script>
+{% endblock %}
 {% block content %}
 {% import 'macros.html' as m %}
 
