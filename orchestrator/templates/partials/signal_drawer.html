@@ -19,7 +19,15 @@
 </section>
 {% endif %}
 
-{% if payload.get('economic_hypothesis') %}
+{% if docstrings and docstrings.class %}
+<section>
+  <div class="label">DESCRIPTION · FROM STRATEGY DOCSTRING</div>
+  <p class="drawer__prose">{{ docstrings.class }}</p>
+</section>
+{% endif %}
+
+{% set _is_recovered = payload.get('economic_hypothesis') and 'Recovered after' in (payload.economic_hypothesis.mechanism or '') %}
+{% if payload.get('economic_hypothesis') and not _is_recovered %}
 <section>
   <div class="label">HYPOTHESIS · MECHANISM</div>
   <p class="drawer__prose">{{ payload.economic_hypothesis.mechanism or '—' }}</p>
@@ -27,6 +35,11 @@
     <div class="label" style="margin-top:8px">PERSISTENCE</div>
     <p class="drawer__prose">{{ payload.economic_hypothesis.persistence }}</p>
   {% endif %}
+</section>
+{% elif _is_recovered %}
+<section>
+  <div class="label">HYPOTHESIS</div>
+  <p class="muted drawer__meta">— signal text was lost in the 2026-04-25 ledger wipe; description above is the strategy's class docstring (the only on-disk artifact that survived) —</p>
 </section>
 {% endif %}
 

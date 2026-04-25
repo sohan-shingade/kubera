@@ -208,9 +208,20 @@ def signal_drawer(signal_id: str):
         rejs = [dict(r) for r in conn.execute(
             "SELECT category, reasoning AS reason, rejected_at AS at "
             "FROM rejections WHERE target_id=?", (signal_id,))]
+        # If a strategy was spawned from this signal, the strategy.py
+        # class docstring is the best-available description.
+        strat_row = conn.execute(
+            "SELECT strategy_id FROM strategies WHERE parent_signal_id=? LIMIT 1",
+            (signal_id,)).fetchone()
     payload = _parse_signal_payload(s.get("payload"))
+    docstrings = {"module": "", "class": ""}
+    strategy_py = ""
+    if strat_row:
+        strategy_py = _strategy_py_text(strat_row["strategy_id"])
+        docstrings = _extract_strategy_docstrings(strategy_py)
     return render_template("partials/signal_drawer.html",
-        s=s, rejections=rejs, payload=payload)
+        s=s, rejections=rejs, payload=payload,
+        docstrings=docstrings, strategy_py=strategy_py)
 
 
 @bp.route("/partials/home_signals")
