@@ -770,6 +770,55 @@ cp firm/ledger.db firm/ledger.snapshot.$(date +%s).db
 
 ---
 
+## 11. Dashboard reference
+
+The dashboard (Phase 1, `orchestrator/dashboard.py`) replaced `dashboard_legacy.py` in the Phase 1 rebuild. The legacy single-file monolith has been removed; all `/api/*` routes are now served from `orchestrator/routes/legacy_api.py`.
+
+### Boot
+
+```bash
+# Standard boot — port 5000
+python -m orchestrator.dashboard
+
+# E2E test fixture — port 5001, empty ledger, seeded test data
+bash tests/dashboard/e2e/fixtures/boot.sh
+```
+
+### Routes
+
+New routes from Phase 1: `/`, `/strategies`, `/paper`, `/live`, `/agents`,
+`/log`, `/explainer`, `/kiosk`, `/signoff/<id>`. Legacy `/api/*` endpoints
+unchanged; still routed through `legacy_api` blueprint for CLI compatibility.
+
+### SSE troubleshooting
+
+The dashboard holds an open SSE connection to `/stream/events`. Behind a proxy:
+
+- Nginx: add `proxy_read_timeout 90s; proxy_buffering off;` to the location block.
+- Cloudflare: SSE passes through but may be interrupted at 100s; use direct connection or a VPN.
+- If reconnect storms appear (rapid connect/disconnect loop), increase `HEARTBEAT_INTERVAL_SEC` in `orchestrator/routes/stream.py` (default 15s, try 30s).
+
+### Test suite
+
+```bash
+# Unit + integration (117 tests)
+pytest tests/ --ignore=tests/dashboard/e2e -v
+
+# JS unit (10 tests, event-bus / home-ticker / kiosk-rotator)
+node --test tests/dashboard/js/*.mjs
+
+# E2E browser tests (requires boot.sh server running)
+bash tests/dashboard/e2e/fixtures/boot.sh &
+sleep 5
+pytest tests/dashboard/e2e/ -v
+kill %1
+
+# Smoke test
+python smoke_test.py
+```
+
+---
+
 ## Final rule
 
 If you're about to run a SQL UPDATE or push the live-promote button and you're tired, hungry, or about to go to sleep: **don't.** Touch `firm/HALT`, go eat, come back fresh. The system will wait. Your P&L cares more about the decisions you don't make while impaired than the ones you do make at peak.

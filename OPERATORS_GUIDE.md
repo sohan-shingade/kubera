@@ -127,7 +127,65 @@ cd ~/code/kubera-dev/kubera
 python -m orchestrator.dashboard
 ```
 
-Open `http://127.0.0.1:5000`. You should see the pipeline with counts, strategies table with Approve-live buttons on the pending ones, live timeline, rejection breakdown, paper PnL chart, and session log. Click Approve live on one strategy, enter your name (this goes into the audit log), submit — watch the strategy move from `live_pending_signoff` to `live_real`.
+Open `http://127.0.0.1:5000`. The rebuilt dashboard (Phase 1) replaces the single-file legacy dashboard. Navigate with keyboard shortcuts or click the top nav.
+
+### 2.5 Dashboard: routes, keybindings, features
+
+**Routes**
+
+| Path | What you see |
+|---|---|
+| `/` | HOME — pipeline flow, live counts, recent events ticker, pending-signoff badge |
+| `/strategies` | STRAT — all strategies; filter by stage; per-row drawer with equity & signals |
+| `/paper` | PAPER — portfolio hero stats + per-strategy table; updates via SSE |
+| `/live` | LIVE — empty funnel (no live_real strategies) or populated book |
+| `/agents` | AGENTS — token budgets, signal quotas, 24h sparklines, in-flight sessions |
+| `/log` | LOG — searchable events log with `j`/`k` row navigation |
+| `/explainer` | EXPLAIN — static explainer for the pipeline (story mode deferred to Phase 2) |
+| `/kiosk` | KIOSK — full-screen second-monitor display, 25-second scene rotation |
+| `/signoff/<id>` | SIGNOFF — type-to-confirm ritual gate before promoting to `live_real` |
+
+**Keyboard shortcuts** (global, works on all pages):
+
+| Key | Action |
+|---|---|
+| `1` | Navigate to HOME |
+| `2` | Navigate to STRAT |
+| `3` | Navigate to PAPER |
+| `4` | Navigate to LIVE |
+| `5` | Navigate to AGENTS |
+| `6` | Navigate to LOG |
+| `7` | Navigate to EXPLAIN |
+| `k` / `K` | Enter KIOSK mode |
+| `Esc` | Dismiss open overlays / exit kiosk |
+| `:` | Open command palette (stub; supports approve/kill/pause/resume/halt/force-tick) |
+| `j` / `k` | Previous/next row in LOG page |
+| `←` / `→` | Manual scene advance in KIOSK |
+
+**SSE endpoint** (`/stream/events`)
+
+The dashboard connects to this endpoint on page load. It emits:
+- `snapshot` (on connect) — JSON payload with counts, pending_signoff list, recent events
+- `event` — every internal bus event (strategy stage changes, signoff, session events, etc.)
+- `: heartbeat` comment lines every 15 seconds to keep proxies alive
+
+If SSE reconnect storms appear behind a proxy (e.g. nginx with a short proxy_read_timeout), bump `HEARTBEAT_INTERVAL_SEC` in `orchestrator/routes/stream.py` and set `proxy_read_timeout 90s` in nginx config.
+
+**Command palette** (`:` key, stub in Phase 1)
+
+The palette accepts commands in `<action> <target>` form. Supported actions:
+`approve`, `kill`, `pause`, `resume`, `halt`, `resume-firm`, `force-tick`.
+Full UX and autocomplete land in Phase 2.
+
+**Kiosk mode** (second-monitor setup)
+
+Point your secondary monitor's browser at `http://localhost:5000/kiosk`. Press `K`
+from any page to enter kiosk, `Esc` to return. Scenes rotate every 25 seconds:
+pipeline, approvals, sessions, paper PnL, agents heartbeat, rejections, live book.
+The `prefers-reduced-motion` media query disables the ember particle canvas —
+useful for projectors or accessibility requirements.
+
+Click Approve live on a pending strategy (or navigate to `/signoff/<strategy_id>`), enter your name (this goes into the audit log), type the strategy ID to confirm, submit — watch the strategy move from `live_pending_signoff` to `live_real`.
 
 If all of that works, installation is verified. Move to section 3.
 
