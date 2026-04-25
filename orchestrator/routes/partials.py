@@ -85,6 +85,19 @@ def partial(name: str):
     return render_template(template, **ctx())
 
 
+@bp.route("/partials/status_strip")
+def status_strip():
+    v = _vitals()
+    return render_template("partials/status_strip.html",
+        paper_equity=v["paper_equity"],
+        live_capital=v["live_capital"],
+        live_capital_active=(v["live_capital"] != "— · idle" and v["live_capital"] != "— idle"),
+        sessions_hr=v["sessions_hr"],
+        pending_signoff=v["pending_signoff"],
+        halted=v["halted"],
+    )
+
+
 @bp.route("/partials/strategy/<strategy_id>")
 def strategy_drawer(strategy_id: str):
     with L.ledger() as conn:

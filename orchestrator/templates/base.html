@@ -19,6 +19,11 @@
 <body data-page="{{ active_page|default('home') }}">
 <canvas id="ember" aria-hidden="true"></canvas>
 
+<header class="status-strip" id="status-strip"
+        hx-get="/partials/status_strip" hx-trigger="every 5s" hx-swap="innerHTML">
+  {% include 'partials/status_strip.html' ignore missing %}
+</header>
+
 <nav class="topnav">
   <a class="topnav__brand" href="/">KUBERA</a>
   <ul class="topnav__items">
@@ -29,7 +34,10 @@
     {% for href,label,key in items %}
       <li><a class="topnav__link" href="{{ href }}" data-key="{{ key }}"
              {% if request.path == href or (href == '/' and request.path == '/') %}aria-current="page"{% endif %}>
-        <span class="topnav__key">{{ key }}</span><span class="topnav__label">{{ label }}</span>
+        <span class="topnav__bracket">[</span>
+        <span class="topnav__key">{{ key }}</span>
+        <span class="topnav__bracket">]</span>
+        <span class="topnav__label">{{ label }}</span>
       </a></li>
     {% endfor %}
   </ul>

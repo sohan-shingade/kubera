@@ -2,7 +2,8 @@
   position: relative;
   background: var(--panel);
   border: 1px solid var(--border);
-  padding: 18px 18px 14px;
+  border-radius: 0;
+  padding: 10px 12px 8px;
   margin-bottom: 14px;
 }
 .panel::before {

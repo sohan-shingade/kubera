@@ -17,10 +17,10 @@
 html, body { margin: 0; padding: 0; background: var(--void); color: var(--terminal); }
 body {
   font-family: var(--font-mono);
-  font-size: 13px; line-height: 1.55;
+  font-size: 11px; line-height: 1.3;
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
 }
-h1,h2,h3 { font-weight: 500; letter-spacing: var(--track-chrome); text-transform: uppercase; }
+h1,h2,h3 { font-weight: 500; letter-spacing: var(--track-chrome); text-transform: uppercase; font-size: 12px; }
 .label   { font-size: 10px; color: var(--ghost); letter-spacing: var(--track-label); text-transform: uppercase; }
 .playfair-italic { font-family: var(--font-display); font-style: italic; color: var(--ghost); }

@@ -18,10 +18,12 @@ addEventListener("keydown", (e) => {
 });
 
 function tickClock() {
-  const el = document.getElementById("clock");
-  if (!el) return;
   const d = new Date();
   const pad = (n) => String(n).padStart(2,"0");
-  el.textContent = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`;
+  const txt = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`;
+  const el = document.getElementById("clock");
+  if (el) el.textContent = txt;
+  const strip = document.getElementById("clock-strip");
+  if (strip) strip.textContent = txt;
 }
 tickClock(); setInterval(tickClock, 1000);
