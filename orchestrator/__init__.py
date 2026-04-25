@@ -15,6 +15,8 @@ Non-responsibilities (delegated, do not bloat this file):
 - The agents themselves are invoked via Claude Code subagents; this file is the
   driver that reads their outputs and files them.
 """
+from __future__ import annotations
+
 import json
 import uuid
 from datetime import datetime, date

@@ -8,6 +8,8 @@ Extended for autonomous-across-time POC:
 - strategy stages: backtested, paper_trading, live_simulated,
   live_pending_signoff, live_real, paused, killed
 """
+from __future__ import annotations
+
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
