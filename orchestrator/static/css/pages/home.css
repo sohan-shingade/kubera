@@ -1,4 +1,12 @@
-.home-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+.home-row { display: grid; grid-template-columns: 1fr; gap: 0; margin-bottom: 6px; }
+.home-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+  gap: 0;
+  margin-top: 0;
+}
+.home-grid .panel { margin: 0; }
+.home-grid .panel + .panel { border-left: none; }
 .ticker { display:flex; flex-direction:column; gap:4px; max-height: 320px; overflow-y: auto; }
 .vitals { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; }
 .heartbeat { display:flex; flex-wrap:wrap; gap: 14px 22px; font-size: 12px; }
