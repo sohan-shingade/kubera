@@ -1002,6 +1002,13 @@ def reconcile_orphan_paper_sessions(flint_api_base: str = "http://127.0.0.1:8000
 
 
 # ---------- Main loop ----------
+def force_tick() -> dict:
+    """Synchronous wrapper around tick(mock=False) so the dashboard's
+    /api/command can invoke it. Blocks until the tick completes; the
+    caller is responsible for backgrounding if needed."""
+    return tick(mock=False)
+
+
 def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
     """One scheduler iteration. Returns a summary of what happened."""
     # Resolve HALT file path dynamically so monkeypatched FIRM_ROOT is honored
