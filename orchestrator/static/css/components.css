@@ -268,3 +268,13 @@ body.hot .ticker-row { animation: ticker-reveal 220ms ease-out; }
 .palette-target-id   { color: var(--cyan); margin-right: 10px; font-variant-numeric: tabular-nums; }
 .palette-target-name { color: var(--ghost); font-size: 11px; }
 .palette-targets__empty { color: var(--ghost); font-style: italic; }
+
+/* Phase 3: sound toggle button (sits in topnav__right) */
+.topnav__sound {
+  background: none; border: 1px solid var(--border); border-radius: 0;
+  padding: 3px 8px; font-family: var(--font-mono); font-size: 10px;
+  letter-spacing: var(--track-chrome); text-transform: uppercase;
+  color: var(--ghost); cursor: pointer;
+}
+.topnav__sound:hover { color: var(--cyan); border-color: var(--border-hi); }
+.topnav__sound[data-state="on"] { color: var(--cyan); }
