@@ -1,0 +1,28 @@
+{% if rejections %}
+<div class="rej-host">
+  <div class="rej-counts">
+    {% for cat, n in counts.items() %}
+      <span class="rej-chip"><span class="rej-chip__cat">{{ cat }}</span> <span class="rej-chip__n">{{ n }}</span></span>
+    {% endfor %}
+  </div>
+  <table class="table">
+    <thead><tr><th>at</th><th>target</th><th>by</th><th>category</th><th>reasoning</th></tr></thead>
+    <tbody>
+    {% for r in rejections %}
+      <tr>
+        <td>{{ (r.rejected_at or '')[:19] }}</td>
+        <td>{{ r.target_id }}</td>
+        <td>{{ r.rejected_by }}</td>
+        <td><span class="rej-cat">{{ r.category }}</span></td>
+        <td class="rej-reason">{{ r.reasoning }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="rej-empty">
+  <span class="rej-empty__label">— no rejections yet —</span>
+  <span class="muted">QSD-refused signals and strategies will surface here. Historical rejections from before the 2026-04-25 ledger wipe are lost (Flint doesn't store rejection reasons).</span>
+</div>
+{% endif %}

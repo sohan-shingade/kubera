@@ -61,6 +61,12 @@
   {% endcall %}
 </div>
 
+{% call m.panel('REJECTIONS · QSD CALL-OUTS') %}
+  <div id="home-rejections" hx-get="/partials/home_rejections" hx-trigger="every 15s" hx-swap="innerHTML">
+    {% include 'partials/home_rejections.html' with context %}
+  </div>
+{% endcall %}
+
 {% call m.panel('PAPER · BOOK SUMMARY') %}
   <div id="home-paper" hx-get="/partials/home_paper" hx-trigger="every 10s" hx-swap="innerHTML">
     {% include 'partials/home_paper.html' with context %}

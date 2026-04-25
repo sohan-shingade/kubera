@@ -284,3 +284,17 @@ body.hot .ticker-row { animation: ticker-reveal 220ms ease-out; }
 .drawer__meta  { font-size: 11px; margin: 2px 0; }
 .drawer__list  { color: var(--terminal); font-size: 12px; padding-left: 18px; margin: 4px 0; }
 .drawer__list li { margin: 2px 0; }
+
+/* Rejections panel on HOME */
+.rej-host { font-family: var(--font-mono); }
+.rej-counts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.rej-chip { display: inline-flex; gap: 6px; align-items: center;
+           padding: 2px 8px; border: 1px solid var(--border);
+           font-size: 10px; letter-spacing: var(--track-chrome); text-transform: uppercase; }
+.rej-chip__cat { color: var(--magenta); }
+.rej-chip__n { color: var(--terminal); font-variant-numeric: tabular-nums; }
+.rej-cat { color: var(--magenta); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+.rej-reason { color: var(--ghost); font-size: 11px; max-width: 60ch; }
+.rej-empty { display: flex; gap: 14px; align-items: baseline; padding: 6px 0; }
+.rej-empty__label { color: var(--magenta); letter-spacing: var(--track-label);
+                    text-transform: uppercase; font-size: 11px; }

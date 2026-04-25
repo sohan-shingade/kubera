@@ -396,6 +396,31 @@ def home_audit():
                            audit_events=_audit_recent(15))
 
 
+def _recent_rejections(limit: int = 12):
+    """Latest rejections from the rejections table — what the QSD has refused.
+    Empty after a ledger wipe (rejections only exist on the Kubera side; no
+    backup in Flint)."""
+    with L.ledger() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT rejection_id, target_id, target_type, rejected_by, rejected_at, "
+            "       stage, category, reasoning "
+            "FROM rejections ORDER BY rejected_at DESC LIMIT ?", (limit,))]
+    counts = {}
+    with L.ledger() as conn:
+        for r in conn.execute(
+            "SELECT category, COUNT(*) c FROM rejections GROUP BY category ORDER BY c DESC LIMIT 8"
+        ):
+            counts[r["category"]] = r["c"]
+    return rows, counts
+
+
+@bp.route("/partials/home_rejections")
+def home_rejections():
+    rows, counts = _recent_rejections(12)
+    return render_template("partials/home_rejections.html",
+                           rejections=rows, counts=counts)
+
+
 # ---- Phase 2: command-palette target pickers ----
 
 @bp.route("/partials/promotable_strategies")

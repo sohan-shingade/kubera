@@ -4,6 +4,7 @@ from orchestrator.routes.partials import (
     _pipeline_counts, _vitals, _ticker, _sessions_in_flight, _agents_heartbeat,
     _HOME_STAGES, _agents_grouped_by_role,
     _paper_summary, _live_summary, _agents_roster_compact, _audit_recent,
+    _recent_rejections,
 )
 import sys
 import importlib
@@ -25,6 +26,7 @@ def home():
             "       paper_pnl_usd, paper_days_completed FROM strategies "
             "ORDER BY stage_entered_at DESC LIMIT 30")]
     paper_portfolio, paper_top5 = _paper_summary()
+    rejections, rejection_counts = _recent_rejections(12)
     return render_template("home.html",
         active_page="home",
         counts=_pipeline_counts(),
@@ -42,4 +44,6 @@ def home():
         live=_live_summary(),
         agents_roster=_agents_roster_compact(),
         audit_events=_audit_recent(15),
+        rejections=rejections,
+        counts=rejection_counts,
     )
