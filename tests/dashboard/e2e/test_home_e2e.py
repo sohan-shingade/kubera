@@ -18,8 +18,8 @@ def test_home_renders_six_nav_items_and_pipeline_panel(page: Page) -> None:
     # appears in both the nav and the pipeline stats panel).
     for label in ["HOME", "PAPER", "LIVE", "AGENTS", "LOG", "EXPLAIN"]:
         expect(page.locator(".topnav__label").get_by_text(label, exact=False).first).to_be_visible()
-    # Pipeline panel is present
-    expect(page.locator(".ascii-flow")).to_be_visible()
+    # Pipeline panel is present (Phase 2a swapped ascii_flow → ascii_bar_pipeline)
+    expect(page.locator(".pipeline-bars").first).to_be_visible()
 
 
 def test_keyboard_3_navigates_to_live(page: Page) -> None:
