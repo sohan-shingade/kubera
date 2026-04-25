@@ -98,6 +98,25 @@ def status_strip():
     )
 
 
+def _parse_signal_payload(raw):
+    """Return a dict pulled from a signal.payload JSON column. Tolerates
+    None / invalid JSON / nested-string-in-string from older rows."""
+    import json as _json
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        d = _json.loads(raw)
+        # Some legacy rows nested a JSON string inside the JSON column.
+        if isinstance(d, str):
+            try: d = _json.loads(d)
+            except Exception: pass
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
 @bp.route("/partials/strategy/<strategy_id>")
 def strategy_drawer(strategy_id: str):
     with L.ledger() as conn:
@@ -106,6 +125,15 @@ def strategy_drawer(strategy_id: str):
         ).fetchone()
         if not row:
             abort(404)
+        s = dict(row)
+        # Parent signal — gives us hypothesis + signal_construction +
+        # universe specification so the drawer can describe the strategy.
+        sig_row = conn.execute(
+            "SELECT signal_id, researcher_id, payload, direct_code FROM signals "
+            "WHERE signal_id=?", (s.get("parent_signal_id"),)
+        ).fetchone()
+        sig = dict(sig_row) if sig_row else {}
+        sig_payload = _parse_signal_payload(sig.get("payload")) if sig else {}
         transitions = [dict(r) for r in conn.execute(
             "SELECT from_status AS from_stage, to_status AS to_stage, occurred_at AS at, actor "
             "FROM transitions "
@@ -115,7 +143,8 @@ def strategy_drawer(strategy_id: str):
             "SELECT t, equity FROM strategy_equity_history WHERE strategy_id=? "
             "ORDER BY t ASC", (strategy_id,))]
     return render_template("partials/strategy_drawer.html",
-        s=dict(row), transitions=transitions, equity=equity)
+        s=s, transitions=transitions, equity=equity,
+        sig=sig, sig_payload=sig_payload)
 
 
 @bp.route("/partials/agent/<agent_id>")
@@ -142,10 +171,13 @@ def signal_drawer(signal_id: str):
             "FROM signals WHERE signal_id=?", (signal_id,)).fetchone()
         if not row:
             abort(404)
+        s = dict(row)
         rejs = [dict(r) for r in conn.execute(
             "SELECT category, reasoning AS reason, rejected_at AS at "
             "FROM rejections WHERE target_id=?", (signal_id,))]
-    return render_template("partials/signal_drawer.html", s=dict(row), rejections=rejs)
+    payload = _parse_signal_payload(s.get("payload"))
+    return render_template("partials/signal_drawer.html",
+        s=s, rejections=rejs, payload=payload)
 
 
 @bp.route("/partials/home_signals")

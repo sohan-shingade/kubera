@@ -278,3 +278,9 @@ body.hot .ticker-row { animation: ticker-reveal 220ms ease-out; }
 }
 .topnav__sound:hover { color: var(--cyan); border-color: var(--border-hi); }
 .topnav__sound[data-state="on"] { color: var(--cyan); }
+
+/* Phase 3 drawer prose styling */
+.drawer__prose { color: var(--terminal); font-size: 12px; line-height: 1.55; margin: 4px 0 6px; max-width: 70ch; }
+.drawer__meta  { font-size: 11px; margin: 2px 0; }
+.drawer__list  { color: var(--terminal); font-size: 12px; padding-left: 18px; margin: 4px 0; }
+.drawer__list li { margin: 2px 0; }
