@@ -1,0 +1,43 @@
+# Centralized strategy configuration for the Kubera firm.
+# Every callsite that needs to know "which venues, what risk knobs, what
+# paper defaults" reads this file (via orchestrator.strategy_config).
+# Edit and restart the scheduler — there is no hot reload yet.
+
+venues:
+  # Execution venues researchers may declare in signal.universe.venues.
+  # Order matters: the first allowed venue is the default fallback.
+  allowed:
+    - hyperliquid
+    - binance
+    - okx
+    - bybit
+  # Venues currently blocked. Anything in this list is rejected at validator
+  # time and the scheduler will refuse to start a paper session.
+  blocked:
+    - drift
+  blocked_reason: |
+    Drift's DLOB has been returning HTTP 503 since the 2026-04 exploit
+    aftermath. Sessions tagged 'drift' receive zero candles and never tick.
+    Re-enable when /api/v1/system/status reports drift healthy AND
+    https://dlob.drift.trade/l2 stops 503-ing.
+
+paper:
+  # Defaults applied when start_paper() is called for a new paper session.
+  # Per-strategy overrides are NOT supported yet — hold the line on uniformity.
+  initial_capital_usd: 10000.0
+  max_position_size: 0.95
+  kill_switch_pct: 0.15
+
+risk:
+  # Limits enforced by Flint's risk_guard.
+  max_drawdown_pct: 0.20
+  default_stop_loss_pct: 0.05
+  max_open_trades: 5
+
+research:
+  # Hourly throttle on researcher dispatches (the scheduler-side gate).
+  hourly_dispatch_throttle_minutes: 60
+  # Per-researcher daily quota (signals submitted per UTC day).
+  daily_signal_quota: 50
+  # Phase A-4: only direct-code submissions are accepted.
+  direct_code_only: true

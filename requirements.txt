@@ -1,5 +1,6 @@
 jsonschema>=4.0
 flask>=3.0
+pyyaml>=6.0
 # flint is installed separately as an editable package in the same venv:
 #   pip install -e ../flint
 # Used by orchestrator/flint_bridge.py for backtests + paper trading.
