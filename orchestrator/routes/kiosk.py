@@ -13,8 +13,14 @@ def kiosk():
     from orchestrator.routes.partials import (_pipeline_counts, _sessions_in_flight,
                                               _agents_heartbeat)
     with L.ledger() as conn:
-        has_live_real = conn.execute(
-            "SELECT 1 FROM strategies WHERE stage='live_real' LIMIT 1").fetchone() is not None
+        live_real = [dict(r) for r in conn.execute(
+            "SELECT strategy_id, strategy_name, "
+            "       COALESCE(live_capital_usd, 0) AS live_capital_usd, "
+            "       COALESCE(live_pnl_usd, 0)     AS live_pnl_usd, "
+            "       live_venue, live_drawdown_pct "
+            "FROM strategies WHERE stage='live_real' "
+            "ORDER BY live_capital_usd DESC LIMIT 5")]
+        has_live_real = bool(live_real)
         approvals = [dict(r) for r in conn.execute(
             "SELECT at, actor, target, payload FROM events_log "
             "WHERE type='human.signoff' ORDER BY at DESC LIMIT 5")]
@@ -28,4 +34,4 @@ def kiosk():
         sessions=_sessions_in_flight(),
         heartbeat=_agents_heartbeat(),
         rejections=rejections,
-        pnl=[], live_real=[], has_live_real=has_live_real)
+        pnl=[], live_real=live_real, has_live_real=has_live_real)

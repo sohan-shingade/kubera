@@ -18,6 +18,7 @@
 <section class="scene" data-scene="pipeline">
   <h1 class="scene__label">PROMOTION PIPELINE</h1>
   <div class="scene__body scene__body--big">{{ m.ascii_flow(counts) }}</div>
+  <div class="scene__quote">— the firm at a glance.</div>
 </section>
 
 <section class="scene" data-scene="approvals" hidden>
@@ -26,6 +27,7 @@
     {% for r in approvals %}<div class="kiosk-row">{{ r.at[:19] }} · {{ r.actor }} ══▶ {{ r.target }}</div>
     {% else %}<div class="muted">— none yet —</div>{% endfor %}
   </div>
+  <div class="scene__quote">— what made it through.</div>
 </section>
 
 <section class="scene" data-scene="sessions" hidden>
@@ -34,11 +36,13 @@
     {% for s in sessions %}<div class="kiosk-row">{{ s.agent_id }} &nbsp; <span class="muted">{{ s.role }}</span> &nbsp; {{ s.session_id }}</div>
     {% else %}<div class="muted">— all idle —</div>{% endfor %}
   </div>
+  <div class="scene__quote">— the firm thinking.</div>
 </section>
 
 <section class="scene" data-scene="paper-pnl" hidden>
   <h1 class="scene__label">PAPER PnL</h1>
   <div class="scene__body muted">(aggregate chart lands in Phase 2)</div>
+  <div class="scene__quote">— the book, weighed.</div>
 </section>
 
 <section class="scene" data-scene="heartbeat" hidden>
@@ -49,6 +53,7 @@
       {{ a.agent_id }} &nbsp; <span class="muted">{{ a.role }}</span>
     </div>{% endfor %}
   </div>
+  <div class="scene__quote">— who's at the desk.</div>
 </section>
 
 <section class="scene" data-scene="rejections" hidden>
@@ -57,12 +62,23 @@
     {% for r in rejections %}<div class="kiosk-row">{{ r.at[:19] }} · {{ r.actor }} — {{ r.target }}</div>
     {% else %}<div class="muted">— none —</div>{% endfor %}
   </div>
+  <div class="scene__quote">— what the qsd refused.</div>
 </section>
 
 {% if has_live_real %}
 <section class="scene" data-scene="live-book" hidden>
-  <h1 class="scene__label" style="color: var(--cyan)">LIVE BOOK</h1>
-  <div class="scene__body muted">(populated view lands in Phase 2)</div>
+  <h1 class="scene__label" style="color: var(--cyan)">LIVE BOOK · REAL CAPITAL</h1>
+  <div class="scene__body">
+    {% for s in live_real %}<div class="kiosk-row">
+      {{ s.strategy_id }} &nbsp;
+      <span style="color: var(--cyan)">${{ '{:,.0f}'.format(s.live_capital_usd or 0) }}</span> &nbsp;
+      <span class="muted">{{ s.live_venue or '—' }}</span> &nbsp;
+      <span class="{% if (s.live_pnl_usd or 0) >= 0 %}num--pos{% else %}num--neg{% endif %}">
+        {{ ('%+.0f' % s.live_pnl_usd) if s.live_pnl_usd is not none else '—' }}
+      </span>
+    </div>{% endfor %}
+  </div>
+  <div class="scene__quote">— skin in the game.</div>
 </section>
 {% endif %}
 

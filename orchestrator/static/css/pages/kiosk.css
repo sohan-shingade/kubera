@@ -12,3 +12,17 @@ body[data-page="kiosk"] { cursor: none; overflow: hidden; }
 @keyframes scene-fade-in { from { opacity: 0 } to { opacity: 1 } }
 .scene--breaking .scene__label { font-size: 22px; letter-spacing: .4em; }
 @media (prefers-reduced-motion: reduce) { .scene--breaking { animation: none; } }
+
+/* Phase 3: scene fade-in + Playfair quote per scene */
+.scene { animation: scene-fade-in 700ms ease-out; }
+.scene__quote {
+  font-family: var(--font-display); font-style: italic;
+  color: var(--ghost); font-size: 14px; margin-top: 36px;
+  letter-spacing: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene { animation: none; }
+}
+
+/* Use cyan instead of legacy amber for the scene label */
+.scene__label { color: var(--cyan); }
