@@ -158,7 +158,9 @@ Open `http://127.0.0.1:5000`. The rebuilt dashboard (Phase 1) replaces the singl
 | `7` | Navigate to EXPLAIN |
 | `k` / `K` | Enter KIOSK mode |
 | `Esc` | Dismiss open overlays / exit kiosk |
-| `:` | Open command palette (stub; supports approve/kill/pause/resume/halt/force-tick) |
+| `:` | Open command palette (full; supports approve/kill/pause/resume/halt/force-tick with target picker + history) |
+| `Tab` (in palette) | Autocomplete top suggestion |
+| `↑` / `↓` (in palette) | Walk command history |
 | `j` / `k` | Previous/next row in LOG page |
 | `←` / `→` | Manual scene advance in KIOSK |
 
@@ -171,19 +173,48 @@ The dashboard connects to this endpoint on page load. It emits:
 
 If SSE reconnect storms appear behind a proxy (e.g. nginx with a short proxy_read_timeout), bump `HEARTBEAT_INTERVAL_SEC` in `orchestrator/routes/stream.py` and set `proxy_read_timeout 90s` in nginx config.
 
-**Command palette** (`:` key, stub in Phase 1)
+**Command palette** (`:` key, full in Phase 2)
 
-The palette accepts commands in `<action> <target>` form. Supported actions:
-`approve`, `kill`, `pause`, `resume`, `halt`, `resume-firm`, `force-tick`.
-Full UX and autocomplete land in Phase 2.
+The palette parses `<action> <target>` input via a structured parser:
+- `approve <strategy_id>` — routes to the signoff ritual at `/signoff/<id>`.
+- `kill <session_id>` / `pause <strategy_id>` / `resume <strategy_id>` — POST `/api/command`.
+- `halt`, `resume-firm`, `force-tick` — no-target actions; immediate POST.
+
+After typing the action and a space, a target picker fetches matching candidates
+(promotable strategies for `approve`, running sessions for `kill`/`pause`/`resume`)
+and fuzzy-matches your typed query against them. Press `Tab` to complete the top
+suggestion; `ArrowUp` / `ArrowDown` walk command history (persisted in
+`localStorage` under `kubera.palette.history`); `Enter` runs; `Esc` closes.
 
 **Kiosk mode** (second-monitor setup)
 
 Point your secondary monitor's browser at `http://localhost:5000/kiosk`. Press `K`
 from any page to enter kiosk, `Esc` to return. Scenes rotate every 25 seconds:
 pipeline, approvals, sessions, paper PnL, agents heartbeat, rejections, live book.
-The `prefers-reduced-motion` media query disables the ember particle canvas —
-useful for projectors or accessibility requirements.
+
+**Phase 2 interrupt rule**: a high-weight event (human signoff, kill, halt /
+resume, or any `transition.stage_changed` into `live_real`) hard-cuts the
+rotation to a matching breaking scene for 20 seconds, then resumes where the
+rotation left off. The rotation never lands on a breaking scene during normal
+cadence — they only appear via interrupt.
+
+The `prefers-reduced-motion` media query disables the ember particle canvas
+and the breaking-scene fade-in — useful for projectors or accessibility
+requirements.
+
+**Phase 2 body modes** (UI breathes with firm activity)
+
+The `<body>` element automatically toggles one of three classes based on
+event rate over the last 10 seconds:
+- `body.idle` (no events for >30s) — scanlines brighten, ember dims to .35,
+  the italic Playfair `#idle-tagline` fades in.
+- `body.active` (default) — normal palette.
+- `body.hot` (>3 events in 10s) — scanlines dim, ember lifts to .85,
+  new ticker rows slide in with a 220ms reveal.
+
+The reactive ember canvas adjusts its emission rate from f(recent events):
+~0.5/sec idle, 1–8/sec active, ≥10/sec hot. Color leans cyan on
+promotion-heavy bursts, magenta on rejection bursts, default cyan otherwise.
 
 Click Approve live on a pending strategy (or navigate to `/signoff/<strategy_id>`), enter your name (this goes into the audit log), type the strategy ID to confirm, submit — watch the strategy move from `live_pending_signoff` to `live_real`.
 
