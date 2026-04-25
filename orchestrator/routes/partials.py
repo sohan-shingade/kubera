@@ -223,3 +223,63 @@ def home_strategies():
                 "ORDER BY stage_entered_at DESC LIMIT 30")]
     return render_template("partials/home_strategies.html",
                            strategies=rows, stage=stage, stages=_HOME_STAGES)
+
+
+# ---------------------------------------------------------------------------
+# HOME extended panels — re-use sibling route helpers, no SQL duplication
+# ---------------------------------------------------------------------------
+
+def _paper_summary():
+    from orchestrator.routes import paper as _paper
+    portfolio = _paper._portfolio()
+    strategies = _paper._paper_strategies()[:5]
+    return portfolio, strategies
+
+
+def _live_summary():
+    from orchestrator.routes import live as _live
+    live_real = _live._live_real()
+    if live_real:
+        return {"populated": True, "live_real": live_real, "pending": [], "closest": []}
+    return {
+        "populated": False,
+        "live_real": [],
+        "pending":   _live._pending_signoff(),
+        "closest":   _live._closest_in_livesim(2),
+    }
+
+
+def _agents_roster_compact():
+    from orchestrator.routes import agents as _agents
+    return _agents._roster()
+
+
+def _audit_recent(limit: int = 15):
+    with L.ledger() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT at, actor, type, target FROM events_log "
+            "ORDER BY at DESC LIMIT ?", (limit,))]
+
+
+@bp.route("/partials/home_paper")
+def home_paper():
+    portfolio, top5 = _paper_summary()
+    return render_template("partials/home_paper.html",
+                           paper_portfolio=portfolio, paper_top5=top5)
+
+
+@bp.route("/partials/home_live")
+def home_live():
+    return render_template("partials/home_live.html", live=_live_summary())
+
+
+@bp.route("/partials/home_agents")
+def home_agents():
+    return render_template("partials/home_agents.html",
+                           agents_roster=_agents_roster_compact())
+
+
+@bp.route("/partials/home_audit")
+def home_audit():
+    return render_template("partials/home_audit.html",
+                           audit_events=_audit_recent(15))

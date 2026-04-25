@@ -200,3 +200,27 @@
 }
 @keyframes ticker-typewriter { from { width: 0; opacity: 0; } to { width: 100%; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ticker-row[data-new="1"] { animation: none; } }
+
+/* HOME extended panels — PAPER SUMMARY / LIVE SUMMARY / AGENTS ROSTER / AUDIT LOG */
+.paper-mini-hero, .live-mini-hero {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; padding: 4px 0;
+}
+.live-mini-hero { grid-template-columns: repeat(3, 1fr); }
+.live-mini-empty {
+  display: flex; gap: 14px; align-items: baseline; padding: 6px 0;
+  font-family: var(--font-mono);
+}
+.live-mini-empty__label { color: var(--lemon); letter-spacing: var(--track-label); text-transform: uppercase; font-size: 11px; }
+
+.audit-mini { display: flex; flex-direction: column; gap: 0; font-family: var(--font-mono); font-size: 10px; }
+.audit-row {
+  display: grid; grid-template-columns: 130px 110px 1fr 180px;
+  padding: 2px 0; border-bottom: 1px solid var(--panel-hi);
+  line-height: 1.4;
+}
+.audit-row:last-child { border-bottom: none; }
+.audit-row__ts     { color: var(--ghost); font-variant-numeric: tabular-nums; }
+.audit-row__actor  { color: var(--terminal); }
+.audit-row__type   { color: var(--cyan); letter-spacing: var(--track-label); text-transform: uppercase; font-size: 9px; }
+.audit-row__target { color: var(--ghost); }
+.audit-row--empty  { color: var(--ghost); grid-template-columns: 1fr; }

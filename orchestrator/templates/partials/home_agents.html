@@ -1,0 +1,17 @@
+{% import 'macros.html' as m %}
+<table class="table">
+  <thead><tr><th></th><th>agent</th><th>role</th><th class="num">today</th><th>24h</th></tr></thead>
+  <tbody>
+  {% for a in agents_roster %}
+    <tr>
+      <td>{{ m.status_dot('in_flight' if a.in_flight else ('active' if a.active else 'idle')) }}</td>
+      <td>{{ a.agent_id }}</td>
+      <td>{{ a.role }}</td>
+      <td class="num">{{ a.submitted_today or 0 }}</td>
+      <td>{{ m.ascii_sparkline(a.sparkline_series, width=24) }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">— no agents registered —</td></tr>
+  {% endfor %}
+  </tbody>
+</table>

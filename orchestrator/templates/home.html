@@ -61,5 +61,29 @@
   {% endcall %}
 </div>
 
+{% call m.panel('PAPER · BOOK SUMMARY') %}
+  <div id="home-paper" hx-get="/partials/home_paper" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include 'partials/home_paper.html' with context %}
+  </div>
+{% endcall %}
+
+{% call m.panel('LIVE · REAL CAPITAL') %}
+  <div id="home-live" hx-get="/partials/home_live" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include 'partials/home_live.html' with context %}
+  </div>
+{% endcall %}
+
+{% call m.panel('AGENTS · ROSTER') %}
+  <div id="home-agents-roster" hx-get="/partials/home_agents" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include 'partials/home_agents.html' with context %}
+  </div>
+{% endcall %}
+
+{% call m.panel('AUDIT · LAST 15') %}
+  <div id="home-audit" hx-get="/partials/home_audit" hx-trigger="every 5s" hx-swap="innerHTML">
+    {% include 'partials/home_audit.html' with context %}
+  </div>
+{% endcall %}
+
 <aside id="drawer" class="drawer"></aside>
 {% endblock %}
