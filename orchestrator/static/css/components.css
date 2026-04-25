@@ -160,6 +160,35 @@
 @keyframes panel-pulse-amber { 0% { box-shadow: inset 0 0 0 1px var(--lemon);   } 100% { box-shadow: none; } }
 @media (prefers-reduced-motion: reduce) { [data-pulse] { animation: none; } }
 
+/* Phase 2: body modes — idle / active / hot */
+body.active {
+  /* default — explicit rule so tests can assert presence */
+}
+body.idle::after { /* scanline brighter when idle */
+  background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(0,0,0,.030) 2px 3px);
+}
+body.idle #ember { opacity: .35; }
+body.idle #idle-tagline {
+  opacity: 1;
+  transition: opacity 1.2s ease-out;
+}
+#idle-tagline { opacity: 0; transition: opacity .4s ease-out; }
+body.hot::after { /* scanline dims under load */
+  background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(0,0,0,.008) 2px 3px);
+}
+body.hot #ember { opacity: .85; }
+body.hot .ticker-row { animation: ticker-reveal 220ms ease-out; }
+@keyframes ticker-reveal {
+  from { opacity: 0; transform: translateY(-2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.idle::after, body.hot::after {
+    background: repeating-linear-gradient(0deg, transparent 0 3px, rgba(0,0,0,.005) 3px 4px);
+  }
+  body.hot .ticker-row { animation: none; }
+}
+
 /* Agent diagram */
 .agent-diagram {
   display: flex; align-items: stretch; gap: 0;
