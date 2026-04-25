@@ -45,5 +45,5 @@ def home():
         agents_roster=_agents_roster_compact(),
         audit_events=_audit_recent(15),
         rejections=rejections,
-        counts=rejection_counts,
+        rejection_counts=rejection_counts,
     )

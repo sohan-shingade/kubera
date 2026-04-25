@@ -1,7 +1,7 @@
 {% if rejections %}
 <div class="rej-host">
   <div class="rej-counts">
-    {% for cat, n in counts.items() %}
+    {% for cat, n in (rejection_counts or counts or {}).items() %}
       <span class="rej-chip"><span class="rej-chip__cat">{{ cat }}</span> <span class="rej-chip__n">{{ n }}</span></span>
     {% endfor %}
   </div>
