@@ -33,6 +33,40 @@ export function classifyTone(ev) {
   return "amber";
 }
 
+// ---- Phase 2: rate tracking for body.idle / body.active / body.hot ----
+export const HOT_THRESHOLD = 3;          // > this many events in the window → hot
+export const HOT_WINDOW_MS = 10000;
+export const IDLE_AFTER_MS = 30000;
+
+export function classifyMode({ lastEventMsAgo, recentCount }) {
+  if (lastEventMsAgo > IDLE_AFTER_MS) return 'idle';
+  if (recentCount > HOT_THRESHOLD) return 'hot';
+  return 'active';
+}
+
+export class RateTracker {
+  constructor({ windowMs = HOT_WINDOW_MS, now = () => Date.now() } = {}) {
+    this.windowMs = windowMs;
+    this._now = now;
+    this._stamps = [];
+  }
+  record({ now = this._now } = {}) {
+    this._stamps.push(now());
+  }
+  _prune({ now }) {
+    const cutoff = now() - this.windowMs;
+    while (this._stamps.length && this._stamps[0] < cutoff) this._stamps.shift();
+  }
+  recentCount({ now = this._now } = {}) {
+    this._prune({ now });
+    return this._stamps.length;
+  }
+  lastEventMsAgo({ now = this._now } = {}) {
+    if (this._stamps.length === 0) return Infinity;
+    return now() - this._stamps[this._stamps.length - 1];
+  }
+}
+
 // Browser wiring — only runs when there's a document to touch.
 if (typeof document !== "undefined") {
   const stateEl = () => document.getElementById("sse-state");
@@ -134,4 +168,29 @@ if (typeof document !== "undefined") {
   }
 
   connect();
+
+  // ---- Phase 2: event-rate tracker + body mode toggling ----
+  const tracker = new RateTracker();
+  let currentMode = '';
+
+  function recomputeMode() {
+    const mode = classifyMode({
+      lastEventMsAgo: tracker.lastEventMsAgo(),
+      recentCount: tracker.recentCount(),
+    });
+    if (mode === currentMode) return;
+    document.body.classList.remove('idle', 'active', 'hot');
+    document.body.classList.add(mode);
+    currentMode = mode;
+  }
+
+  // Record every kubera:* event
+  for (const t of ["transition.stage_changed","signal.submitted","signal.reviewed",
+                   "strategy.backtested","session.started","session.ended",
+                   "session.killed","rejection.recorded","human.signoff",
+                   "firm.halt","firm.resume"]) {
+    addEventListener(`kubera:${t}`, () => { tracker.record(); recomputeMode(); });
+  }
+  setInterval(recomputeMode, 1000);  // re-check idle transition each second
+  recomputeMode();
 }
