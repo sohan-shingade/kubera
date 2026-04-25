@@ -283,3 +283,28 @@ def home_agents():
 def home_audit():
     return render_template("partials/home_audit.html",
                            audit_events=_audit_recent(15))
+
+
+# ---- Phase 2: command-palette target pickers ----
+
+@bp.route("/partials/promotable_strategies")
+def promotable_strategies():
+    """Strategies eligible for `:approve` — currently in live_pending_signoff."""
+    with L.ledger() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT strategy_id, strategy_name FROM strategies "
+            "WHERE stage='live_pending_signoff' "
+            "ORDER BY stage_entered_at DESC")]
+    return render_template("partials/palette_strategies.html", rows=rows)
+
+
+@bp.route("/partials/running_sessions")
+def running_sessions():
+    """Sessions targetable by `:kill`/`:pause`/`:resume` — currently active."""
+    with L.ledger() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT COALESCE(session_key, CAST(session_id AS TEXT)) AS sid, "
+            "       agent_id, role "
+            "FROM sessions WHERE ended_at IS NULL "
+            "ORDER BY started_at DESC")]
+    return render_template("partials/palette_sessions.html", rows=rows)
