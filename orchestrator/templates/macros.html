@@ -105,3 +105,44 @@
 {%- macro table_row(cells) -%}
   <tr>{% for v in cells %}<td>{{ v }}</td>{% endfor %}</tr>
 {%- endmacro -%}
+
+{%- macro ascii_sparkline(series, width=24) -%}
+  {%- if series and series|length > 0 -%}
+    {%- set bars = '▁▂▃▄▅▆▇█' -%}
+    {%- set mn = series | min -%}
+    {%- set mx = series | max -%}
+    {%- set rng = (mx - mn) if (mx - mn) > 0 else 1 -%}
+    <span class="sparkline-ascii" aria-hidden="true">{%- for v in series -%}
+      {%- set norm = ((v - mn) / rng) -%}
+      {%- set idx = (norm * 7) | round(0, 'floor') | int -%}
+      {%- set idx_clamped = idx if idx < 8 else 7 -%}
+      {{ bars[idx_clamped] }}
+    {%- endfor -%}</span>
+  {%- else -%}
+    <span class="sparkline-ascii sparkline-ascii--empty">─────</span>
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro ascii_bar_pipeline(counts) -%}
+  {%- set order = ['backtested','paper_trading','live_simulated',
+                   'live_pending_signoff','live_real','paused','killed'] -%}
+  {%- set max_count = (counts.values() | max) if counts else 1 -%}
+  {%- set max_count = max_count if max_count > 0 else 1 -%}
+  <div class="pipeline-bars">
+    {%- for stage in order -%}
+      {%- set n = counts.get(stage, 0) -%}
+      {%- set h = ((n / max_count) * 8) | round(0, 'floor') | int -%}
+      {%- set h_clamp = h if h < 8 else 8 -%}
+      {%- set blocks = ('▆▆▆▆▆▆▆▆')[:h_clamp] if h_clamp > 0 else '·' -%}
+      {%- set cls = 'pipeline-bars__stage' -%}
+      {%- if stage == 'live_pending_signoff' %}{% set cls = cls + ' pipeline-bars__stage--pending' %}{% endif -%}
+      {%- if stage == 'live_real'           %}{% set cls = cls + ' pipeline-bars__stage--livereal' %}{% endif -%}
+      {%- if stage == 'killed'              %}{% set cls = cls + ' pipeline-bars__stage--killed' %}{% endif -%}
+      <div class="{{ cls }}" data-stage="{{ stage }}">
+        <div class="pipeline-bars__bar" style="--bar-blocks: {{ h_clamp }}">{{ blocks }}</div>
+        <div class="pipeline-bars__count">{{ n }}</div>
+        <div class="pipeline-bars__label">{{ stage.split('_')[0] if stage != 'live_pending_signoff' else 'pending' }}</div>
+      </div>
+    {%- endfor -%}
+  </div>
+{%- endmacro -%}

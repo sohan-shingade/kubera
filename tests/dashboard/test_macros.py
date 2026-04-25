@@ -80,3 +80,25 @@ def test_table_header_and_row(env):
       "{{ m.table_row(['str_x','paper_trading','+42']) }}")
     assert "<th" in html and ">Name<" in html
     assert "<td" in html and ">str_x<" in html
+
+
+def test_ascii_sparkline_renders_block_characters(env):
+    html = _render(env, "{{ m.ascii_sparkline([1,2,3,4,5,6,7,8]) }}")
+    assert "sparkline-ascii" in html
+    assert any(ch in html for ch in "▁▂▃▄▅▆▇█")
+
+
+def test_ascii_sparkline_empty_renders_dashes(env):
+    html = _render(env, "{{ m.ascii_sparkline([]) }}")
+    assert "sparkline-ascii--empty" in html
+
+
+def test_ascii_bar_pipeline_renders_seven_stages(env):
+    counts = {"backtested":12,"paper_trading":4,"live_simulated":2,
+              "live_pending_signoff":1,"live_real":1,"paused":0,"killed":3}
+    html = _render(env, "{{ m.ascii_bar_pipeline(" + repr(counts) + ") }}")
+    for stage in counts:
+        assert f'data-stage="{stage}"' in html
+    assert "pipeline-bars__stage--pending"  in html
+    assert "pipeline-bars__stage--livereal" in html
+    assert "pipeline-bars__stage--killed"   in html

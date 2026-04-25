@@ -3,7 +3,7 @@ def test_agents_page_renders_roster_with_sparklines(client, fixture_ledger):
     seed_test_parents(fixture_ledger, researcher_id="researcher_so")
     body = client.get("/agents").get_data(as_text=True)
     assert "AGENTS" in body
-    assert 'class="sparkline"' in body
+    assert 'sparkline-ascii' in body
     for label in ["budget","quota","submitted","reviewed","rejected"]:
         assert label in body
 

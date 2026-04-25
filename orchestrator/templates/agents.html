@@ -17,7 +17,7 @@
         <td>{{ a.submitted_today }}</td>
         <td>—</td>
         <td>—</td>
-        <td>{{ m.sparkline(a.sparkline_series) }}</td>
+        <td>{{ m.ascii_sparkline(a.sparkline_series, width=24) }}</td>
       </tr>
     {% endfor %}
     </tbody>
