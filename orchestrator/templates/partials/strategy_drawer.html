@@ -73,8 +73,8 @@
               tone='loss' if metrics.max_drawdown_pct > 5 else 'neutral') }}
   </div>
   <div class="drawer__stats" style="grid-template-columns: repeat(4, 1fr); margin-top: 6px;">
-    {{ m.stat('avg win', '$%+,.0f' % metrics.avg_win if metrics.wins else '—', tone='gain') }}
-    {{ m.stat('avg loss', '$%+,.0f' % metrics.avg_loss if metrics.losses else '—', tone='loss') }}
+    {{ m.stat('avg win', '${:+,.0f}'.format(metrics.avg_win) if metrics.wins else '—', tone='gain') }}
+    {{ m.stat('avg loss', '${:+,.0f}'.format(metrics.avg_loss) if metrics.losses else '—', tone='loss') }}
     {{ m.stat('fees', '$%.2f' % metrics.total_fees) }}
     {{ m.stat('days', metrics.days) }}
   </div>
