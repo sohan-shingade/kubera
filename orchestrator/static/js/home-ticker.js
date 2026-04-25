@@ -21,6 +21,10 @@ export function prependRow(container, html) {
     tmp.innerHTML = html;
     const node = tmp.firstChild;
     container.insertBefore(node, container.firstChild);
+    if (node && node.dataset) {
+      node.dataset.new = '1';
+      setTimeout(() => { delete node.dataset.new; }, 600);
+    }
     while (container.children && container.children.length > MAX_ROWS) {
       container.lastElementChild.remove();
     }

@@ -22,7 +22,7 @@
   {% set tclass = 'stat' + ('' if tone=='neutral' else ' stat--' ~ tone) %}
   <div class="{{ tclass }}">
     <div class="stat__label">{{ label }}</div>
-    <div class="stat__value">{{ value }}</div>
+    <div class="stat__value" data-value>{{ value }}</div>
   </div>
 {%- endmacro -%}
 

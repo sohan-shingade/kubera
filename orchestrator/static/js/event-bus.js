@@ -75,5 +75,21 @@ if (typeof document !== "undefined") {
     window.dispatchEvent(new CustomEvent(`kubera:${msg.type}`, { detail: { ...msg, tone } }));
   }
 
+  addEventListener('kubera:transition.stage_changed', (e) => pulsePanel('home-pipeline', e.detail.tone));
+  addEventListener('kubera:signal.submitted',         () => pulsePanel('home-signals', 'phosphor'));
+  addEventListener('kubera:signal.reviewed',          (e) => pulsePanel('home-signals', e.detail.tone));
+  addEventListener('kubera:session.started',          () => pulsePanel('home-sessions', 'amber'));
+  addEventListener('kubera:session.ended',            () => pulsePanel('home-sessions', 'amber'));
+  addEventListener('kubera:session.killed',           () => pulsePanel('home-sessions', 'loss'));
+  addEventListener('kubera:human.signoff',            () => pulsePanel('home-vitals', 'phosphor'));
+  addEventListener('kubera:firm.halt',                () => pulsePanel('home-vitals', 'loss'));
+
+  function pulsePanel(id, tone) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.dataset.pulse = tone || 'amber';
+    setTimeout(() => { delete el.dataset.pulse; }, 220);
+  }
+
   connect();
 }
