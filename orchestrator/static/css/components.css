@@ -24,6 +24,13 @@ body { text-shadow: 0 0 1px var(--phosphor-d); }
 .stage-pill[data-stage="live_real"]             { color: var(--phosphor-hi); text-shadow: 0 0 6px var(--phosphor-d); }
 .stage-pill[data-stage="paused"]                { color: var(--ghost-dim); }
 .stage-pill[data-stage="killed"]                { color: var(--ghost-dim); text-decoration: line-through; }
+.stage-pill[data-stage="submitted"]              { color: var(--ghost); }
+.stage-pill[data-stage="under_review"]           { color: var(--phosphor-lo); }
+.stage-pill[data-stage="approved"]               { color: var(--phosphor); text-shadow: 0 0 3px var(--phosphor-d); }
+.stage-pill[data-stage="rejected"]               { color: var(--ghost-dim); text-decoration: line-through; }
+.stage-pill[data-stage="in_implementation"]      { color: var(--phosphor); }
+.stage-pill[data-stage="live"]                   { color: var(--phosphor-hi); text-shadow: 0 0 6px var(--phosphor-d); }
+.stage-pill[data-stage="archived"]               { color: var(--ghost-dim); }
 
 .status-dot { display:inline-block; width:8px; height:8px; border-radius: 0; margin-right:6px; vertical-align:middle; }
 .status-dot[data-state="active"]     { background: var(--gain); }
