@@ -1,0 +1,24 @@
+{% import 'macros.html' as m %}
+{% call m.panel('REJECTIONS · 12') %}
+{% if counts %}
+<div class="cockpit-rej__rollup muted">
+  {% for cat, n in counts.items() %}
+    <span class="cockpit-rej__chip">{{ cat }} <b>{{ n }}</b></span>
+  {% endfor %}
+</div>
+{% endif %}
+<table class="table">
+  {{ m.table_header(['at','category','target']) }}
+  <tbody>
+  {% for r in rows %}
+    <tr hx-get="/partials/signal/{{ r.target_id }}" hx-target="#drawer" hx-trigger="click">
+      <td class="muted">{{ r.at[:19] if r.at else '—' }}</td>
+      <td>{{ r.category }}</td>
+      <td class="muted">{{ r.target_id }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="3" class="muted">— no rejections —</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endcall %}

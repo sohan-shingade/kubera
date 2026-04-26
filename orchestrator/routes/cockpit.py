@@ -449,3 +449,30 @@ def strategies_all_partial():
 
     return render_template("partials/cockpit/strategies_all.html",
         strategies=rows, stage=stage, stages=STRATEGY_STAGES)
+
+
+@bp.route("/partials/cockpit/recent_activity")
+def recent_activity_partial():
+    """Last 15 transitions — read directly from `transitions` table.
+    Distinct from `_audit_recent` (which reads `events_log`); the cockpit
+    surfaces transitions because that's where the firm's pipeline-progression
+    signal lives."""
+    con = sqlite3.connect(L.LEDGER_PATH)
+    try:
+        events = [dict(zip(
+            ["entity_id", "to_status", "actor", "occurred_at", "from_status"], r))
+            for r in con.execute(
+            "SELECT entity_id, to_status, actor, occurred_at, from_status "
+            "FROM transitions ORDER BY transition_id DESC LIMIT 15")]
+    finally:
+        con.close()
+    return render_template("partials/cockpit/recent_activity.html",
+                           events=events)
+
+
+@bp.route("/partials/cockpit/rejections")
+def rejections_partial():
+    from orchestrator.routes.partials import _recent_rejections
+    rows, counts = _recent_rejections(12)
+    return render_template("partials/cockpit/rejections.html",
+                           rows=rows, counts=counts)
