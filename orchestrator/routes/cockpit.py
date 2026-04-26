@@ -336,3 +336,39 @@ def now_playing_partial():
 def agents_live_partial():
     agents = _agents_live_context(L.LEDGER_PATH)
     return render_template("partials/cockpit/agents_live.html", agents=agents)
+
+
+def _live_strategies(ledger_path):
+    con = sqlite3.connect(ledger_path)
+    try:
+        rows = [dict(zip(["strategy_id","strategy_name","stage",
+                           "live_capital_usd","live_pnl_usd","live_sharpe",
+                           "live_drawdown_pct","live_venue"], r))
+                for r in con.execute(
+            "SELECT strategy_id, strategy_name, stage, "
+            "       COALESCE(live_capital_usd,0), COALESCE(live_pnl_usd,0), "
+            "       live_sharpe, COALESCE(live_drawdown_pct,0), live_venue "
+            "FROM strategies WHERE stage='live_real' "
+            "ORDER BY created_at DESC")]
+        return rows
+    finally:
+        con.close()
+
+
+@bp.route("/partials/cockpit/trading_book")
+def trading_book_partial():
+    from orchestrator.routes.partials import _flint_paper_state
+    paper_portfolio, paper_sessions = _flint_paper_state()
+    paper_sessions = sorted(paper_sessions,
+        key=lambda s: float(s.get("paper_pnl_usd") or 0), reverse=True)
+    live = _live_strategies(L.LEDGER_PATH)
+    live_total_capital = sum(float(r["live_capital_usd"] or 0) for r in live)
+    live_total_pnl = sum(float(r["live_pnl_usd"] or 0) for r in live)
+    return render_template(
+        "partials/cockpit/trading_book.html",
+        paper_portfolio=paper_portfolio,
+        paper_sessions=paper_sessions,
+        live=live,
+        live_total_capital=live_total_capital,
+        live_total_pnl=live_total_pnl,
+    )

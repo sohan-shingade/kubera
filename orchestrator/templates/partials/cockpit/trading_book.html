@@ -1,0 +1,71 @@
+{% import 'macros.html' as m %}
+{% call m.panel('TRADING BOOK', heavy=True) %}
+<div class="cockpit-tb__head">
+  <span class="label">PAPER</span>
+  active {{ paper_portfolio.active }} ·
+  equity ${{ '{:,.0f}'.format(paper_portfolio.equity) }} ·
+  pnl
+  <span class="{{ 'num--pos' if paper_portfolio.pnl > 0 else ('num--neg' if paper_portfolio.pnl < 0 else '') }}" data-value>
+    {{ '{:+,.0f}'.format(paper_portfolio.pnl) }}
+  </span>
+  ({{ '%+.2f' % (paper_portfolio.pnl_pct or 0) }}%)
+</div>
+<table class="table">
+  {{ m.table_header(['id','name','market','equity','PnL','sharpe','days']) }}
+  <tbody>
+  {% for s in paper_sessions %}
+    <tr data-strategy-id="{{ s.strategy_id }}"
+        hx-get="/partials/strategy/{{ s.strategy_id }}"
+        hx-target="#drawer" hx-trigger="click">
+      <td>{{ s.strategy_id }}</td>
+      <td>{{ s.strategy_name or '—' }}</td>
+      <td class="muted">{{ s.market }}</td>
+      <td class="num">${{ '{:,.0f}'.format((s.initial_capital_usd or 0) + (s.paper_pnl_usd or 0)) }}</td>
+      <td class="num {{ 'num--pos' if (s.paper_pnl_usd or 0)>0 else ('num--neg' if (s.paper_pnl_usd or 0)<0 else '') }}">
+        {{ '%+.0f' % (s.paper_pnl_usd or 0) }}
+      </td>
+      <td class="num">{{ '%.2f' % s.paper_sharpe if s.paper_sharpe is not none else '—' }}</td>
+      <td class="num">{{ s.paper_days_completed or 0 }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">— no paper strategies —</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div class="cockpit-tb__head" style="margin-top:14px">
+  <span class="label">LIVE</span>
+  {% if live %}
+    active {{ live|length }} ·
+    capital ${{ '{:,.0f}'.format(live_total_capital) }} ·
+    pnl
+    <span class="{{ 'num--pos' if live_total_pnl > 0 else ('num--neg' if live_total_pnl < 0 else '') }}" data-value>
+      {{ '{:+,.0f}'.format(live_total_pnl) }}
+    </span>
+  {% endif %}
+</div>
+{% if live %}
+  <table class="table">
+    {{ m.table_header(['id','name','venue','capital','PnL','sharpe','dd%']) }}
+    <tbody>
+    {% for r in live %}
+      <tr data-strategy-id="{{ r.strategy_id }}"
+          hx-get="/partials/strategy/{{ r.strategy_id }}"
+          hx-target="#drawer" hx-trigger="click">
+        <td>{{ r.strategy_id }}</td>
+        <td>{{ r.strategy_name or '—' }}</td>
+        <td class="muted">{{ r.live_venue or '—' }}</td>
+        <td class="num">${{ '{:,.0f}'.format(r.live_capital_usd or 0) }}</td>
+        <td class="num {{ 'num--pos' if (r.live_pnl_usd or 0)>0 else ('num--neg' if (r.live_pnl_usd or 0)<0 else '') }}">
+          {{ '%+.0f' % (r.live_pnl_usd or 0) }}
+        </td>
+        <td class="num">{{ '%.2f' % r.live_sharpe if r.live_sharpe is not none else '—' }}</td>
+        <td class="num">{{ '%.2f' % r.live_drawdown_pct if r.live_drawdown_pct else '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p class="muted" style="margin-top:6px">— no live capital deployed —</p>
+{% endif %}
+{% endcall %}
