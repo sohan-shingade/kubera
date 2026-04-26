@@ -1,95 +1,59 @@
 {% extends "base.html" %}
-{% block css %}<link rel="stylesheet" href="/static/css/pages/home.css">{% endblock %}
-{% block js %}<script src="/static/js/home-ticker.js" type="module" defer></script>{% endblock %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/cockpit.css">{% endblock %}
 {% block content %}
-{% import 'macros.html' as m %}
 
-<div class="home-row">
-{% call m.panel('AGENTS · LIVE TOPOLOGY') %}
-  <div id="home-agents" hx-get="/partials/agent_diagram" hx-trigger="every 5s" hx-swap="innerHTML">
-    {{ m.agent_diagram(agent_groups) }}
-  </div>
-{% endcall %}
+<div id="cockpit-hero" class="cockpit-zone"
+     hx-get="/partials/cockpit/hero" hx-trigger="every 5s, flint-ws-poke from:body" hx-swap="innerHTML">
+  {% include 'partials/cockpit/hero.html' %}
 </div>
 
-<div class="home-row">
-{% call m.panel('PROMOTION PIPELINE') %}
-  <div id="home-pipeline" hx-get="/partials/pipeline" hx-trigger="every 10s" hx-swap="innerHTML">
-    {% include 'partials/pipeline.html' %}
-  </div>
-  <div class="muted">auto · human signoff required only for <span class="stage-pill" data-stage="live_real">live_real</span></div>
-{% endcall %}
+<div id="cockpit-pipeline" class="cockpit-zone"
+     hx-get="/partials/cockpit/pipeline_spine" hx-trigger="every 5s, flint-ws-poke from:body" hx-swap="innerHTML">
+  {% include 'partials/cockpit/pipeline_spine.html' %}
 </div>
 
-<div class="home-grid">
-  {% call m.panel('LIVE TICKER') %}
-    <div id="home-ticker" hx-get="/partials/ticker" hx-trigger="every 15s" hx-swap="innerHTML">
-      {% include 'partials/ticker.html' %}
-    </div>
-  {% endcall %}
-
-  {% call m.panel('VITALS') %}
-    <div id="home-vitals" hx-get="/partials/vitals" hx-trigger="every 10s" hx-swap="innerHTML">
-      {% include 'partials/vitals.html' %}
-    </div>
-  {% endcall %}
-
-  {% call m.panel('AGENT HEARTBEAT') %}
-    <div id="home-heartbeat" hx-get="/partials/agents_heartbeat" hx-trigger="every 10s" hx-swap="innerHTML">
-      {% include 'partials/agents_heartbeat.html' %}
-    </div>
-  {% endcall %}
-
-  {% call m.panel('SESSIONS IN FLIGHT') %}
-    <div id="home-sessions" hx-get="/partials/sessions_in_flight" hx-trigger="every 5s" hx-swap="innerHTML">
-      {% include 'partials/sessions_in_flight.html' %}
-    </div>
-  {% endcall %}
+<div class="cockpit-row">
+  <div id="cockpit-now-playing" class="cockpit-zone"
+       hx-get="/partials/cockpit/now_playing" hx-trigger="every 3s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/now_playing.html' %}
+  </div>
+  <div id="cockpit-agents-live" class="cockpit-zone"
+       hx-get="/partials/cockpit/agents_live" hx-trigger="every 5s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/agents_live.html' %}
+  </div>
 </div>
 
-<div class="home-row">
-  {% call m.panel('SIGNALS') %}
-    <div id="home-signals" hx-get="/partials/home_signals" hx-trigger="every 10s" hx-swap="innerHTML">
-      {% include 'partials/home_signals.html' %}
-    </div>
-  {% endcall %}
-
-  {% call m.panel('STRATEGIES') %}
-    <div id="home-strategies" hx-get="/partials/home_strategies" hx-trigger="every 10s" hx-swap="innerHTML">
-      {% include 'partials/home_strategies.html' %}
-    </div>
-  {% endcall %}
+<div id="cockpit-trading-book" class="cockpit-zone"
+     hx-get="/partials/cockpit/trading_book" hx-trigger="every 10s, flint-ws-poke from:body" hx-swap="innerHTML">
+  {% include 'partials/cockpit/trading_book.html' %}
 </div>
 
-{% call m.panel('REJECTIONS · QSD CALL-OUTS') %}
-  <div id="home-rejections" hx-get="/partials/home_rejections" hx-trigger="every 15s" hx-swap="innerHTML">
-    {% include 'partials/home_rejections.html' with context %}
+<div class="cockpit-row">
+  <div id="cockpit-signals-all" class="cockpit-zone"
+       hx-get="/partials/cockpit/signals_all" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/signals_all.html' %}
   </div>
-{% endcall %}
+  <div id="cockpit-strategies-all" class="cockpit-zone"
+       hx-get="/partials/cockpit/strategies_all" hx-trigger="every 10s, flint-ws-poke from:body" hx-swap="innerHTML">
+    {% include 'partials/cockpit/strategies_all.html' %}
+  </div>
+</div>
 
-{% call m.panel('PAPER · BOOK SUMMARY') %}
-  <div id="home-paper" hx-get="/partials/home_paper" hx-trigger="every 10s" hx-swap="innerHTML">
-    {% include 'partials/home_paper.html' with context %}
+<div class="cockpit-row">
+  <div id="cockpit-recent-activity" class="cockpit-zone"
+       hx-get="/partials/cockpit/recent_activity" hx-trigger="every 5s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/recent_activity.html' %}
   </div>
-{% endcall %}
+  <div id="cockpit-rejections" class="cockpit-zone"
+       hx-get="/partials/cockpit/rejections" hx-trigger="every 15s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/rejections.html' %}
+  </div>
+</div>
 
-{% call m.panel('LIVE · REAL CAPITAL') %}
-  <div id="home-live" hx-get="/partials/home_live" hx-trigger="every 10s" hx-swap="innerHTML">
-    {% include 'partials/home_live.html' with context %}
-  </div>
-{% endcall %}
-
-{% call m.panel('AGENTS · ROSTER') %}
-  <div id="home-agents-roster" hx-get="/partials/home_agents" hx-trigger="every 10s" hx-swap="innerHTML">
-    {% include 'partials/home_agents.html' with context %}
-  </div>
-{% endcall %}
-
-{% call m.panel('AUDIT · LAST 15') %}
-  <div id="home-audit" hx-get="/partials/home_audit" hx-trigger="every 5s" hx-swap="innerHTML">
-    {% include 'partials/home_audit.html' with context %}
-  </div>
-{% endcall %}
+<div id="cockpit-cost-ledger" class="cockpit-zone"
+     hx-get="/partials/cockpit/cost_ledger" hx-trigger="every 30s" hx-swap="innerHTML">
+  {% include 'partials/cockpit/cost_ledger.html' %}
+</div>
 
 <aside id="drawer" class="drawer"></aside>
 {% endblock %}

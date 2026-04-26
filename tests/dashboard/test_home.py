@@ -18,21 +18,9 @@ def _seed(db):
 def test_home_renders_pipeline_with_live_counts(client, fixture_ledger):
     _seed(fixture_ledger)
     body = client.get("/").get_data(as_text=True)
-    assert 'data-stage="backtested"' in body and ">12<" in body
-    assert 'data-stage="paper_trading"' in body and ">4<" in body
-
-
-def test_home_renders_vitals_and_agent_heartbeat(client, fixture_ledger):
-    _seed(fixture_ledger)
-    body = client.get("/").get_data(as_text=True)
-    for label in ["sessions/hr", "paper equity", "live capital", "pending signoff", "HALT"]:
-        assert label in body
-
-
-def test_home_sessions_in_flight_shows_running_session(client, fixture_ledger):
-    _seed(fixture_ledger)
-    body = client.get("/").get_data(as_text=True)
-    assert "sess_h1" in body and "tech_so" in body
+    # Cockpit pipeline spine renders counts; backtested=12, paper_trading=4
+    assert ">12<" in body
+    assert ">4<" in body
 
 
 def test_home_partials_endpoints_respond(client, fixture_ledger):
@@ -41,10 +29,3 @@ def test_home_partials_endpoints_respond(client, fixture_ledger):
         r = client.get(f"/partials/{name}")
         assert r.status_code == 200
         assert r.mimetype == "text/html"
-
-
-def test_home_renders_live_agent_diagram(client, fixture_ledger):
-    body = client.get("/").get_data(as_text=True)
-    assert "AGENTS · LIVE TOPOLOGY" in body
-    for role in ["researcher", "qsd", "tech", "qt"]:
-        assert f'data-role="{role}"' in body
