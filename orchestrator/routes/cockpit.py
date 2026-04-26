@@ -11,7 +11,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from flask import Blueprint
+from flask import Blueprint, render_template
 
 importlib.import_module("orchestrator.ledger")
 L = sys.modules["orchestrator.ledger"]
@@ -140,3 +140,70 @@ def token_cost_summary(ledger_path: str) -> dict:
         }
     finally:
         con.close()
+
+
+def _format_tokens(n: int) -> str:
+    """427000 → '427K'; 1_500_000 → '1.5M'; small numbers shown raw."""
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    if n >= 1_000:
+        return f"{round(n / 1_000)}K"
+    return str(n)
+
+
+def _hero_context(ledger_path):
+    """Bundle everything the hero template needs."""
+    from orchestrator.routes.partials import _flint_paper_state
+    from datetime import datetime, timezone
+
+    portfolio, _ = _flint_paper_state()
+    paper_equity = float(portfolio.get("equity", 0.0))
+    paper_pnl_pct = float(portfolio.get("pnl_pct", 0.0))
+
+    con = sqlite3.connect(ledger_path)
+    try:
+        n_signals_24h = con.execute(
+            "SELECT COUNT(*) FROM signals "
+            "WHERE datetime(created_at) >= datetime('now','-24 hour')"
+        ).fetchone()[0]
+        n_strategies = con.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
+        n_pending = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage='live_pending_signoff'"
+        ).fetchone()[0]
+        n_live_real = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage='live_real'"
+        ).fetchone()[0]
+        live_equity = con.execute(
+            "SELECT COALESCE(SUM(live_capital_usd),0) + COALESCE(SUM(live_pnl_usd),0) "
+            "FROM strategies WHERE stage='live_real'"
+        ).fetchone()[0] or 0.0
+    finally:
+        con.close()
+
+    cost = token_cost_summary(ledger_path)
+    cycle = derive_cycle_state(ledger_path)
+
+    halted = cycle == "HALTED"
+    pending_state = n_pending > 0
+
+    return {
+        "cycle": cycle,
+        "now_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "paper_equity": paper_equity,
+        "paper_pnl_pct": paper_pnl_pct,
+        "live_equity": live_equity,
+        "live_count": n_live_real,
+        "tokens_24h_str": _format_tokens(int(cost["today_tokens"])),
+        "cost_24h_usd": cost["today_cost_usd"],
+        "n_signals_24h": n_signals_24h,
+        "n_strategies": n_strategies,
+        "n_pending": n_pending,
+        "halted": halted,
+        "pending_state": pending_state,
+    }
+
+
+@bp.route("/partials/cockpit/hero")
+def hero_partial():
+    ctx = _hero_context(L.LEDGER_PATH)
+    return render_template("partials/cockpit/hero.html", **ctx)
