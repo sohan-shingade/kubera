@@ -476,3 +476,12 @@ def rejections_partial():
     rows, counts = _recent_rejections(12)
     return render_template("partials/cockpit/rejections.html",
                            rows=rows, counts=counts)
+
+
+@bp.route("/partials/cockpit/cost_ledger")
+def cost_ledger_partial():
+    cost = token_cost_summary(L.LEDGER_PATH)
+    cost["today_str"] = _format_tokens(int(cost["today_tokens"]))
+    cost["week_str"] = _format_tokens(int(cost["week_tokens"]))
+    cost["inception_str"] = _format_tokens(int(cost["inception_tokens"]))
+    return render_template("partials/cockpit/cost_ledger.html", **cost)
