@@ -48,3 +48,14 @@ def test_renders_per_accepted_signal_when_acceptances_exist(client, fixture_ledg
     body = client.get("/partials/cockpit/cost_ledger").get_data(as_text=True)
     assert "spend / accepted" in body.lower() or "per accepted" in body.lower()
     assert "$3.00" in body or "3.00" in body  # 1M * 0.000003 / 1 = 3.00
+
+
+def test_inception_ratios_render_in_caption_not_table_rows(client, fixture_ledger):
+    """Both per-event ratios are inception-scoped — they belong in a footer
+    caption, not in per-window table rows."""
+    body = client.get("/partials/cockpit/cost_ledger").get_data(as_text=True)
+    # Header should NOT include 'ratio' (we dropped that col).
+    import re
+    headers = re.findall(r"<th[^>]*>([^<]+)</th>", body)
+    assert "ratio" not in [h.strip().lower() for h in headers], \
+        "ratio column still present — should be dropped in favor of caption"

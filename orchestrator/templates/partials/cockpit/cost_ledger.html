@@ -1,28 +1,30 @@
 {% import 'macros.html' as m %}
 {% call m.panel('FIRM COST LEDGER') %}
 <table class="table">
-  {{ m.table_header(['window','tokens','cost','ratio']) }}
+  {{ m.table_header(['window','tokens','cost']) }}
   <tbody>
     <tr>
       <td>today</td>
       <td class="num" data-value>{{ today_str }}</td>
       <td class="num" data-value>${{ '%.2f' % today_cost_usd }}</td>
-      <td class="muted">spend / accepted signal
-        <b>{{ '$%.2f' % per_accepted_signal_usd if per_accepted_signal_usd is not none else '—' }}</b></td>
     </tr>
     <tr>
       <td>week</td>
       <td class="num" data-value>{{ week_str }}</td>
       <td class="num" data-value>${{ '%.2f' % week_cost_usd }}</td>
-      <td class="muted">spend / promoted strat
-        <b>{{ '$%.2f' % per_promoted_strat_usd if per_promoted_strat_usd is not none else '—' }}</b></td>
     </tr>
     <tr>
       <td>inception</td>
       <td class="num" data-value>{{ inception_str }}</td>
       <td class="num" data-value>${{ '%.2f' % inception_cost_usd }}</td>
-      <td></td>
     </tr>
   </tbody>
 </table>
+<p class="muted" style="margin-top:8px; font-size:11px;">
+  spend / accepted signal
+  <b>{{ '$%.2f' % per_accepted_signal_usd if per_accepted_signal_usd is not none else '—' }}</b>
+  &nbsp;·&nbsp;
+  spend / promoted strat
+  <b>{{ '$%.2f' % per_promoted_strat_usd if per_promoted_strat_usd is not none else '—' }}</b>
+</p>
 {% endcall %}
