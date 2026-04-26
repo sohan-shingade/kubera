@@ -7,6 +7,7 @@ hitting Flask. Spec: docs/superpowers/specs/2026-04-26-home-redesign-cockpit.md.
 from __future__ import annotations
 
 import importlib
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -40,7 +41,7 @@ _ROLE_TO_STATE = {
 _STATE_ORDER = ["RESEARCHING", "REVIEWING", "IMPLEMENTING"]
 
 
-def derive_cycle_state(ledger_path) -> str:
+def derive_cycle_state(ledger_path: str) -> str:
     """Return one of: HALTED, AWAITING SIGNOFF, RESEARCHING, REVIEWING,
     IMPLEMENTING, TRADING, IDLE.
 
@@ -49,7 +50,6 @@ def derive_cycle_state(ledger_path) -> str:
     if (FIRM_ROOT / "HALT").exists():
         return "HALTED"
 
-    import sqlite3
     con = sqlite3.connect(ledger_path)
     try:
         # Pending signoff overrides any activity below.

@@ -87,3 +87,71 @@ def test_halted_overrides_everything(fixture_ledger, tmp_path, monkeypatch):
     monkeypatch.setattr(C, "FIRM_ROOT", halt_dir, raising=False)
     _seed_session(fixture_ledger, role="researcher", ended=False)
     assert derive_cycle_state(fixture_ledger) == "HALTED"
+
+
+def test_qsd_takes_precedence_over_tech(fixture_ledger):
+    """REVIEWING must beat IMPLEMENTING when both are in flight."""
+    _seed_session(fixture_ledger, role="tech", agent_id="tech_so", ended=False)
+    _seed_session(fixture_ledger, role="qsd", agent_id="qsd_so", ended=False)
+    assert derive_cycle_state(fixture_ledger) == "REVIEWING"
+
+
+def test_in_flight_session_takes_precedence_over_trading(fixture_ledger):
+    """An in-flight researcher session beats a recent paper poll."""
+    from datetime import datetime, timezone
+    _seed_session(fixture_ledger, role="researcher", ended=False)
+    now_iso = datetime.now(timezone.utc).isoformat(
+        timespec="microseconds").replace("+00:00", "Z")
+    sqlite3.connect(fixture_ledger).executescript(
+        "INSERT OR IGNORE INTO signals (signal_id, researcher_id, created_at, "
+        "                                 asset_class, artifact_path, status) "
+        "VALUES ('sig_ts', 'researcher_so', '2026-04-26', 'crypto_perps', "
+        "        '/tmp/s.json', 'approved');"
+        "INSERT INTO strategies (strategy_id, parent_signal_id, stage, "
+        "                         created_at, artifact_path, last_paper_poll_ts) "
+        f"VALUES ('strat_ts', 'sig_ts', 'paper_trading', '2026-04-26', "
+        f"        '/tmp/s.py', '{now_iso}');"
+    )
+    assert derive_cycle_state(fixture_ledger) == "RESEARCHING"
+
+
+def test_trading_when_only_recent_paper_poll(fixture_ledger):
+    """No in-flight sessions, paper poll inside 2-min window → TRADING."""
+    from datetime import datetime, timezone
+    now_iso = datetime.now(timezone.utc).isoformat(
+        timespec="microseconds").replace("+00:00", "Z")
+    sqlite3.connect(fixture_ledger).executescript(
+        "INSERT OR IGNORE INTO agents (agent_id, role, created_at, active, "
+        "                                daily_token_budget, daily_signal_quota) "
+        "VALUES ('researcher_so','researcher','2026-04-25T00:00:00Z',1,500000,50);"
+        "INSERT INTO signals (signal_id, researcher_id, created_at, asset_class, "
+        "                       artifact_path, status) "
+        "VALUES ('sig_tr', 'researcher_so', '2026-04-26', 'crypto_perps', "
+        "        '/tmp/s.json', 'approved');"
+        "INSERT INTO strategies (strategy_id, parent_signal_id, stage, "
+        "                         created_at, artifact_path, last_paper_poll_ts) "
+        f"VALUES ('strat_tr', 'sig_tr', 'paper_trading', '2026-04-26', "
+        f"        '/tmp/s.py', '{now_iso}');"
+    )
+    assert derive_cycle_state(fixture_ledger) == "TRADING"
+
+
+def test_idle_when_paper_poll_is_stale(fixture_ledger):
+    """Paper poll older than 2-min window → IDLE, not TRADING."""
+    from datetime import datetime, timezone, timedelta
+    stale_iso = (datetime.now(timezone.utc) - timedelta(minutes=10)
+                 ).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    sqlite3.connect(fixture_ledger).executescript(
+        "INSERT OR IGNORE INTO agents (agent_id, role, created_at, active, "
+        "                                daily_token_budget, daily_signal_quota) "
+        "VALUES ('researcher_so','researcher','2026-04-25T00:00:00Z',1,500000,50);"
+        "INSERT INTO signals (signal_id, researcher_id, created_at, asset_class, "
+        "                       artifact_path, status) "
+        "VALUES ('sig_st', 'researcher_so', '2026-04-26', 'crypto_perps', "
+        "        '/tmp/s.json', 'approved');"
+        "INSERT INTO strategies (strategy_id, parent_signal_id, stage, "
+        "                         created_at, artifact_path, last_paper_poll_ts) "
+        f"VALUES ('strat_st', 'sig_st', 'paper_trading', '2026-04-26', "
+        f"        '/tmp/s.py', '{stale_iso}');"
+    )
+    assert derive_cycle_state(fixture_ledger) == "IDLE"
