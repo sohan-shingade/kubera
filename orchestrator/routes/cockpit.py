@@ -255,3 +255,84 @@ def pipeline_spine_partial():
     last = _last_transition(L.LEDGER_PATH)
     return render_template("partials/cockpit/pipeline_spine.html",
                            counts=counts, last=last)
+
+
+def _format_elapsed(started_at: str) -> str:
+    """ISO-8601 timestamp → 'M:SS' or 'H:MM:SS' elapsed string."""
+    from datetime import datetime, timezone
+    ts = started_at.replace("Z", "+00:00")
+    started = datetime.fromisoformat(ts)
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    secs = int((datetime.now(timezone.utc) - started).total_seconds())
+    if secs < 0:
+        secs = 0
+    h, rem = divmod(secs, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m}:{s:02d}"
+
+
+def _now_playing_context(ledger_path):
+    """Most recent in-flight session, or last completed if none in flight."""
+    con = sqlite3.connect(ledger_path)
+    try:
+        in_flight = con.execute(
+            "SELECT session_id, role, agent_id, started_at "
+            "FROM sessions WHERE ended_at IS NULL "
+            "ORDER BY datetime(started_at) DESC LIMIT 1"
+        ).fetchone()
+        if in_flight:
+            return {"in_flight": True, "row": {
+                "sid": in_flight[0], "role": in_flight[1],
+                "agent_id": in_flight[2], "started_at": in_flight[3],
+                "elapsed": _format_elapsed(in_flight[3]),
+            }}
+        last = con.execute(
+            "SELECT session_id, role, agent_id, started_at, ended_at "
+            "FROM sessions WHERE ended_at IS NOT NULL "
+            "ORDER BY datetime(ended_at) DESC LIMIT 1"
+        ).fetchone()
+        if last:
+            return {"in_flight": False, "row": {
+                "sid": last[0], "role": last[1], "agent_id": last[2],
+                "started_at": last[3], "ended_at": last[4],
+            }}
+        return {"in_flight": False, "row": None}
+    finally:
+        con.close()
+
+
+def _agents_live_context(ledger_path):
+    """List of {agent_id, role, state, time_in_state} — one per agent."""
+    con = sqlite3.connect(ledger_path)
+    try:
+        agents = con.execute(
+            "SELECT agent_id, role FROM agents WHERE active=1 "
+            "ORDER BY role, agent_id"
+        ).fetchall()
+        in_flight = {
+            r[0] for r in con.execute(
+                "SELECT DISTINCT agent_id FROM sessions WHERE ended_at IS NULL"
+            ).fetchall()
+        }
+        return [{
+            "agent_id": a[0],
+            "role": a[1],
+            "state": "active" if a[0] in in_flight else "idle",
+        } for a in agents]
+    finally:
+        con.close()
+
+
+@bp.route("/partials/cockpit/now_playing")
+def now_playing_partial():
+    ctx = _now_playing_context(L.LEDGER_PATH)
+    return render_template("partials/cockpit/now_playing.html", **ctx)
+
+
+@bp.route("/partials/cockpit/agents_live")
+def agents_live_partial():
+    agents = _agents_live_context(L.LEDGER_PATH)
+    return render_template("partials/cockpit/agents_live.html", agents=agents)

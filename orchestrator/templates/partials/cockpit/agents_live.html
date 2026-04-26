@@ -1,0 +1,18 @@
+{% import 'macros.html' as m %}
+{% call m.panel('AGENTS · LIVE') %}
+<table class="table">
+  {{ m.table_header(['', 'agent', 'role', 'state']) }}
+  <tbody>
+  {% for a in agents %}
+    <tr>
+      <td>{{ m.status_dot(a.state) }}</td>
+      <td>{{ a.agent_id }}</td>
+      <td class="muted">{{ a.role }}</td>
+      <td>{{ a.state }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">— no agents registered —</td></tr>
+  {% endfor %}
+</tbody>
+</table>
+{% endcall %}
