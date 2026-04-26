@@ -1,9 +1,13 @@
-// Cockpit keybindings + button wiring.
+// Cockpit keybindings + button wiring (event-delegation form).
 //
 // f / h / s map to the three hero buttons. Tick has a 5s debounce so a
-// demo audience mashing the button can't spam the scheduler. Buttons hit
-// the existing /api/command endpoint via fetch; visible feedback is a
-// label flip ('TICKING…' or 'HALTING…') for the inflight window.
+// demo audience mashing the button can't spam the scheduler.
+//
+// Uses event delegation: a single click listener on `document.body`
+// dispatches by event.target.id. This avoids the listener leak that
+// per-button `addEventListener` calls would create — htmx swaps fire
+// many times per minute on `/`, and re-attaching handlers on every
+// swap was over-attaching to the hero buttons (one click → N POSTs).
 
 const FORCE_TICK_DEBOUNCE_MS = 5000;
 
@@ -17,53 +21,47 @@ function postCommand(command) {
   });
 }
 
-function wireButtons() {
-  const tickBtn = document.getElementById('btn-force-tick');
-  if (tickBtn) {
-    tickBtn.addEventListener('click', async () => {
-      if (_tickInFlight || tickBtn.disabled) return;
-      _tickInFlight = true;
-      const original = tickBtn.textContent;
-      tickBtn.textContent = '[ TICKING… ]';
-      try { await postCommand('tick'); } catch (_) {}
-      setTimeout(() => {
-        tickBtn.textContent = original;
-        _tickInFlight = false;
-      }, FORCE_TICK_DEBOUNCE_MS);
-    });
-  }
-  const haltBtn = document.getElementById('btn-halt-toggle');
-  if (haltBtn) {
-    haltBtn.addEventListener('click', async () => {
-      const isHalt = haltBtn.textContent.includes('HALT');
-      const cmd = isHalt ? 'halt' : 'resume';
-      const original = haltBtn.textContent;
-      haltBtn.textContent = isHalt ? '[ HALTING… ]' : '[ RESUMING… ]';
-      try { await postCommand(cmd); } catch (_) {}
-      // The hero will refresh on its next htmx tick (5s) and update label.
-      setTimeout(() => { haltBtn.textContent = original; }, 1500);
-    });
-  }
+async function handleForceTick(btn) {
+  if (_tickInFlight || btn.disabled) return;
+  _tickInFlight = true;
+  const original = btn.textContent;
+  btn.textContent = '[ TICKING… ]';
+  try { await postCommand('tick'); } catch (_) {}
+  setTimeout(() => {
+    // Find current button (htmx may have re-rendered the hero by now).
+    const cur = document.getElementById('btn-force-tick');
+    if (cur) cur.textContent = original;
+    _tickInFlight = false;
+  }, FORCE_TICK_DEBOUNCE_MS);
 }
 
-function wireKeybinds() {
-  document.addEventListener('keydown', (ev) => {
-    // Ignore typing in inputs / textareas / contenteditable
-    const t = ev.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-    // Don't fire when modifier keys are held (those belong to the OS/browser)
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    const key = ev.key.toLowerCase();
-    const btn = document.querySelector(`[data-key="${key}"]`);
-    if (btn) { ev.preventDefault(); btn.click(); }
-  });
+async function handleHaltToggle(btn) {
+  const isHalt = btn.textContent.includes('HALT');
+  const cmd = isHalt ? 'halt' : 'resume';
+  const original = btn.textContent;
+  btn.textContent = isHalt ? '[ HALTING… ]' : '[ RESUMING… ]';
+  try { await postCommand(cmd); } catch (_) {}
+  setTimeout(() => {
+    const cur = document.getElementById('btn-halt-toggle');
+    if (cur) cur.textContent = original;
+  }, 1500);
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => { wireButtons(); wireKeybinds(); });
-} else {
-  wireButtons(); wireKeybinds();
-}
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('[id]');
+  if (!t) return;
+  if (t.id === 'btn-force-tick') { handleForceTick(t); }
+  else if (t.id === 'btn-halt-toggle') { handleHaltToggle(t); }
+  // btn-signoff is an <a href="/kiosk"> — let the browser navigate.
+});
 
-// Re-wire after every htmx swap (hero re-renders every 5s).
-document.body.addEventListener('htmx:afterSwap', () => { wireButtons(); });
+document.addEventListener('keydown', (ev) => {
+  // Skip when typing in an input-like surface.
+  const inputLike = ev.target.closest(
+    'input, textarea, select, [contenteditable=""], [contenteditable="true"]');
+  if (inputLike) return;
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const key = ev.key.toLowerCase();
+  const btn = document.querySelector(`[data-key="${key}"]`);
+  if (btn) { ev.preventDefault(); btn.click(); }
+});

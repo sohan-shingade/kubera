@@ -41,3 +41,19 @@ def test_signoff_button_appears_when_pending(client, fixture_ledger):
 def test_keybind_module_loaded_on_home(client, fixture_ledger):
     body = client.get("/").get_data(as_text=True)
     assert "cockpit-keybinds.js" in body
+
+
+def test_keybind_module_uses_event_delegation_not_per_button_attach(client):
+    """Defend against the listener-leak bug: the JS module must NOT
+    register click handlers on individual buttons via getElementById +
+    addEventListener — that pattern over-attaches on every htmx:afterSwap.
+    Instead, a single delegated handler on document.body should dispatch
+    by id."""
+    body = client.get("/static/js/cockpit-keybinds.js").get_data(as_text=True)
+    # No `htmx:afterSwap` re-wire (was the source of the leak)
+    assert "htmx:afterSwap" not in body, \
+        "module re-wires on htmx:afterSwap — listener leak risk"
+    # Confirm event delegation pattern in place
+    assert "document.addEventListener('click'" in body or \
+           'document.addEventListener("click"' in body, \
+        "module is missing the delegated click listener on document"
