@@ -1,0 +1,30 @@
+{% import 'macros.html' as m %}
+{% call m.panel('SIGNALS · ALL') %}
+<div class="stage-filter">
+  {% for st in statuses %}
+    <a href="?status={{ st if st != 'all' else '' }}"
+       hx-get="/partials/cockpit/signals_all{% if st != 'all' %}?status={{ st }}{% endif %}"
+       hx-target="#cockpit-signals-all"
+       class="chip{% if (status or 'all') == st %} chip--on{% endif %}">{{ st }}</a>
+  {% endfor %}
+</div>
+<div class="history-panel">
+  <table class="table">
+    {{ m.table_header(['id','researcher','status','created']) }}
+    <tbody>
+    {% for s in signals %}
+      <tr data-signal-id="{{ s.signal_id }}"
+          hx-get="/partials/signal/{{ s.signal_id }}"
+          hx-target="#drawer" hx-trigger="click">
+        <td>{{ s.signal_id }}</td>
+        <td class="muted">{{ s.researcher_id }}</td>
+        <td>{{ m.stage_pill(s.status) }}</td>
+        <td class="muted">{{ s.created_at[:19] }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">— no signals —</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endcall %}

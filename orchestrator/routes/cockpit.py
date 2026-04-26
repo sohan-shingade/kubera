@@ -11,7 +11,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from flask import Blueprint, render_template
+from flask import Blueprint, render_template, request
 
 importlib.import_module("orchestrator.ledger")
 L = sys.modules["orchestrator.ledger"]
@@ -372,3 +372,80 @@ def trading_book_partial():
         live_total_capital=live_total_capital,
         live_total_pnl=live_total_pnl,
     )
+
+
+SIGNAL_STATUSES = ["all", "submitted", "under_review", "approved",
+                   "rejected", "in_implementation", "live", "archived"]
+
+STRATEGY_STAGES = ["all", "backtested", "paper_trading", "live_simulated",
+                   "live_pending_signoff", "live_real", "paused", "killed"]
+
+
+@bp.route("/partials/cockpit/signals_all")
+def signals_all_partial():
+    status = request.args.get("status") or None
+    con = sqlite3.connect(L.LEDGER_PATH)
+    try:
+        if status and status != "all":
+            rows = [dict(zip(["signal_id","researcher_id","status","created_at"], r))
+                    for r in con.execute(
+                "SELECT signal_id, researcher_id, status, created_at "
+                "FROM signals WHERE status=? "
+                "ORDER BY datetime(created_at) DESC", (status,))]
+        else:
+            rows = [dict(zip(["signal_id","researcher_id","status","created_at"], r))
+                    for r in con.execute(
+                "SELECT signal_id, researcher_id, status, created_at "
+                "FROM signals ORDER BY datetime(created_at) DESC")]
+    finally:
+        con.close()
+    return render_template("partials/cockpit/signals_all.html",
+        signals=rows, status=status, statuses=SIGNAL_STATUSES)
+
+
+@bp.route("/partials/cockpit/strategies_all")
+def strategies_all_partial():
+    stage = request.args.get("stage") or None
+    from orchestrator.routes.partials import _flint_paper_state
+    con = sqlite3.connect(L.LEDGER_PATH)
+    try:
+        if stage and stage != "all":
+            rows = [dict(zip(["strategy_id","strategy_name","stage",
+                              "oos_sharpe","paper_sharpe","paper_pnl_usd",
+                              "paper_days_completed","venue_paper_id"], r))
+                    for r in con.execute(
+                "SELECT strategy_id, strategy_name, stage, oos_sharpe, "
+                "       paper_sharpe, paper_pnl_usd, paper_days_completed, "
+                "       venue_paper_id "
+                "FROM strategies WHERE stage=? "
+                "ORDER BY datetime(stage_entered_at) DESC", (stage,))]
+        else:
+            rows = [dict(zip(["strategy_id","strategy_name","stage",
+                              "oos_sharpe","paper_sharpe","paper_pnl_usd",
+                              "paper_days_completed","venue_paper_id"], r))
+                    for r in con.execute(
+                "SELECT strategy_id, strategy_name, stage, oos_sharpe, "
+                "       paper_sharpe, paper_pnl_usd, paper_days_completed, "
+                "       venue_paper_id "
+                "FROM strategies ORDER BY datetime(stage_entered_at) DESC")]
+    finally:
+        con.close()
+    # Overlay Flint PnL like home_strategies does.
+    try:
+        _, sessions = _flint_paper_state()
+        by_venue = {s.get("venue_paper_id"): s for s in sessions
+                    if s.get("venue_paper_id")}
+    except Exception:
+        by_venue = {}
+    for r in rows:
+        v = r.get("venue_paper_id")
+        if v and v in by_venue:
+            fs = by_venue[v]
+            r["paper_pnl_usd"] = fs.get("paper_pnl_usd")
+            if fs.get("paper_sharpe") is not None:
+                r["paper_sharpe"] = fs.get("paper_sharpe")
+            if fs.get("paper_days_completed") is not None:
+                r["paper_days_completed"] = fs.get("paper_days_completed")
+
+    return render_template("partials/cockpit/strategies_all.html",
+        strategies=rows, stage=stage, stages=STRATEGY_STAGES)

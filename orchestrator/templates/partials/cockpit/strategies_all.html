@@ -1,0 +1,35 @@
+{% import 'macros.html' as m %}
+{% call m.panel('STRATEGIES · ALL') %}
+<div class="stage-filter">
+  {% for st in stages %}
+    <a href="?stage={{ st if st != 'all' else '' }}"
+       hx-get="/partials/cockpit/strategies_all{% if st != 'all' %}?stage={{ st }}{% endif %}"
+       hx-target="#cockpit-strategies-all"
+       class="chip{% if (stage or 'all') == st %} chip--on{% endif %}">{{ st }}</a>
+  {% endfor %}
+</div>
+<div class="history-panel">
+  <table class="table">
+    {{ m.table_header(['id','name','stage','OOS','PaperShp','PnL','days']) }}
+    <tbody>
+    {% for st in strategies %}
+      <tr data-strategy-id="{{ st.strategy_id }}"
+          hx-get="/partials/strategy/{{ st.strategy_id }}"
+          hx-target="#drawer" hx-trigger="click">
+        <td>{{ st.strategy_id }}</td>
+        <td>{{ st.strategy_name or '—' }}</td>
+        <td>{{ m.stage_pill(st.stage) }}</td>
+        <td class="num">{{ '%.2f' % st.oos_sharpe if st.oos_sharpe is not none else '—' }}</td>
+        <td class="num">{{ '%.2f' % st.paper_sharpe if st.paper_sharpe is not none else '—' }}</td>
+        <td class="num {{ 'num--pos' if (st.paper_pnl_usd or 0)>0 else ('num--neg' if (st.paper_pnl_usd or 0)<0 else '') }}">
+          {{ '%+.0f' % st.paper_pnl_usd if st.paper_pnl_usd is not none else '—' }}
+        </td>
+        <td class="num">{{ st.paper_days_completed or 0 }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">— no strategies —</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endcall %}
