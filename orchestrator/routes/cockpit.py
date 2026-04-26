@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+from pathlib import Path
 
 from flask import Blueprint
 
@@ -20,3 +21,68 @@ bp = Blueprint("cockpit", __name__)
 @bp.route("/partials/cockpit/_ping")
 def _ping():
     return "pong"
+
+
+# Repo firm directory; tests monkeypatch this when needed.
+FIRM_ROOT = Path(__file__).resolve().parent.parent.parent / "firm"
+
+
+_ROLE_TO_STATE = {
+    "researcher": "RESEARCHING",
+    "qsd":        "REVIEWING",
+    "reviewer":   "REVIEWING",
+    "tech":       "IMPLEMENTING",
+    "qt":         "IMPLEMENTING",
+}
+
+# Precedence order (highest first). Used to pick a single state when
+# multiple roles have in-flight sessions simultaneously.
+_STATE_ORDER = ["RESEARCHING", "REVIEWING", "IMPLEMENTING"]
+
+
+def derive_cycle_state(ledger_path) -> str:
+    """Return one of: HALTED, AWAITING SIGNOFF, RESEARCHING, REVIEWING,
+    IMPLEMENTING, TRADING, IDLE.
+
+    Precedence: HALTED > AWAITING SIGNOFF > role-derived activity > IDLE.
+    """
+    if (FIRM_ROOT / "HALT").exists():
+        return "HALTED"
+
+    import sqlite3
+    con = sqlite3.connect(ledger_path)
+    try:
+        # Pending signoff overrides any activity below.
+        n_pending = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage='live_pending_signoff'"
+        ).fetchone()[0]
+        if n_pending > 0:
+            return "AWAITING SIGNOFF"
+
+        # In-flight sessions, by role.
+        roles_in_flight = {
+            r[0] for r in con.execute(
+                "SELECT DISTINCT role FROM sessions WHERE ended_at IS NULL "
+                "AND datetime(started_at) >= datetime('now','-1 hour')"
+            ).fetchall()
+        }
+        states = {_ROLE_TO_STATE.get(r) for r in roles_in_flight}
+        states.discard(None)
+        for s in _STATE_ORDER:
+            if s in states:
+                return s
+
+        # No agent in flight — but maybe trading.
+        # TRADING: at least one paper strategy ticked recently. Use
+        # `last_paper_poll_ts` (updated each tick on /paper) as a proxy.
+        n_recent = con.execute(
+            "SELECT COUNT(*) FROM strategies "
+            "WHERE last_paper_poll_ts IS NOT NULL "
+            "  AND datetime(last_paper_poll_ts) >= datetime('now','-2 minute')"
+        ).fetchone()[0]
+        if n_recent > 0:
+            return "TRADING"
+
+        return "IDLE"
+    finally:
+        con.close()
