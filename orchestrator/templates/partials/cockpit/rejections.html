@@ -1,8 +1,8 @@
 {% import 'macros.html' as m %}
 {% call m.panel('REJECTIONS · 12') %}
-{% if counts %}
+{% if category_counts %}
 <div class="cockpit-rej__rollup muted">
-  {% for cat, n in counts.items() %}
+  {% for cat, n in category_counts.items() %}
     <span class="cockpit-rej__chip">{{ cat }} <b>{{ n }}</b></span>
   {% endfor %}
 </div>

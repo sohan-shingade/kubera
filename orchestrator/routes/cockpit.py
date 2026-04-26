@@ -475,7 +475,7 @@ def rejections_partial():
     from orchestrator.routes.partials import _recent_rejections
     rows, counts = _recent_rejections(12)
     return render_template("partials/cockpit/rejections.html",
-                           rows=rows, counts=counts)
+                           rows=rows, category_counts=counts)
 
 
 @bp.route("/partials/cockpit/cost_ledger")

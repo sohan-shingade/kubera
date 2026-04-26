@@ -100,7 +100,7 @@ def home():
         # Recent / Rejections
         events=recent_transitions,
         rows=rejection_rows,
-        counts_rej=rejection_counts,
+        category_counts=rejection_counts,
         # Cost ledger
         **cost,
     )
