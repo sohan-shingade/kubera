@@ -207,3 +207,51 @@ def _hero_context(ledger_path):
 def hero_partial():
     ctx = _hero_context(L.LEDGER_PATH)
     return render_template("partials/cockpit/hero.html", **ctx)
+
+
+def pipeline_counts_full(ledger_path) -> dict:
+    """Counts for all 8 spine stages (3 signal + 5 strategy)."""
+    con = sqlite3.connect(ledger_path)
+    try:
+        sig_counts = dict(con.execute(
+            "SELECT status, COUNT(*) FROM signals GROUP BY status"
+        ).fetchall())
+        strat_counts = dict(con.execute(
+            "SELECT stage, COUNT(*) FROM strategies GROUP BY stage"
+        ).fetchall())
+        return {
+            "submit":               sig_counts.get("submitted", 0),
+            "review":               sig_counts.get("under_review", 0),
+            "approved":             sig_counts.get("approved", 0),
+            "backtested":           strat_counts.get("backtested", 0),
+            "paper_trading":        strat_counts.get("paper_trading", 0),
+            "live_simulated":       strat_counts.get("live_simulated", 0),
+            "live_pending_signoff": strat_counts.get("live_pending_signoff", 0),
+            "live_real":            strat_counts.get("live_real", 0),
+        }
+    finally:
+        con.close()
+
+
+def _last_transition(ledger_path):
+    """Newest transition row, or None."""
+    con = sqlite3.connect(ledger_path)
+    try:
+        r = con.execute(
+            "SELECT entity_id, to_status, actor, occurred_at "
+            "FROM transitions ORDER BY transition_id DESC LIMIT 1"
+        ).fetchone()
+        return None if r is None else {
+            "entity_id": r[0], "to_status": r[1],
+            "actor": r[2], "occurred_at": r[3],
+        }
+    finally:
+        con.close()
+
+
+@bp.route("/partials/cockpit/pipeline_spine")
+def pipeline_spine_partial():
+    counts = pipeline_counts_full(L.LEDGER_PATH)
+    last = _last_transition(L.LEDGER_PATH)
+    return render_template("partials/cockpit/pipeline_spine.html",
+                           counts=counts, last=last)

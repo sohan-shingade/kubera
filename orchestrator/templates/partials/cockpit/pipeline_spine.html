@@ -1,0 +1,29 @@
+{% import 'macros.html' as m %}
+{% call m.panel('PIPELINE') %}
+<div class="cockpit-spine">
+  {% set stages = [
+    ('submit', 'submit'),
+    ('review', 'review'),
+    ('approved', 'approved'),
+    ('backtested', 'backtested'),
+    ('paper_trading', 'paper'),
+    ('live_simulated', 'live_sim'),
+    ('live_pending_signoff', 'signoff'),
+    ('live_real', 'live_real'),
+  ] %}
+  {% for key, label in stages %}
+    <div class="cockpit-spine__slot{% if key == 'live_real' %} cockpit-spine__slot--terminal{% endif %}"
+         data-stage="{{ key }}">
+      <div class="cockpit-spine__label">{{ label|upper }}</div>
+      <div class="cockpit-spine__count">{{ counts[key] }}</div>
+    </div>
+    {% if not loop.last %}<div class="cockpit-spine__arrow">→</div>{% endif %}
+  {% endfor %}
+</div>
+{% if last %}
+  <p class="muted cockpit-spine__last">
+    last: <span class="cockpit-spine__last-id">{{ last.entity_id }}</span>
+    · {{ last.to_status }} · by {{ last.actor }} · {{ last.occurred_at[:19] }}
+  </p>
+{% endif %}
+{% endcall %}
