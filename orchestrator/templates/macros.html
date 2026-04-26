@@ -27,7 +27,7 @@
 {%- endmacro -%}
 
 {%- macro stage_pill(stage) -%}
-  <span class="stage-pill" data-stage="{{ stage }}">{{ stage }}</span>
+  <span class="stage-pill" data-stage="{{ stage }}">[{{ stage|upper }}]</span>
 {%- endmacro -%}
 
 {%- macro status_dot(state) -%}
@@ -99,7 +99,15 @@
 {%- endmacro -%}
 
 {%- macro table_header(columns) -%}
-  <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  {# header row + a box-drawing rule (─) styled via the .table thead
+     border-bottom CSS — but we also emit a literal rule row so the
+     header reads as terminal output even with CSS off. #}
+  <thead>
+    <tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr>
+    <tr class="table__rule" aria-hidden="true">
+      {% for c in columns %}<th>{{ '─' * 8 }}</th>{% endfor %}
+    </tr>
+  </thead>
 {%- endmacro -%}
 
 {%- macro table_row(cells) -%}

@@ -78,9 +78,12 @@ def paper():
     strategies = sorted(sessions,
                         key=lambda s: float(s.get("paper_pnl_usd") or 0),
                         reverse=True)
+    # flint v1.4.0 ws targets — JS will open one connection per session.
+    ws_targets = [s.get("venue_paper_id") for s in strategies if s.get("venue_paper_id")]
     return render_template("paper.html", active_page="paper",
         portfolio=portfolio,
         strategies=strategies,
         killed=_killed_sessions(),
         pnl_series=_pnl_series(),
+        ws_targets=ws_targets,
     )

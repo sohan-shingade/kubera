@@ -1,52 +1,60 @@
+/* Hardcore phosphor terminal palette.
+ *
+ * One hue family. Surfaces are near-black with the faintest green tint;
+ * everything else is a brightness step of the same phosphor. Distinctions
+ * (stage, gain/loss, alert) are conveyed by brightness, glyphs, or
+ * bracket text — never by a second hue.
+ */
 :root {
-  /* Surfaces — cool blue-black */
-  --void:        #080b14;
-  --surface:     #0c1020;
-  --panel:       #0f1428;
-  --panel-hi:    #161c34;
-  --border:      #1f2842;
-  --border-hi:   #2f3a5a;
+  /* Surfaces — near-black with a 1-2pt phosphor tint */
+  --void:        #050807;
+  --surface:     #080c0a;
+  --panel:       #0a0f0c;
+  --panel-hi:    #0e1410;
+  --border:      #1a2418;
+  --border-hi:   #2a3828;
 
-  /* Primary accent: cyan (replaces amber) */
-  --cyan:        #5fffd7;
-  --cyan-dim:    #3acba8;
-  --cyan-glow:   rgba(95, 255, 215, 0.10);
-
-  /* Alerts: magenta (replaces loss-red) */
-  --magenta:     #ff5f87;
-  --magenta-dim: #c83a64;
-
-  /* Pending / warning: lemon */
-  --lemon:       #ffd75f;
-
-  /* Session / info: violet */
-  --violet:      #b48cff;
+  /* Phosphor primary + brightness ladder */
+  --phosphor:    #5fff8e;
+  --phosphor-d:  rgba(95, 255, 142, 0.12);
+  --phosphor-hi: #95ffb6;
+  --phosphor-lo: #3acb6a;
+  --phosphor-xlo:#1f6f3a;
 
   /* Text */
-  --terminal:    #c8d0e8;
-  --ghost:       #6678a0;
+  --terminal:    #76ff90;
+  --ghost:       #4a6650;
+  --ghost-dim:   #2c3e30;
 
-  /* P&L tones */
-  --gain:        #5fff9f;
-  --loss:        #ff5f87;
-  --pending:     #ffd75f;
+  /* P&L tones — same hue, different brightness; gain/loss conveyed by
+     glyph (▲/▼) and brightness. NOT a different color. */
+  --gain:        var(--phosphor-hi);
+  --loss:        var(--phosphor-lo);
+  --pending:     var(--phosphor);
 
-  /* Stage tints (deep backgrounds for stage pills) */
-  --stage-bt:        #1a2348;
-  --stage-paper:     #1a3548;
-  --stage-livesim:   #2a234a;
-  --stage-pending:   #4a3a14;
-  --stage-livereal:  #1a4a3a;
-  --stage-paused:    #2a1a3a;
-  --stage-killed:    #3a1a2a;
+  /* Stage tints — eliminated. Stage pills are bracketed text, no fill.
+     These tokens still exist so any straggling reference still resolves
+     to a near-panel surface (no visible chip). */
+  --stage-bt:        var(--panel);
+  --stage-paper:     var(--panel);
+  --stage-livesim:   var(--panel);
+  --stage-pending:   var(--panel);
+  --stage-livereal:  var(--panel);
+  --stage-paused:    var(--panel);
+  --stage-killed:    var(--panel);
 
-  /* Legacy aliases — keep so tests/code that reference --amber, --phosphor
-     continue to render meaningfully. Point them at the new accent. */
-  --amber:       var(--cyan);
-  --amber-dim:   var(--cyan-dim);
-  --amber-glow:  var(--cyan-glow);
-  --phosphor:    var(--cyan);
-  --phosphor-d:  var(--cyan-glow);
+  /* Backwards-compat aliases (templates / older CSS still reference these
+     names). All point at phosphor brightness steps. */
+  --cyan:        var(--phosphor);
+  --cyan-dim:    var(--phosphor-lo);
+  --cyan-glow:   var(--phosphor-d);
+  --magenta:     var(--phosphor-lo);
+  --magenta-dim: var(--phosphor-xlo);
+  --lemon:       var(--phosphor);
+  --violet:      var(--phosphor-lo);
+  --amber:       var(--phosphor);
+  --amber-dim:   var(--phosphor-lo);
+  --amber-glow:  var(--phosphor-d);
 
   /* Type + tracking */
   --font-mono:    'JetBrains Mono', ui-monospace, monospace;

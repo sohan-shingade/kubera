@@ -3,6 +3,12 @@
 {% block content %}
 {% import 'macros.html' as m %}
 
+{% call m.panel('DATA SOURCES') %}
+  <div hx-get="/partials/price_sources" hx-trigger="load, every 10s" hx-swap="innerHTML">
+    <div class="muted">loading…</div>
+  </div>
+{% endcall %}
+
 {% call m.panel('AGENTS') %}
   <table class="table agents-table">
     {{ m.table_header(['','agent','role','budget','quota','submitted','reviewed','rejected','24h']) }}

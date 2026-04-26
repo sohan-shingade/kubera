@@ -146,6 +146,39 @@
 </section>
 {% endif %}
 
+{% if replay %}
+<section>
+  <div class="label">REPLAY · FROM FLINT EVENT LOG</div>
+  {% if replay.unreachable %}
+    <p class="muted drawer__meta">flint replay endpoint unreachable</p>
+  {% else %}
+    <div class="drawer__stats">
+      {{ m.stat('events', replay.summary.event_count or 0) }}
+      {{ m.stat('latest seq', replay.summary.latest_seq if replay.summary.latest_seq is not none else '—') }}
+      {{ m.stat('snapshots', replay.summary.snapshot_count or 0) }}
+    </div>
+    {% if replay.events %}
+      <p class="muted drawer__meta" style="margin-top:8px">tail · {{ s.venue_paper_id }}</p>
+      <table class="table table--compact">
+        {{ m.table_header(['seq','kind','payload']) }}
+        <tbody>
+        {% for ev in replay.events %}
+          <tr>
+            <td class="num">{{ ev.seq }}</td>
+            <td>{{ ev.kind }}</td>
+            <td class="muted">{{ ev.payload | tojson if ev.payload else '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if replay.has_more %}<p class="muted drawer__meta">… more in flint /replay/{{ s.venue_paper_id }}</p>{% endif %}
+    {% else %}
+      <p class="muted drawer__meta">no events yet — strategy may not have ticked</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
 <section>
   <div class="label">TRANSITIONS</div>
   <table class="table">

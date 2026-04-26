@@ -1,12 +1,52 @@
 """htmx fragments — each returns a small HTML snippet, no layout chrome."""
 import sys
 import importlib
+import os
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
 from flask import Blueprint, render_template, abort, request
 
 importlib.import_module("orchestrator.ledger")
 L = sys.modules["orchestrator.ledger"]
 
+# Repo root, used by drawers to fall back to firm/signals/<id>/signal.json
+# when the payload column is empty (legacy/pre-2026-04-25 rows).
+FIRM_ROOT = Path(__file__).resolve().parent.parent.parent / "firm"
+
+# Flint API base — env-overridable for tests / non-default deployments.
+FLINT_BASE = os.environ.get("FLINT_BASE_URL", "http://127.0.0.1:8000")
+
 bp = Blueprint("partials", __name__)
+
+
+def _fetch_price_sources():
+    """Fetch /api/v1/system/price-sources from flint v1.4.1+. Returns the
+    parsed JSON dict or raises ConnectionError-flavored exception. The
+    partial route mocks this in tests."""
+    import json as _json
+    url = f"{FLINT_BASE}/api/v1/system/price-sources"
+    with urllib.request.urlopen(url, timeout=2) as r:
+        return _json.loads(r.read().decode())
+
+
+def _fetch_replay_summary(session_id: str):
+    """Fetch flint v1.4.0's replay summary for a session.
+    Returns {session_id, event_count, latest_seq, snapshot_count} or raises."""
+    import json as _json
+    url = f"{FLINT_BASE}/api/v1/replay/{session_id}/summary"
+    with urllib.request.urlopen(url, timeout=2) as r:
+        return _json.loads(r.read().decode())
+
+
+def _fetch_replay_events(session_id: str, limit: int = 10):
+    """Fetch the most recent N replay events for a session.
+    Returns {events: [...], has_more} or raises."""
+    import json as _json
+    url = f"{FLINT_BASE}/api/v1/replay/{session_id}/events?limit={int(limit)}"
+    with urllib.request.urlopen(url, timeout=2) as r:
+        return _json.loads(r.read().decode())
 
 
 def _pipeline_counts():
@@ -17,8 +57,14 @@ def _pipeline_counts():
 
 def _vitals():
     with L.ledger() as conn:
+        # Wrap started_at in datetime() so SQLite parses the ISO-T+Z
+        # timestamp into the same canonical form as `datetime('now',...)`
+        # (space-separated, no Z). Without this the comparison is
+        # lexical and every row stamped today (regardless of hour)
+        # passes >= because 'T' (84) > ' ' (32) at char 11.
         sess_hr = conn.execute(
-            "SELECT COUNT(*) c FROM sessions WHERE started_at >= datetime('now','-1 hour')"
+            "SELECT COUNT(*) c FROM sessions "
+            "WHERE datetime(started_at) >= datetime('now','-1 hour')"
         ).fetchone()["c"]
         paper_eq = conn.execute(
             "SELECT COALESCE(SUM(paper_pnl_usd),0) + COALESCE(SUM(initial_capital_usd),0) eq "
@@ -173,11 +219,26 @@ def strategy_drawer(strategy_id: str):
     # the post-wipe placeholder.
     strategy_py = _strategy_py_text(strategy_id)
     docstrings = _extract_strategy_docstrings(strategy_py)
+
+    # flint v1.4.0 replay surface: read the event log when this strategy is
+    # paper-trading. Degrades silently when flint is unreachable so the rest
+    # of the drawer keeps rendering.
+    replay = None
+    if venue:
+        try:
+            summary = _fetch_replay_summary(venue)
+            ev = _fetch_replay_events(venue, limit=10)
+            replay = {"summary": summary, "events": ev.get("events", []),
+                      "has_more": ev.get("has_more", False)}
+        except Exception:
+            replay = {"unreachable": True}
+
     return render_template("partials/strategy_drawer.html",
         s=s, transitions=transitions, equity=equity,
         trades=trades, metrics=metrics,
         sig=sig, sig_payload=sig_payload,
-        strategy_py=strategy_py, docstrings=docstrings)
+        strategy_py=strategy_py, docstrings=docstrings,
+        replay=replay)
 
 
 @bp.route("/partials/agent/<agent_id>")
@@ -214,14 +275,36 @@ def signal_drawer(signal_id: str):
             "SELECT strategy_id FROM strategies WHERE parent_signal_id=? LIMIT 1",
             (signal_id,)).fetchone()
     payload = _parse_signal_payload(s.get("payload"))
+    if not payload:
+        # Fall back to on-disk signal.json. submit_signal began writing the
+        # payload column on 2026-04-25; older rows + recovered rows are
+        # populated from disk only.
+        on_disk = FIRM_ROOT / "signals" / signal_id / "signal.json"
+        if on_disk.exists():
+            try:
+                import json as _json
+                payload = _json.loads(on_disk.read_text())
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:
+                payload = {}
     docstrings = {"module": "", "class": ""}
     strategy_py = ""
+    strategy = None
     if strat_row:
         strategy_py = _strategy_py_text(strat_row["strategy_id"])
         docstrings = _extract_strategy_docstrings(strategy_py)
+        with L.ledger() as conn2:
+            sr = conn2.execute(
+                "SELECT strategy_id, oos_sharpe, walk_forward_sharpe, paper_sharpe, "
+                "       paper_pnl_usd, paper_days_completed, correlation_to_book "
+                "FROM strategies WHERE strategy_id=?", (strat_row["strategy_id"],)
+            ).fetchone()
+            strategy = dict(sr) if sr else None
     return render_template("partials/signal_drawer.html",
         s=s, rejections=rejs, payload=payload,
-        docstrings=docstrings, strategy_py=strategy_py)
+        docstrings=docstrings, strategy_py=strategy_py,
+        strategy=strategy)
 
 
 @bp.route("/partials/home_signals")
@@ -290,13 +373,33 @@ def home_strategies():
         if stage:
             rows = [dict(r) for r in conn.execute(
                 "SELECT strategy_id, strategy_name, stage, oos_sharpe, paper_sharpe, "
-                "       paper_pnl_usd, paper_days_completed FROM strategies "
+                "       paper_pnl_usd, paper_days_completed, venue_paper_id FROM strategies "
                 "WHERE stage=? ORDER BY stage_entered_at DESC LIMIT 30", (stage,))]
         else:
             rows = [dict(r) for r in conn.execute(
                 "SELECT strategy_id, strategy_name, stage, oos_sharpe, paper_sharpe, "
-                "       paper_pnl_usd, paper_days_completed FROM strategies "
+                "       paper_pnl_usd, paper_days_completed, venue_paper_id FROM strategies "
                 "ORDER BY stage_entered_at DESC LIMIT 30")]
+
+    # Overlay live PnL/Sharpe/days from flint for any strategy with a paper
+    # session — the ledger columns lag (recovery doesn't backfill, ticks
+    # may not have run). Falls back to the ledger column when flint is
+    # unreachable or doesn't know the venue_paper_id.
+    try:
+        _, sessions = _flint_paper_state()
+        by_venue = {s.get("venue_paper_id"): s for s in sessions if s.get("venue_paper_id")}
+    except Exception:
+        by_venue = {}
+    for row in rows:
+        v = row.get("venue_paper_id")
+        if v and v in by_venue:
+            fs = by_venue[v]
+            row["paper_pnl_usd"] = fs.get("paper_pnl_usd")
+            if fs.get("paper_sharpe") is not None:
+                row["paper_sharpe"] = fs.get("paper_sharpe")
+            if fs.get("paper_days_completed") is not None:
+                row["paper_days_completed"] = fs.get("paper_days_completed")
+
     return render_template("partials/home_strategies.html",
                            strategies=rows, stage=stage, stages=_HOME_STAGES)
 
@@ -565,3 +668,47 @@ def running_sessions():
             "FROM sessions WHERE ended_at IS NULL "
             "ORDER BY started_at DESC")]
     return render_template("partials/palette_sessions.html", rows=rows)
+
+
+def _classify_source(s: dict) -> tuple[str, str]:
+    """(state, age_label) for a price source row. State maps to status_dot.
+
+    - active: succeeded recently (< 5 min)
+    - stale:  succeeded once but not in 5+ min
+    - error:  recent error and no recent success
+    - idle:   never tried (chain hasn't fallen through to it yet)
+    """
+    last = s.get("last_success_ts")
+    last_err = s.get("last_error")
+    err_count = s.get("error_count") or 0
+    now = time.time()
+    if last:
+        age_s = max(0, int(now - float(last)))
+        age_label = (f"{age_s}s ago" if age_s < 60
+                     else f"{age_s // 60}m ago")
+        return ("active" if age_s < 300 else "stale", age_label)
+    if last_err and err_count > 0:
+        return ("error", f"err: {str(last_err)[:30]}")
+    return ("idle", "—")
+
+
+@bp.route("/partials/price_sources")
+def price_sources():
+    """Render flint v1.4.1's PriceTicker chain health on the dashboard.
+    Each source gets a status dot + age-since-last-success. Degrades cleanly
+    when flint is unreachable (returns 200 with an offline indicator, not 500)."""
+    try:
+        payload = _fetch_price_sources()
+        sources = payload.get("sources", [])
+        markets = payload.get("tracked_markets", [])
+        running = payload.get("running", False)
+        rows = [{**s, "_state": st, "_age": age}
+                for s in sources
+                for (st, age) in [_classify_source(s)]]
+        return render_template("partials/price_sources.html",
+                               rows=rows, markets=markets, running=running,
+                               offline=False)
+    except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
+        return render_template("partials/price_sources.html",
+                               rows=[], markets=[], running=False,
+                               offline=True, error=str(e)[:80])

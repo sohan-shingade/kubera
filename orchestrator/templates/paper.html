@@ -3,14 +3,26 @@
 {% block content %}
 {% import 'macros.html' as m %}
 
+<!-- flint v1.4.0 WebSocket subscription. paper-ws.js reads data-ws-targets,
+     opens one /ws/paper/<id> per session, and dispatches the
+     custom 'flint-ws-poke' event to refresh the polled htmx panels. -->
+<div id="paper-ws"
+     data-ws-targets='{{ (ws_targets or []) | tojson }}'
+     data-flint-base="{{ flint_base or 'http://127.0.0.1:8000' }}">
+  <span id="paper-ws-status" data-state="connecting" class="ws-status">○ ws connecting</span>
+</div>
+<script src="/static/js/paper-ws.js" type="module" defer></script>
+
 {% call m.panel('PAPER PORTFOLIO', heavy=True) %}
-  <div id="paper-port" hx-get="/partials/paper_portfolio" hx-trigger="every 10s">
+  <div id="paper-port" hx-get="/partials/paper_portfolio"
+       hx-trigger="every 10s, flint-ws-poke from:body">
     {% include 'partials/paper_portfolio.html' %}
   </div>
 {% endcall %}
 
 {% call m.panel('PAPER STRATEGIES') %}
-  <div id="paper-strats" hx-get="/partials/paper_strategies" hx-trigger="every 10s">
+  <div id="paper-strats" hx-get="/partials/paper_strategies"
+       hx-trigger="every 10s, flint-ws-poke from:body">
     {% include 'partials/paper_strategies.html' %}
   </div>
 {% endcall %}

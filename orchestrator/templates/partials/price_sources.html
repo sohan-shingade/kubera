@@ -1,0 +1,24 @@
+{% import 'macros.html' as m %}
+{% if offline %}
+  <div class="price-sources price-sources--offline">
+    <span class="label">DATA SOURCES</span>
+    <span class="muted">flint unreachable — {{ error or 'connection refused' }}</span>
+  </div>
+{% else %}
+  <div class="price-sources">
+    <div class="price-sources__chain">
+      {% for r in rows %}
+        <span class="price-sources__src" data-state="{{ r._state }}">
+          {{ m.status_dot(r._state) }}
+          <span class="price-sources__name">{{ r.name }}</span>
+          <span class="muted price-sources__age">{{ r._age }}</span>
+        </span>
+        {% if not loop.last %}<span class="price-sources__arrow">→</span>{% endif %}
+      {% endfor %}
+    </div>
+    <div class="muted price-sources__markets">
+      tracking {{ markets|join(' · ') }}
+      {% if not running %}<span class="price-sources__halt">· ticker halted</span>{% endif %}
+    </div>
+  </div>
+{% endif %}

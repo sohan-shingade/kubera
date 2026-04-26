@@ -47,12 +47,25 @@
 <section>
   <div class="label">SIGNAL · CONSTRUCTION</div>
   {% set sc = payload.signal_construction %}
-  {% if sc.signal_logic %}<p class="drawer__prose">{{ sc.signal_logic }}</p>{% endif %}
+  {# Producer schema (smoke_test signal shape): formula / lookback_window
+     / rebalance_frequency / signal_direction / transformations[].
+     Older 'signal_logic' / 'trigger_conditions' fields kept as a fallback
+     so legacy submissions still render. #}
+  {% if sc.formula %}<p class="drawer__prose">{{ sc.formula }}</p>
+  {% elif sc.signal_logic %}<p class="drawer__prose">{{ sc.signal_logic }}</p>{% endif %}
+  <p class="muted drawer__meta">
+    {% if sc.lookback_window %}lookback: {{ sc.lookback_window }}{% endif %}
+    {% if sc.rebalance_frequency %} · rebalance: {{ sc.rebalance_frequency }}{% endif %}
+    {% if sc.signal_direction %} · direction: {{ sc.signal_direction }}{% endif %}
+    {% if sc.holding_period_hours %} · hold: {{ sc.holding_period_hours }}h{% endif %}
+  </p>
   {% if sc.trigger_conditions %}
     <div class="label" style="margin-top:6px">TRIGGER</div>
     <p class="drawer__prose">{{ sc.trigger_conditions }}</p>
   {% endif %}
-  {% if sc.holding_period_hours %}<p class="muted drawer__meta">holding period: {{ sc.holding_period_hours }}h</p>{% endif %}
+  {% if sc.transformations %}
+    <p class="muted drawer__meta">transformations: {{ sc.transformations|join(' · ') }}</p>
+  {% endif %}
 </section>
 {% endif %}
 
@@ -60,15 +73,45 @@
 <section>
   <div class="label">PRELIMINARY STATS</div>
   {% set ps = payload.preliminary_stats %}
-  <div class="drawer__stats">
-    {% if ps.oos_sharpe is defined %}{{ m.stat('OOS Sharpe', '%.2f' % ps.oos_sharpe) }}{% endif %}
-    {% if ps.sample_size is defined %}{{ m.stat('Sample N', ps.sample_size) }}{% endif %}
+  {# Producer schema: in_sample_sharpe / out_of_sample_sharpe / observations
+     / max_drawdown_pct / turnover_annualized / sample_period{start,end}.
+     Older oos_sharpe / sample_size kept as fallback. #}
+  <div class="drawer__stats" style="grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));">
+    {% if ps.in_sample_sharpe is defined %}{{ m.stat('IS Sharpe', '%.2f' % ps.in_sample_sharpe) }}{% endif %}
+    {% if ps.out_of_sample_sharpe is defined %}{{ m.stat('OOS Sharpe', '%.2f' % ps.out_of_sample_sharpe) }}
+    {% elif ps.oos_sharpe is defined %}{{ m.stat('OOS Sharpe', '%.2f' % ps.oos_sharpe) }}{% endif %}
+    {% if ps.turnover_annualized is defined %}{{ m.stat('Turnover/yr', '%.1f' % ps.turnover_annualized) }}{% endif %}
+    {% if ps.max_drawdown_pct is defined %}{{ m.stat('MaxDD %', '%.2f' % ps.max_drawdown_pct) }}{% endif %}
+    {% if ps.observations is defined %}{{ m.stat('Observations', '{:,}'.format(ps.observations)) }}
+    {% elif ps.sample_size is defined %}{{ m.stat('Sample N', ps.sample_size) }}{% endif %}
   </div>
-  {% if ps.oos_window %}<p class="muted drawer__meta">oos window: {{ ps.oos_window.start }} → {{ ps.oos_window.end }}</p>{% endif %}
+  {% if ps.sample_period %}<p class="muted drawer__meta">sample: {{ ps.sample_period.start }} → {{ ps.sample_period.end }}</p>
+  {% elif ps.oos_window %}<p class="muted drawer__meta">oos window: {{ ps.oos_window.start }} → {{ ps.oos_window.end }}</p>{% endif %}
+  {% if ps.regime_stability_notes %}
+    <div class="label" style="margin-top:6px">REGIME NOTES</div>
+    <p class="drawer__prose">{{ ps.regime_stability_notes }}</p>
+  {% endif %}
   {% if ps.key_assumptions %}
     <div class="label" style="margin-top:6px">KEY ASSUMPTIONS</div>
     <ul class="drawer__list">{% for a in ps.key_assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
   {% endif %}
+</section>
+{% endif %}
+
+{# When a strategy was spawned from this signal, surface the post-tech
+   backtest metrics — these are the numbers reviewer actually evaluates,
+   distinct from the researcher's preliminary stats above. #}
+{% if strategy %}
+<section>
+  <div class="label">STRATEGY METRICS · {{ strategy.strategy_id }}</div>
+  <div class="drawer__stats" style="grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));">
+    {% if strategy.oos_sharpe is not none %}{{ m.stat('OOS Sharpe', '%.2f' % strategy.oos_sharpe) }}{% endif %}
+    {% if strategy.walk_forward_sharpe is not none %}{{ m.stat('WF Sharpe', '%.2f' % strategy.walk_forward_sharpe) }}{% endif %}
+    {% if strategy.paper_sharpe is not none %}{{ m.stat('Paper Sharpe', '%.2f' % strategy.paper_sharpe) }}{% endif %}
+    {% if strategy.paper_pnl_usd is not none %}{{ m.stat('Paper PnL', '%+.0f' % strategy.paper_pnl_usd, tone='gain' if strategy.paper_pnl_usd > 0 else ('loss' if strategy.paper_pnl_usd < 0 else 'neutral')) }}{% endif %}
+    {% if strategy.paper_days_completed is not none %}{{ m.stat('Days', strategy.paper_days_completed) }}{% endif %}
+    {% if strategy.correlation_to_book is not none %}{{ m.stat('Corr→Book', '%.2f' % strategy.correlation_to_book) }}{% endif %}
+  </div>
 </section>
 {% endif %}
 
