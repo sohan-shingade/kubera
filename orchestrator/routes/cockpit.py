@@ -86,3 +86,57 @@ def derive_cycle_state(ledger_path: str) -> str:
         return "IDLE"
     finally:
         con.close()
+
+
+# USD per token. Order-of-magnitude estimate (Sonnet 4.5 input/output
+# blended). Tune in this single constant — every ratio downstream uses it.
+TOKEN_COST_USD = 0.000003
+
+
+def token_cost_summary(ledger_path: str) -> dict:
+    """{today,week,inception}_{tokens,cost_usd} + per-accepted-signal +
+    per-promoted-strat USD ratios."""
+    con = sqlite3.connect(ledger_path)
+    try:
+        def sum_tokens(window_hours: int | None) -> int:
+            if window_hours is None:
+                row = con.execute(
+                    "SELECT COALESCE(SUM(tokens_used),0) FROM sessions"
+                ).fetchone()
+            else:
+                row = con.execute(
+                    "SELECT COALESCE(SUM(tokens_used),0) FROM sessions "
+                    "WHERE datetime(started_at) >= datetime('now', ?)",
+                    (f"-{window_hours} hour",),
+                ).fetchone()
+            return int(row[0] or 0)
+
+        today = sum_tokens(24)
+        week = sum_tokens(24 * 7)
+        inception = sum_tokens(None)
+        n_approved = con.execute(
+            "SELECT COUNT(*) FROM signals WHERE status='approved'"
+        ).fetchone()[0]
+        n_promoted = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage IN "
+            "('paper_trading','live_simulated','live_pending_signoff','live_real')"
+        ).fetchone()[0]
+
+        def usd(t: int) -> float:
+            return round(t * TOKEN_COST_USD, 2)
+
+        per_acc = round((inception * TOKEN_COST_USD) / n_approved, 2) if n_approved else None
+        per_prm = round((inception * TOKEN_COST_USD) / n_promoted, 2) if n_promoted else None
+
+        return {
+            "today_tokens": today,
+            "today_cost_usd": usd(today),
+            "week_tokens": week,
+            "week_cost_usd": usd(week),
+            "inception_tokens": inception,
+            "inception_cost_usd": usd(inception),
+            "per_accepted_signal_usd": per_acc,
+            "per_promoted_strat_usd": per_prm,
+        }
+    finally:
+        con.close()
