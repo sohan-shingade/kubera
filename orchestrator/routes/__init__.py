@@ -11,6 +11,8 @@ def register_blueprints(app: Flask) -> None:
     app.register_blueprint(stream.bp)
     app.register_blueprint(home.bp)
     app.register_blueprint(partials.bp)
+    from orchestrator.routes import cockpit
+    app.register_blueprint(cockpit.bp)
     app.register_blueprint(paper.bp)
     app.register_blueprint(live.bp)
     app.register_blueprint(agents.bp)
