@@ -2,7 +2,7 @@
 {% call m.panel('NOW PLAYING') %}
 {% if in_flight and row %}
   <p class="cockpit-now__head">
-    <span class="status-dot" data-state="active"></span>
+    {{ m.status_dot('active') }}
     {{ row.agent_id }} · sid {{ row.sid }} · {{ row.role }}
   </p>
   <p class="muted cockpit-now__elapsed"

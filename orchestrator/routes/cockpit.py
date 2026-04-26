@@ -305,7 +305,7 @@ def _now_playing_context(ledger_path):
 
 
 def _agents_live_context(ledger_path):
-    """List of {agent_id, role, state, time_in_state} — one per agent."""
+    """List of {agent_id, role, state} — one per agent."""
     con = sqlite3.connect(ledger_path)
     try:
         agents = con.execute(
