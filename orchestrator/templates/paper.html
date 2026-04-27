@@ -40,13 +40,23 @@
   <script>
     (function() {
       var pts = {{ pnl_series | tojson }};
+      // Format unix-epoch ts as "MM-DD HH:mm" UTC. Subsample tick labels
+      // so the axis isn't a wall of text on dense series.
+      function fmtTs(t) {
+        var d = new Date(t * 1000);
+        var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+        return pad(d.getUTCMonth()+1) + '-' + pad(d.getUTCDate()) +
+               ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
+      }
       new Chart(document.getElementById('paper-pnl-chart'), {
         type: 'line',
-        data: { labels: pts.map(function(p) { return p.t; }),
+        data: { labels: pts.map(function(p) { return fmtTs(p.t); }),
                 datasets: [{ data: pts.map(function(p) { return p.pnl; }),
                              borderColor: '#e8a849', borderWidth: 1, fill: false, pointRadius: 0 }]},
         options: { plugins: { legend: { display: false }},
-                   scales: { x: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { display: false }},
+                   scales: { x: { ticks: { color: '#78788a', font: { size: 10 },
+                                           maxTicksLimit: 8, autoSkip: true,
+                                           maxRotation: 0 }, grid: { display: false }},
                               y: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { color: '#1f1f1f' }}}}
       });
     })();

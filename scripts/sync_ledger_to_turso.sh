@@ -71,6 +71,10 @@ current = {r[0] for r in con.execute(
 all_paper = {r[0] for r in dconn.execute(
     "SELECT session_id FROM paper_sessions WHERE status IN ('live','risk_stopped')"
 ).fetchall()}
+# Both current AND prior risk_stopped sessions contribute to lifetime
+# PnL. We compute per-session PnL (equity - initial_capital) so each
+# session contributes 0 at start and accumulates from there — no
+# double-counting of capital.
 allowed = current | all_paper
 if not allowed:
     print("[sync] no current sessions; snapshot empty")
@@ -105,18 +109,32 @@ if len(ts_sorted) > 600:
     ts_sorted = ts_sorted[::step]
 
 cursors = {sid: 0 for sid in hist}
-last_eq = {sid: 0.0 for sid in hist}
+# Per-session PnL = equity - initial_capital. Subtract the initial up
+# front so each session's contribution starts at 0 and the aggregate is
+# total firm PnL (no zero-padding cliff, no double-counted baseline
+# across restarts).
+dconn2 = duckdb.connect(SNAP)
+init_caps = dict(dconn2.execute(
+    "SELECT session_id, initial_capital FROM paper_sessions"
+).fetchall())
+dconn2.close()
+last_pnl = {sid: 0.0 for sid in hist}  # PnL starts at 0
 out = []
 from datetime import datetime, timezone
 now_iso = datetime.now(timezone.utc).isoformat()
+INITIAL_BASELINE = sum(float(init_caps.get(sid, 10000.0) or 10000.0) for sid in hist)
 for ts in ts_sorted:
-    total = 0.0
+    total_pnl = 0.0
     for sid, h in hist.items():
+        cap = float(init_caps.get(sid, 10000.0) or 10000.0)
         while cursors[sid] < len(h) and h[cursors[sid]][0] <= ts:
-            last_eq[sid] = h[cursors[sid]][1]
+            last_pnl[sid] = h[cursors[sid]][1] - cap
             cursors[sid] += 1
-        total += last_eq[sid]
-    out.append((ts, total, now_iso))
+        total_pnl += last_pnl[sid]
+    # Store cumulative equity (= INITIAL_BASELINE + PnL) so existing
+    # consumers (_pnl_series subtracts series[0] equity) still produce
+    # a clean PnL line.
+    out.append((ts, INITIAL_BASELINE + total_pnl, now_iso))
 
 con.executemany(
     "INSERT INTO paper_equity_snapshots (ts, equity, refreshed_at) VALUES (?,?,?)",
