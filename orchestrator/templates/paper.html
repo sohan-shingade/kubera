@@ -3,6 +3,11 @@
 {% block content %}
 {% import 'macros.html' as m %}
 
+{# Public read-only mirror: don't render the Flint WebSocket bootstrap.
+   Browsers (Brave/Chrome on Sequoia+) prompt for "Local Network Access"
+   when a public origin opens ws://127.0.0.1:8000/... — useless on the
+   cloud and noisy. Local dev still wires the live ticker normally. #}
+{% if not read_only %}
 <!-- flint v1.4.0 WebSocket subscription. paper-ws.js reads data-ws-targets,
      opens one /ws/paper/<id> per session, and dispatches the
      custom 'flint-ws-poke' event to refresh the polled htmx panels. -->
@@ -12,6 +17,7 @@
   <span id="paper-ws-status" data-state="connecting" class="ws-status">○ ws connecting</span>
 </div>
 <script src="/static/js/paper-ws.js" type="module" defer></script>
+{% endif %}
 
 {% call m.panel('PAPER PORTFOLIO', heavy=True) %}
   <div id="paper-port" hx-get="/partials/paper_portfolio"
