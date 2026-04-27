@@ -645,9 +645,15 @@ def real_run_tech(
                     f"min_oos_sharpe={min_oos_for_paper:.2f}. Filed at stage=backtested "
                     f"with venue_paper_id=NULL. Retune promotion_rules.bt_to_paper to change.")
             else:
+                # max_position_size raised 0.95 → 1.00 (2026-04-27): single-
+                # strategy paper books have no diversification benefit, and
+                # capping below strategy intent strangled three sessions on
+                # first entry (BtcMondayWeekstartLong / WeeklyReversal /
+                # SolBtcRegimeLong all use size_frac≈0.90-0.95). Drawdown
+                # protection is kill_switch_pct=0.15.
                 paper_config = {
                     "initial_capital": 10_000.0,
-                    "max_position_size": 0.95,
+                    "max_position_size": 1.00,
                     "venues": ["drift"],
                     "kill_switch_pct": 0.15,
                     "market": flint_bridge._parse_market_from_universe(signal["universe"]["specification"]),
