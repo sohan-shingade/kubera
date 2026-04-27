@@ -21,8 +21,35 @@ def _turso_enabled() -> bool:
 
 
 def connect(path: Any):
-    """Drop-in replacement for sqlite3.connect(path)."""
+    """Drop-in replacement for sqlite3.connect(path).
+
+    On Turso, every libSQL call is an HTTP round trip (~100-300ms cold).
+    A single page render can fire 30+ queries across cockpit zones, which
+    accumulated into multi-second home loads. We reuse one libSQL client
+    per Flask request via flask.g, so the HTTP session stays warm and
+    only the first query pays the connection cost.
+
+    Outside a Flask request (CLI, scheduler, tests) we always make a
+    fresh connection.
+    """
     if _turso_enabled():
+        try:
+            from flask import g, has_request_context  # type: ignore[import-not-found]
+            if has_request_context():
+                cached = getattr(g, "_kubera_libsql_conn", None)
+                if cached is not None:
+                    return cached
+                conn = _LibSqlConnection()
+                # Mark as pooled — close() becomes a no-op so callers'
+                # `finally: conn.close()` doesn't tear down the shared
+                # connection mid-request. Real teardown happens at
+                # request end via teardown_appcontext (registered in
+                # dashboard.create_app).
+                conn._pooled = True  # type: ignore[attr-defined]
+                g._kubera_libsql_conn = conn
+                return conn
+        except Exception:
+            pass
         return _LibSqlConnection()
     return sqlite3.connect(path)
 
@@ -75,6 +102,17 @@ class _LibSqlConnection:
         pass
 
     def close(self) -> None:
+        # When pooled per-request (see connect()), close is a no-op so the
+        # shared connection survives across `with L.ledger()` blocks.
+        # Real teardown lives in dashboard.create_app's teardown hook.
+        if getattr(self, "_pooled", False):
+            return
+        try:
+            self._client.close()
+        except Exception:
+            pass
+
+    def _force_close(self) -> None:
         try:
             self._client.close()
         except Exception:

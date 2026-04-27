@@ -9,12 +9,25 @@
   {{ m.stage_pill(s.stage) }}
 </section>
 
+{# Pre-paper strats (stage=backtested) have paper_pnl_usd=0 and
+   paper_days_completed=0 by definition — show OOS backtest stats from
+   on-disk artifacts instead. Once promoted to paper_trading and beyond,
+   the paper numbers take over. #}
+{% set is_pre_paper = s.stage == 'backtested' %}
+{% set pnl_label = 'OOS PnL' if is_pre_paper else 'Paper PnL' %}
+{% set days_label = 'OOS days' if is_pre_paper else 'paper days' %}
+{% set pnl_val = oos_stats.pnl_usd if is_pre_paper else s.paper_pnl_usd %}
+{% set days_val = oos_stats.days if is_pre_paper else s.paper_days_completed %}
 <section class="drawer__stats">
   {{ m.stat('OOS', '%.2f' % s.oos_sharpe if s.oos_sharpe is not none else '—') }}
   {{ m.stat('WF',  '%.2f' % s.walk_forward_sharpe if s.walk_forward_sharpe is not none else '—') }}
-  {{ m.stat('PnL', '%+.0f' % s.paper_pnl_usd if s.paper_pnl_usd is not none else '—',
-           tone='gain' if (s.paper_pnl_usd or 0) > 0 else ('loss' if (s.paper_pnl_usd or 0) < 0 else 'neutral')) }}
-  {{ m.stat('days', s.paper_days_completed or 0) }}
+  {{ m.stat(pnl_label,
+           '{:+,.0f}'.format(pnl_val) if pnl_val is not none else '—',
+           tone='gain' if (pnl_val or 0) > 0 else ('loss' if (pnl_val or 0) < 0 else 'neutral')) }}
+  {{ m.stat(days_label, days_val if days_val is not none else '—') }}
+  {% if is_pre_paper and oos_stats.trades is not none %}
+    {{ m.stat('OOS trades', oos_stats.trades) }}
+  {% endif %}
 </section>
 
 {% if sig_payload.get('universe') %}

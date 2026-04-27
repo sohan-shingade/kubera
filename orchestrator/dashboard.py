@@ -79,6 +79,18 @@ def create_app(*, testing: bool = False) -> Flask:
         # Templates can read `read_only` to hide action buttons.
         return {"read_only": read_only}
 
+    @app.teardown_appcontext
+    def _close_pooled_libsql(_exc):
+        # End-of-request: drop the pooled libSQL HTTP client so we don't
+        # leak. Per-request pooling lives in orchestrator.db.connect().
+        try:
+            from flask import g
+            conn = getattr(g, "_kubera_libsql_conn", None)
+            if conn is not None and hasattr(conn, "_force_close"):
+                conn._force_close()
+        except Exception:
+            pass
+
     register_blueprints(app)
     _register_events_log_subscriber()
     return app

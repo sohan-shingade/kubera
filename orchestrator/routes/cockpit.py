@@ -161,25 +161,29 @@ def _hero_context(ledger_path):
     paper_equity = float(portfolio.get("equity", 0.0))
     paper_pnl_pct = float(portfolio.get("pnl_pct", 0.0))
 
+    # Collapse 5 sequential counts into 2 queries (signals 24h + strategies
+    # GROUP BY stage with live_real equity sum). On Turso each saved query
+    # is ~100-300ms HTTP round-trip.
     con = db.connect(ledger_path)
     try:
         n_signals_24h = con.execute(
             "SELECT COUNT(*) FROM signals "
             "WHERE datetime(created_at) >= datetime('now','-24 hour')"
         ).fetchone()[0]
-        n_strategies = con.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
-        n_pending = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage='live_pending_signoff'"
-        ).fetchone()[0]
-        n_live_real = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage='live_real'"
-        ).fetchone()[0]
-        live_equity = con.execute(
-            "SELECT COALESCE(SUM(live_capital_usd),0) + COALESCE(SUM(live_pnl_usd),0) "
-            "FROM strategies WHERE stage='live_real'"
-        ).fetchone()[0] or 0.0
+        rows = con.execute(
+            "SELECT stage, COUNT(*) AS n, "
+            "       COALESCE(SUM(live_capital_usd),0) AS cap, "
+            "       COALESCE(SUM(live_pnl_usd),0)     AS pnl "
+            "FROM strategies GROUP BY stage"
+        ).fetchall()
     finally:
         con.close()
+    by_stage = {r[0]: r for r in rows}
+    n_strategies = sum(r[1] for r in rows)
+    n_pending    = (by_stage.get("live_pending_signoff") or (None, 0, 0, 0))[1]
+    lr           = by_stage.get("live_real") or (None, 0, 0, 0)
+    n_live_real  = lr[1]
+    live_equity  = float((lr[2] or 0) + (lr[3] or 0))
 
     cost = token_cost_summary(ledger_path)
     cycle = derive_cycle_state(ledger_path)
@@ -231,47 +235,36 @@ def hero_partial():
 
 def pipeline_counts_full(ledger_path) -> dict:
     """Cumulative counts: each stage = total entities that EVER reached
-    this stage (still here OR moved past it). Reads left→right as a
-    funnel narrowing — matches the funnel summary directly below.
-    Excludes rejected/archived dropouts."""
+    this stage. Single 2-query implementation (signals counts + strategies
+    counts) using GROUP BY rather than 8 sequential COUNT(*)s — matters on
+    Turso where every query is an HTTP round-trip."""
     con = db.connect(ledger_path)
     try:
-        sig_total = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
-        sig_passed_qsd = con.execute(
-            "SELECT COUNT(*) FROM signals WHERE status IN "
-            "('approved','in_implementation','live','archived')"
-        ).fetchone()[0]
-        # under_review = ever entered review (anything not still 'submitted')
-        sig_reviewed = con.execute(
-            "SELECT COUNT(*) FROM signals WHERE status != 'submitted'"
-        ).fetchone()[0]
-        n_strats = con.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
-        n_paper = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage IN "
-            "('paper_trading','live_simulated','live_pending_signoff','live_real')"
-        ).fetchone()[0]
-        n_livesim = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage IN "
-            "('live_simulated','live_pending_signoff','live_real')"
-        ).fetchone()[0]
-        n_pending = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage IN "
-            "('live_pending_signoff','live_real')"
-        ).fetchone()[0]
-        n_real = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage='live_real'"
-        ).fetchone()[0]
+        sig_by_status = dict(con.execute(
+            "SELECT status, COUNT(*) FROM signals GROUP BY status"
+        ).fetchall())
+        strat_by_stage = dict(con.execute(
+            "SELECT stage, COUNT(*) FROM strategies GROUP BY stage"
+        ).fetchall())
     finally:
         con.close()
+    sig_total = sum(sig_by_status.values())
+    sig_passed_qsd = sum(sig_by_status.get(s, 0) for s in
+                         ("approved", "in_implementation", "live", "archived"))
+    sig_reviewed = sig_total - sig_by_status.get("submitted", 0)
+    n_strats = sum(strat_by_stage.values())
+    paper_stages   = ("paper_trading", "live_simulated", "live_pending_signoff", "live_real")
+    livesim_stages = ("live_simulated", "live_pending_signoff", "live_real")
+    pending_stages = ("live_pending_signoff", "live_real")
     return {
         "submit":               sig_total,
         "review":               sig_reviewed,
         "approved":             sig_passed_qsd,
         "backtested":           n_strats,
-        "paper_trading":        n_paper,
-        "live_simulated":       n_livesim,
-        "live_pending_signoff": n_pending,
-        "live_real":            n_real,
+        "paper_trading":        sum(strat_by_stage.get(s, 0) for s in paper_stages),
+        "live_simulated":       sum(strat_by_stage.get(s, 0) for s in livesim_stages),
+        "live_pending_signoff": sum(strat_by_stage.get(s, 0) for s in pending_stages),
+        "live_real":            strat_by_stage.get("live_real", 0),
     }
 
 
@@ -294,36 +287,25 @@ def _last_transition(ledger_path):
 def _funnel_conversions(ledger_path) -> dict:
     """Cumulative + step-by-step conversion rates for the firm's funnel.
 
-    Quant first-time viewer reads this and immediately grasps where the
-    pipeline narrows. e.g. "27 submitted → 12 approved (44%) → 12
-    backtested (100%) → 9 paper (75%) → 0 livesim (0%)".
+    Reuses pipeline_counts_full's two GROUP BY queries to avoid a second
+    set of 6 sequential count queries (~6×HTTP round-trip on Turso).
     """
-    import sqlite3
+    counts = pipeline_counts_full(ledger_path)
+    sig_total = counts["submit"]
+    sig_passed = counts["approved"]
+    n_strats = counts["backtested"]
+    n_paper = counts["paper_trading"]
+    n_livesim = counts["live_simulated"]
+    n_real = counts["live_real"]
+    # sig_rejected is not exposed by pipeline_counts_full; one extra query.
     con = db.connect(ledger_path)
     try:
-        sig_total = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
         sig_rejected = con.execute(
             "SELECT COUNT(*) FROM signals WHERE status='rejected'"
         ).fetchone()[0]
-        # Approved-or-past (anything that cleared QSD).
-        sig_passed = con.execute(
-            "SELECT COUNT(*) FROM signals WHERE status IN "
-            "('approved','in_implementation','live','archived')"
-        ).fetchone()[0]
-        n_strats = con.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
-        n_paper = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage IN "
-            "('paper_trading','live_simulated','live_pending_signoff','live_real')"
-        ).fetchone()[0]
-        n_livesim = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage IN "
-            "('live_simulated','live_pending_signoff','live_real')"
-        ).fetchone()[0]
-        n_real = con.execute(
-            "SELECT COUNT(*) FROM strategies WHERE stage='live_real'"
-        ).fetchone()[0]
     finally:
         con.close()
+
     def pct(num, denom):
         return round(100.0 * num / denom, 1) if denom else None
     return {

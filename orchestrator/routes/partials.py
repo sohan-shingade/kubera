@@ -189,6 +189,63 @@ def _extract_strategy_docstrings(source: str) -> dict:
     return out
 
 
+def _load_latest_backtest_raw(strategy_id: str):
+    """Read the most recent raw backtest JSON from disk.
+
+    Layout: firm/strategies/<id>/{raw_rerun,raw}/backtest_raw_*.json. Used
+    by the strategy drawer to surface OOS PnL / trade count / OOS span for
+    `backtested`-stage strats that never reached paper. Returns None when
+    no artifact exists (recovered or not-yet-bridged strats).
+    """
+    import json as _json
+    from pathlib import Path as _Path
+    base = _Path(FIRM_ROOT) / "strategies" / strategy_id
+    candidates: list[_Path] = []
+    for sub in ("raw_rerun", "raw"):
+        d = base / sub
+        if d.exists():
+            candidates.extend(d.glob("backtest_raw_*.json"))
+    if not candidates:
+        return None
+    # Newest mtime wins.
+    latest = max(candidates, key=lambda p: p.stat().st_mtime)
+    try:
+        return _json.loads(latest.read_text())
+    except Exception:
+        return None
+
+
+def _load_strategy_meta(strategy_id: str):
+    """Read firm/strategies/<id>/strategy.json — has OOS period + WF folds."""
+    import json as _json
+    from pathlib import Path as _Path
+    p = _Path(FIRM_ROOT) / "strategies" / strategy_id / "strategy.json"
+    if not p.exists():
+        return None
+    try:
+        return _json.loads(p.read_text())
+    except Exception:
+        return None
+
+
+def _oos_days(meta):
+    """Days between strategy.json's backtest.oos_period.start and end."""
+    if not meta:
+        return None
+    bt = meta.get("backtest") or {}
+    period = bt.get("oos_period") or {}
+    start, end = period.get("start"), period.get("end")
+    if not start or not end:
+        return None
+    try:
+        from datetime import date
+        d0 = date.fromisoformat(start)
+        d1 = date.fromisoformat(end)
+        return (d1 - d0).days
+    except Exception:
+        return None
+
+
 @bp.route("/partials/strategy/<strategy_id>")
 def strategy_drawer(strategy_id: str):
     with L.ledger() as conn:
@@ -214,6 +271,29 @@ def strategy_drawer(strategy_id: str):
     trades = _flint_trades(venue)
     metrics = _compute_paper_metrics(equity_curve, trades)
     equity = [{"t": pt.get("ts"), "equity": pt.get("equity")} for pt in equity_curve]
+
+    # OOS-stage stats from disk artifacts. For strategies that haven't yet
+    # reached paper, paper_pnl_usd / paper_days_completed are 0 and the
+    # drawer would read as "no data" even though the backtest produced
+    # real numbers. Pull total_pnl + trades_count from raw_*/backtest_raw_*.json
+    # and oos_period from strategy.json so the drawer shows OOS PNL / OOS DAYS
+    # instead. Existence is best-effort — recovered or not-yet-bridged
+    # strats render '—' as before.
+    # Prefer the ledger columns (synced to Turso for cloud reads); fall
+    # back to disk artifacts on the laptop if columns are NULL (e.g. for
+    # not-yet-backfilled strats).
+    oos_stats = {
+        "pnl_usd": s.get("oos_pnl_usd"),
+        "trades":  s.get("oos_trades"),
+        "days":    s.get("oos_days"),
+    }
+    if oos_stats["pnl_usd"] is None or oos_stats["trades"] is None:
+        oos_raw = _load_latest_backtest_raw(strategy_id)
+        if oos_raw:
+            oos_stats["pnl_usd"] = oos_stats["pnl_usd"] if oos_stats["pnl_usd"] is not None else oos_raw.get("total_pnl")
+            oos_stats["trades"]  = oos_stats["trades"]  if oos_stats["trades"]  is not None else oos_raw.get("total_trades")
+    if oos_stats["days"] is None:
+        oos_stats["days"] = _oos_days(_load_strategy_meta(strategy_id))
     # Pull the actual strategy code + its docstrings from disk so the drawer
     # has real description text even when the recovered signal payload is
     # the post-wipe placeholder.
@@ -238,6 +318,7 @@ def strategy_drawer(strategy_id: str):
         trades=trades, metrics=metrics,
         sig=sig, sig_payload=sig_payload,
         strategy_py=strategy_py, docstrings=docstrings,
+        oos_stats=oos_stats,
         replay=replay)
 
 
