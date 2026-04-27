@@ -729,6 +729,20 @@ def _flint_aggregate_equity_curve():
     """
     import os as _os
     if _os.environ.get("KUBERA_NO_FLINT", "").strip():
+        # Cloud / read-only: Flint HTTP isn't reachable. The sync script
+        # snapshots the aggregate curve into kubera's
+        # `paper_equity_snapshots` table every 2hrs, so we can serve a
+        # slightly stale chart from the ledger instead of an empty panel.
+        try:
+            with L.ledger() as conn:
+                rows = conn.execute(
+                    "SELECT ts, equity FROM paper_equity_snapshots "
+                    "ORDER BY ts ASC"
+                ).fetchall()
+            return [{"t": int(r[0]), "equity": float(r[1])} for r in rows]
+        except Exception:
+            return []
+        # Unreachable; legacy fallback below for callers monkeypatching.
         # No Flint reachable — equity curve is per-session via Flint HTTP,
         # not derivable from kubera ledger alone. Return empty so the
         # chart panel renders as flat instead of erroring.

@@ -5,11 +5,12 @@
 #
 # Logs to /tmp/kubera-sync.log (last run only).
 #
-# Manual run: bash scripts/sync_ledger_to_turso.sh
+# Manual run: bash "$HOME/Library/Application Support/Kubera/sync.sh"
 
 set -eu
 
 LEDGER="/Users/sohan/Documents/kubera_dev/kubera-dashboard/firm/ledger.db"
+FLINT_DUCKDB="/Users/sohan/Documents/kubera_dev/kubera-dashboard/data/flint.duckdb"
 DB_NAME="kubera-ledger"
 DUMP="/tmp/kubera-sync-dump.sql"
 LOG="/tmp/kubera-sync.log"
@@ -23,6 +24,108 @@ if [ ! -f "$LEDGER" ]; then
   echo "[sync] ledger not found at $LEDGER, abort"
   exit 1
 fi
+
+# Snapshot the aggregate paper-equity curve from Flint's DuckDB into the
+# kubera ledger before dumping, so the public mirror can render the
+# chart from Turso (Flint isn't reachable from Vercel). Curve is
+# forward-filled per session so stopped sessions don't drop a cliff.
+"$PYTHON" - <<'PY'
+import os, sqlite3, shutil
+LEDGER  = "/Users/sohan/Documents/kubera_dev/kubera-dashboard/firm/ledger.db"
+SRC     = "/Users/sohan/Documents/kubera_dev/kubera-dashboard/data/flint.duckdb"
+SNAP    = "/tmp/flint_snap_for_sync.duckdb"
+
+con = sqlite3.connect(LEDGER)
+con.execute(
+    "CREATE TABLE IF NOT EXISTS paper_equity_snapshots ("
+    "  ts INTEGER PRIMARY KEY, equity REAL NOT NULL, refreshed_at TEXT NOT NULL)"
+)
+con.execute("DELETE FROM paper_equity_snapshots")
+
+if not os.path.exists(SRC):
+    print("[sync] flint.duckdb missing; skipping equity snapshot")
+    con.commit(); con.close()
+    raise SystemExit(0)
+
+# Snapshot copy so we don't fight the live writer's exclusive lock.
+shutil.copy(SRC, SNAP)
+wal = SRC + ".wal"
+if os.path.exists(wal):
+    shutil.copy(wal, SNAP + ".wal")
+
+try:
+    import duckdb
+except ImportError:
+    print("[sync] duckdb not installed; skipping equity snapshot")
+    con.commit(); con.close()
+    raise SystemExit(0)
+
+dconn = duckdb.connect(SNAP)
+# Restrict to sessions kubera currently tracks PLUS their immediate
+# predecessor (so the curve covers prior risk_stopped runs whose PnL is
+# rolled into paper_pnl_baseline_usd). Killed sessions from earlier
+# operator wipes shouldn't sum in.
+current = {r[0] for r in con.execute(
+    "SELECT venue_paper_id FROM strategies WHERE venue_paper_id IS NOT NULL"
+).fetchall()}
+all_paper = {r[0] for r in dconn.execute(
+    "SELECT session_id FROM paper_sessions WHERE status IN ('live','risk_stopped')"
+).fetchall()}
+allowed = current | all_paper
+if not allowed:
+    print("[sync] no current sessions; snapshot empty")
+    con.commit(); con.close(); dconn.close()
+    raise SystemExit(0)
+ph = ",".join(["?"] * len(allowed))
+rows = dconn.execute(
+    f"SELECT session_id, ts, equity FROM paper_equity_history "
+    f"WHERE equity IS NOT NULL AND session_id IN ({ph}) ORDER BY ts ASC",
+    list(allowed)
+).fetchall()
+dconn.close()
+
+# Build per-session sorted lists.
+hist = {}
+all_ts = set()
+for sid, ts, eq in rows:
+    hist.setdefault(sid, []).append((int(ts), float(eq)))
+    all_ts.add(int(ts))
+for sid in hist:
+    hist[sid].sort()
+
+if not all_ts:
+    print("[sync] no flint paper equity rows; snapshot empty")
+    con.commit(); con.close()
+    raise SystemExit(0)
+
+# Subsample to ~600 points to keep Turso payload small without hurting chart.
+ts_sorted = sorted(all_ts)
+if len(ts_sorted) > 600:
+    step = len(ts_sorted) // 600
+    ts_sorted = ts_sorted[::step]
+
+cursors = {sid: 0 for sid in hist}
+last_eq = {sid: 0.0 for sid in hist}
+out = []
+from datetime import datetime, timezone
+now_iso = datetime.now(timezone.utc).isoformat()
+for ts in ts_sorted:
+    total = 0.0
+    for sid, h in hist.items():
+        while cursors[sid] < len(h) and h[cursors[sid]][0] <= ts:
+            last_eq[sid] = h[cursors[sid]][1]
+            cursors[sid] += 1
+        total += last_eq[sid]
+    out.append((ts, total, now_iso))
+
+con.executemany(
+    "INSERT INTO paper_equity_snapshots (ts, equity, refreshed_at) VALUES (?,?,?)",
+    out,
+)
+con.commit()
+con.close()
+print(f"[sync] paper_equity_snapshots: {len(out)} points")
+PY
 
 # Re-dump as portable SQL (no unistr, no PRAGMA) — libSQL compatible.
 "$PYTHON" - <<PY
