@@ -169,8 +169,74 @@ for r in con.execute(
         "UPDATE strategies SET exposure_usd=?, unrealized_pnl_usd=? WHERE strategy_id=?",
         (exp, upnl, r[0]))
 con.commit()
-con.close()
 print(f"[sync] exposure/unrealized refreshed for {len(by_name)} strategies")
+
+# ---- lifetime paper aggregates (single source of truth) ----
+# For every kubera strategy, compute LIFETIME stats across every flint
+# session that shares its strategy_name. Writes paper_pnl_usd (lifetime),
+# paper_n_trades, paper_total_return_pct, paper_first_seen_ts,
+# paper_max_dd_pct, paper_win_rate, paper_avg_win, paper_avg_loss,
+# paper_total_fees. The drawer + paper list both read these directly so
+# the two views can never disagree.
+dconn = duckdb.connect(SNAP)
+sess_by_name = {}
+for r in dconn.execute("SELECT session_id, strategy_name, started_at, initial_capital FROM paper_sessions").fetchall():
+    sess_by_name.setdefault(r[1], []).append(r)
+
+agg = {}
+for name, sessions in sess_by_name.items():
+    sids = [s[0] for s in sessions]
+    if not sids: continue
+    ph = ",".join(["?"]*len(sids))
+    trades = dconn.execute(
+        f"SELECT pnl, fees FROM paper_trades WHERE session_id IN ({ph})", sids
+    ).fetchall()
+    n = len(trades)
+    pnl  = sum(t[0] for t in trades) if trades else 0.0
+    fees = sum(t[1] for t in trades) if trades else 0.0
+    wins   = [t[0] for t in trades if t[0] > 0]
+    losses = [t[0] for t in trades if t[0] < 0]
+    win_rate = (100.0 * len(wins) / n) if n else 0.0
+    avg_win  = (sum(wins)/len(wins))     if wins   else 0.0
+    avg_loss = (sum(losses)/len(losses)) if losses else 0.0
+    initial = float(sessions[0][3]) if sessions else 10000.0
+    return_pct = (pnl / initial) * 100.0
+    first_ts = int(min(s[2] for s in sessions))
+    dd_pct = 0.0
+    for sid in sids:
+        eq = dconn.execute(
+            "SELECT equity FROM paper_equity_history WHERE session_id=? ORDER BY ts", (sid,)
+        ).fetchall()
+        if not eq: continue
+        peak = float(eq[0][0] or 0)
+        for (e,) in eq:
+            e = float(e or 0)
+            if e > peak: peak = e
+            if peak > 0 and (peak - e) / peak * 100 > dd_pct:
+                dd_pct = (peak - e) / peak * 100
+    agg[name] = (pnl, n, return_pct, first_ts, dd_pct,
+                 win_rate, avg_win, avg_loss, fees)
+dconn.close()
+
+n_lt = 0
+for r in con.execute(
+    "SELECT strategy_id, strategy_name FROM strategies WHERE strategy_name IS NOT NULL"
+).fetchall():
+    a = agg.get(r[1])
+    if not a: continue
+    con.execute(
+        "UPDATE strategies SET paper_pnl_usd=?, paper_n_trades=?, "
+        "  paper_total_return_pct=?, paper_first_seen_ts=?, "
+        "  paper_max_dd_pct=?, paper_win_rate=?, paper_avg_win=?, "
+        "  paper_avg_loss=?, paper_total_fees=?, "
+        "  paper_pnl_baseline_usd=0 "
+        "WHERE strategy_id=?",
+        (*a, r[0]))
+    n_lt += 1
+con.commit()
+print(f"[sync] lifetime aggregates refreshed for {n_lt} strategies")
+
+con.close()
 PY
 
 # Re-dump as portable SQL (no unistr, no PRAGMA) — libSQL compatible.

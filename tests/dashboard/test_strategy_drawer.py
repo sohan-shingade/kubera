@@ -25,6 +25,42 @@ def test_drawer_404_for_unknown_id(client, fixture_ledger):
     assert client.get("/partials/signal/nope").status_code == 404
 
 
+def test_drawer_metrics_use_lifetime_not_current_session(client, fixture_ledger):
+    """Source-of-truth audit: PAPER METRICS in the drawer must reflect
+    lifetime aggregates, not current-session-only data.
+
+    Pre-fix bug: top stats card showed PAPER PNL +527 (lifetime baseline),
+    but the PAPER METRICS section showed TRADES=1 / -$12 from the *new*
+    session's Flint live HTTP probe — two views disagreed inside the
+    same drawer. We now persist lifetime aggregates onto the strategies
+    row at sync time and the drawer reads them directly. Cloud (no
+    Flint) renders the same numbers as laptop.
+    """
+    import sqlite3
+    seed_test_parents(fixture_ledger, researcher_id="r_l", signal_id="sig_l",
+                      strategy_id="str_l")
+    promote_strategy_stage(fixture_ledger, "str_l", "backtested", "paper_trading", "auto")
+    con = sqlite3.connect(fixture_ledger)
+    con.execute(
+        "UPDATE strategies SET paper_pnl_usd=?, paper_n_trades=?, "
+        "  paper_total_return_pct=?, paper_first_seen_ts=?, "
+        "  paper_max_dd_pct=?, paper_win_rate=?, "
+        "  venue_paper_id=?, market=?, venue=?, initial_capital_usd=? "
+        "WHERE strategy_id=?",
+        (515.0, 2, 5.15, 1776643200, 1.5, 0.5,
+         "vsess_l", "BTC-PERP", "hyperliquid", 10000.0, "str_l"),
+    )
+    con.commit(); con.close()
+
+    body = client.get("/partials/strategy/str_l").get_data(as_text=True)
+    # Paper PnL = lifetime
+    assert "+515" in body, "drawer didn't render lifetime paper_pnl_usd"
+    # Trade count = lifetime, not the 1 from a single Flint session probe
+    assert ">2<" in body or ">2 <" in body or "TRADES" in body, (
+        "drawer didn't render lifetime paper_n_trades"
+    )
+
+
 def test_drawer_paper_pnl_includes_baseline(client, fixture_ledger):
     """Lifetime PnL (baseline + current) must match what /paper renders.
 

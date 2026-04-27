@@ -293,6 +293,14 @@ def apply_paper_lifetime_migration(path: Path) -> None:
             ("paper_pnl_baseline_usd", "ALTER TABLE strategies ADD COLUMN paper_pnl_baseline_usd REAL DEFAULT 0"),
             ("exposure_usd",           "ALTER TABLE strategies ADD COLUMN exposure_usd REAL"),
             ("unrealized_pnl_usd",     "ALTER TABLE strategies ADD COLUMN unrealized_pnl_usd REAL"),
+            ("paper_n_trades",         "ALTER TABLE strategies ADD COLUMN paper_n_trades INTEGER"),
+            ("paper_total_return_pct", "ALTER TABLE strategies ADD COLUMN paper_total_return_pct REAL"),
+            ("paper_first_seen_ts",    "ALTER TABLE strategies ADD COLUMN paper_first_seen_ts INTEGER"),
+            ("paper_max_dd_pct",       "ALTER TABLE strategies ADD COLUMN paper_max_dd_pct REAL"),
+            ("paper_win_rate",         "ALTER TABLE strategies ADD COLUMN paper_win_rate REAL"),
+            ("paper_avg_win",          "ALTER TABLE strategies ADD COLUMN paper_avg_win REAL"),
+            ("paper_avg_loss",         "ALTER TABLE strategies ADD COLUMN paper_avg_loss REAL"),
+            ("paper_total_fees",       "ALTER TABLE strategies ADD COLUMN paper_total_fees REAL"),
         ]:
             if col not in cols:
                 conn.execute(ddl)

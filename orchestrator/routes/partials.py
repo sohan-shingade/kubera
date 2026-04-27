@@ -313,9 +313,34 @@ def strategy_drawer(strategy_id: str):
         except Exception:
             replay = {"unreachable": True}
 
+    # Lifetime aggregates: synced from Flint into the strategies row by
+    # the launchd job. Single source of truth; matches the paper list.
+    # Falls back to per-current-session `metrics` only if the columns
+    # aren't populated yet (e.g. brand-new strategy that hasn't been
+    # snapshotted).
+    has_lifetime = s.get("paper_n_trades") is not None
+    lifetime = {
+        "trades_n":         s.get("paper_n_trades")         or metrics.get("trades_n", 0),
+        "return_pct":       s.get("paper_total_return_pct") if has_lifetime else metrics.get("return_pct", 0),
+        "max_drawdown_pct": s.get("paper_max_dd_pct")       if has_lifetime else metrics.get("max_drawdown_pct", 0),
+        "win_rate":         s.get("paper_win_rate")         if has_lifetime else metrics.get("win_rate", 0),
+        "avg_win":          s.get("paper_avg_win")          if has_lifetime else metrics.get("avg_win", 0),
+        "avg_loss":         s.get("paper_avg_loss")         if has_lifetime else metrics.get("avg_loss", 0),
+        "total_fees":       s.get("paper_total_fees")       if has_lifetime else metrics.get("total_fees", 0),
+        "wins":             metrics.get("wins"),
+        "losses":           metrics.get("losses"),
+    }
+    # Lifetime days from first-seen ts
+    if s.get("paper_first_seen_ts"):
+        from datetime import datetime, timezone
+        first = datetime.fromtimestamp(int(s["paper_first_seen_ts"]), tz=timezone.utc)
+        lifetime["days"] = round((datetime.now(timezone.utc) - first).total_seconds() / 86400, 1)
+    else:
+        lifetime["days"] = metrics.get("days", 0)
+
     return render_template("partials/strategy_drawer.html",
         s=s, transitions=transitions, equity=equity,
-        trades=trades, metrics=metrics,
+        trades=trades, metrics=metrics, lifetime=lifetime,
         sig=sig, sig_payload=sig_payload,
         strategy_py=strategy_py, docstrings=docstrings,
         oos_stats=oos_stats,
@@ -569,11 +594,14 @@ def _flint_paper_state():
         sid = s.get("session_id") or s.get("id")
         seen_venues.add(sid)
         kub = by_venue.get(sid, {})
-        # Lifetime PnL = baseline (rolled-over from prior risk_stopped /
-        # restarted sessions) + current session PnL. Without baseline,
-        # restart-on-risk-cap zeroed the record of profits earned earlier.
-        cur_pnl = float(s.get("pnl") or s.get("realized_pnl") or 0)
-        baseline = float(kub.get("paper_pnl_baseline_usd") or 0)
+        # paper_pnl_usd in the kubera ledger is now the lifetime PnL
+        # (synced from Flint by the launchd job: sum of paper_trades.pnl
+        # across every session matching this strategy_name). Use it
+        # directly when set; only fall back to current-session pnl when
+        # the column is NULL (brand-new strat not yet snapshotted).
+        kub_pnl = kub.get("paper_pnl_usd")
+        cur_pnl = float(kub_pnl) if kub_pnl is not None else float(s.get("pnl") or s.get("realized_pnl") or 0)
+        baseline = 0.0  # subsumed into paper_pnl_usd
         merged.append({
             "strategy_id":  kub.get("strategy_id", f"flint:{sid[:10] if sid else '?'}"),
             "strategy_name": kub.get("strategy_name") or s.get("strategy_name") or "—",
@@ -607,8 +635,9 @@ def _flint_paper_state():
             v = k["venue_paper_id"]
             if v in seen_venues:
                 continue
-            base = float(k["paper_pnl_baseline_usd"] or 0)
-            cur  = float(k["paper_pnl_usd"] or 0)
+            # paper_pnl_usd is lifetime (synced from Flint); baseline
+            # column is deprecated and zeroed during the same sync.
+            cur = float(k["paper_pnl_usd"] or 0)
             merged.append({
                 "strategy_id":  k["strategy_id"],
                 "strategy_name": k["strategy_name"] or "—",
@@ -618,7 +647,7 @@ def _flint_paper_state():
                 "venue":        k["venue"] or "—",
                 "status":       "stopped",
                 "initial_capital_usd": k["initial_capital_usd"] or 0,
-                "paper_pnl_usd":    cur + base,
+                "paper_pnl_usd":    cur,
                 "paper_sharpe":     k["paper_sharpe"],
                 "paper_days_completed": k["paper_days_completed"] or 0,
                 "started_at":   None,

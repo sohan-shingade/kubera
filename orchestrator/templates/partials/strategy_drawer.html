@@ -22,6 +22,9 @@
 {% set is_pre_paper = s.stage == 'backtested' %}
 {% set pnl_label = 'OOS PnL' if is_pre_paper else 'Paper PnL' %}
 {% set days_label = 'OOS days' if is_pre_paper else 'paper days' %}
+{# paper_pnl_usd is now the lifetime PnL (sync writes sum across all
+   sessions for this strategy). Baseline column is deprecated; the +
+   below is a no-op safeguard for strats not yet through a sync cycle. #}
 {% set lifetime_paper_pnl = (s.paper_pnl_usd or 0) + (s.paper_pnl_baseline_usd or 0) %}
 {% set pnl_val = oos_stats.pnl_usd if is_pre_paper else lifetime_paper_pnl %}
 {% set days_val = oos_stats.days if is_pre_paper else s.paper_days_completed %}
@@ -93,22 +96,26 @@
 </section>
 {% endif %}
 
+{# PAPER METRICS = lifetime aggregates synced from Flint into the
+   strategies row. Same source of truth as the paper list; previously
+   the drawer used per-current-session metrics which disagreed with
+   the lifetime PnL above the moment a session was restarted. #}
 <section>
-  <div class="label">PAPER METRICS</div>
+  <div class="label">PAPER METRICS · LIFETIME</div>
   <div class="drawer__stats" style="grid-template-columns: repeat(4, 1fr);">
-    {{ m.stat('trades', metrics.trades_n) }}
-    {{ m.stat('win rate', '%.0f%%' % metrics.win_rate if metrics.trades_n else '—',
-              tone='gain' if metrics.win_rate > 50 else ('loss' if metrics.win_rate < 50 and metrics.trades_n else 'neutral')) }}
-    {{ m.stat('return', '%+.2f%%' % metrics.return_pct,
-              tone='gain' if metrics.return_pct > 0 else ('loss' if metrics.return_pct < 0 else 'neutral')) }}
-    {{ m.stat('max DD', '%.2f%%' % metrics.max_drawdown_pct,
-              tone='loss' if metrics.max_drawdown_pct > 5 else 'neutral') }}
+    {{ m.stat('trades', lifetime.trades_n or 0) }}
+    {{ m.stat('win rate', '%.0f%%' % lifetime.win_rate if lifetime.trades_n else '—',
+              tone='gain' if (lifetime.win_rate or 0) > 50 else ('loss' if (lifetime.win_rate or 0) < 50 and lifetime.trades_n else 'neutral')) }}
+    {{ m.stat('return', '%+.2f%%' % (lifetime.return_pct or 0),
+              tone='gain' if (lifetime.return_pct or 0) > 0 else ('loss' if (lifetime.return_pct or 0) < 0 else 'neutral')) }}
+    {{ m.stat('max DD', '%.2f%%' % (lifetime.max_drawdown_pct or 0),
+              tone='loss' if (lifetime.max_drawdown_pct or 0) > 5 else 'neutral') }}
   </div>
   <div class="drawer__stats" style="grid-template-columns: repeat(4, 1fr); margin-top: 6px;">
-    {{ m.stat('avg win', '${:+,.0f}'.format(metrics.avg_win) if metrics.wins else '—', tone='gain') }}
-    {{ m.stat('avg loss', '${:+,.0f}'.format(metrics.avg_loss) if metrics.losses else '—', tone='loss') }}
-    {{ m.stat('fees', '$%.2f' % metrics.total_fees) }}
-    {{ m.stat('days', metrics.days) }}
+    {{ m.stat('avg win', '${:+,.0f}'.format(lifetime.avg_win) if (lifetime.avg_win or 0) > 0 else '—', tone='gain') }}
+    {{ m.stat('avg loss', '${:+,.0f}'.format(lifetime.avg_loss) if (lifetime.avg_loss or 0) < 0 else '—', tone='loss') }}
+    {{ m.stat('fees', '$%.2f' % (lifetime.total_fees or 0)) }}
+    {{ m.stat('days', lifetime.days or 0) }}
   </div>
 </section>
 
