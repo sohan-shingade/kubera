@@ -1,47 +1,47 @@
 [
   {
+    "threshold": 2e-06,
+    "is_sharpe": 1.213376022998185,
+    "is_gross_ir": 1.6717265083566686,
+    "trades": 93,
+    "turnover": 297.2501967663966,
+    "ret_pct": 9.724638010746833,
+    "mdd_pct": -6.235455165575997
+  },
+  {
+    "threshold": 3e-06,
+    "is_sharpe": 2.0252292644909176,
+    "is_gross_ir": 2.4664266739302265,
+    "trades": 69,
+    "turnover": 223.10309054409754,
+    "ret_pct": 15.450406575554965,
+    "mdd_pct": -4.217410064507956
+  },
+  {
+    "threshold": 5e-06,
+    "is_sharpe": 1.90038106955411,
+    "is_gross_ir": 2.424411007551963,
+    "trades": 42,
+    "turnover": 136.66297099214003,
+    "ret_pct": 12.67116804851549,
+    "mdd_pct": -2.8378379507802034
+  },
+  {
+    "threshold": 7e-06,
+    "is_sharpe": -0.25366568567025516,
+    "is_gross_ir": 0.8177776291047268,
+    "trades": 12,
+    "turnover": 40.08325737795108,
+    "ret_pct": 1.9694755083129012,
+    "mdd_pct": -2.7668259108019266
+  },
+  {
     "threshold": 1e-05,
-    "is_sharpe": -2.0941166717651987,
-    "is_gross_ir": -0.6350051152826994,
-    "trades": 3,
-    "turnover": 10.426720887609331,
-    "ret_pct": -1.1686262708489048,
-    "mdd_pct": -2.4080838180238766
-  },
-  {
-    "threshold": 1.5e-05,
-    "is_sharpe": 0.0,
-    "is_gross_ir": 0.0,
-    "trades": 0,
-    "turnover": 0.0,
-    "ret_pct": 0.0,
-    "mdd_pct": -0.0
-  },
-  {
-    "threshold": 2e-05,
-    "is_sharpe": 0.0,
-    "is_gross_ir": 0.0,
-    "trades": 0,
-    "turnover": 0.0,
-    "ret_pct": 0.0,
-    "mdd_pct": -0.0
-  },
-  {
-    "threshold": 3e-05,
-    "is_sharpe": 0.0,
-    "is_gross_ir": 0.0,
-    "trades": 0,
-    "turnover": 0.0,
-    "ret_pct": 0.0,
-    "mdd_pct": -0.0
-  },
-  {
-    "threshold": 5e-05,
-    "is_sharpe": 0.0,
-    "is_gross_ir": 0.0,
-    "trades": 0,
-    "turnover": 0.0,
-    "ret_pct": 0.0,
-    "mdd_pct": -0.0
+    "is_sharpe": -1.3950479015045,
+    "is_gross_ir": 0.11221141711195498,
+    "trades": 7,
+    "turnover": 23.815682076179595,
+    "ret_pct": 0.16702270580870593,
+    "mdd_pct": -1.7417729574658578
   }
 ]

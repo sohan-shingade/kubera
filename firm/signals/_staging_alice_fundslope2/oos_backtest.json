@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.5032148287555369,
+  "oos_sharpe_gross": 1.0920472429239796,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -5.230624547495768,
+  "turnover_annualized": 294.56634312720604,
+  "total_return_pct": 4.08663365650257,
+  "trades_count": 75,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2025-12-16",
+    "end": "2026-01-26"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "/Users/sohan/Documents/kubera_dev/kubera/firm/signals/_staging_alice_fundslope2/raw_oos/backtest_raw_1777259416.json"
+}
