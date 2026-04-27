@@ -27,6 +27,7 @@
   </div>
 {% endcall %}
 
+{% if pnl_series and pnl_series|length > 1 %}
 {% call m.panel('PAPER PnL (AGGREGATE)') %}
   <canvas id="paper-pnl-chart" width="900" height="220"></canvas>
   <script src="/static/vendor/chart.umd.min.js"></script>
@@ -45,6 +46,13 @@
     })();
   </script>
 {% endcall %}
+{% else %}
+{% call m.panel('PAPER PnL (AGGREGATE)') %}
+  <p class="muted" style="padding:12px 4px; font-size:12px">
+    {% if read_only %}— equity history not available on the public mirror; sessions live on the laptop's Flint instance —{% else %}— no equity history yet; aggregate chart populates once paper sessions accumulate ticks —{% endif %}
+  </p>
+{% endcall %}
+{% endif %}
 
 {% call m.panel('KILLED SESSIONS') %}
   <div id="killed" hx-get="/partials/killed_sessions" hx-trigger="every 15s">

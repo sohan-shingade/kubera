@@ -523,6 +523,21 @@ def _kubera_strategies_by_venue():
         return {r["venue_paper_id"]: dict(r) for r in rows}
 
 
+def _kubera_strategies_by_venue_full():
+    """Like _kubera_strategies_by_venue but also pulls market/venue/baseline.
+    Used by the trading-book merge so Flint hex session IDs can be replaced
+    with `venue · market` and lifetime PnL survives session restarts.
+    """
+    with L.ledger() as conn:
+        rows = conn.execute(
+            "SELECT strategy_id, strategy_name, parent_signal_id, stage, "
+            "       venue_paper_id, initial_capital_usd, market, venue, "
+            "       paper_pnl_baseline_usd "
+            "FROM strategies WHERE venue_paper_id IS NOT NULL"
+        )
+        return {r["venue_paper_id"]: dict(r) for r in rows}
+
+
 def _flint_paper_state():
     """Returns (portfolio_dict, [session_dict, ...]) keyed off Flint as
     source of truth, joined with Kubera strategies via venue_paper_id.
@@ -546,7 +561,7 @@ def _flint_paper_state():
     if (sessions_resp is None or portfolio_resp is None) and not no_flint:
         return {"active": 0, "equity": 0.0, "pnl": 0.0, "pnl_pct": 0.0}, []
 
-    by_venue = _kubera_strategies_by_venue()
+    by_venue = _kubera_strategies_by_venue_full()
     sessions = (sessions_resp or {}).get("sessions", []) or []
     seen_venues: set = set()
     merged = []
@@ -554,45 +569,53 @@ def _flint_paper_state():
         sid = s.get("session_id") or s.get("id")
         seen_venues.add(sid)
         kub = by_venue.get(sid, {})
+        # Lifetime PnL = baseline (rolled-over from prior risk_stopped /
+        # restarted sessions) + current session PnL. Without baseline,
+        # restart-on-risk-cap zeroed the record of profits earned earlier.
+        cur_pnl = float(s.get("pnl") or s.get("realized_pnl") or 0)
+        baseline = float(kub.get("paper_pnl_baseline_usd") or 0)
         merged.append({
             "strategy_id":  kub.get("strategy_id", f"flint:{sid[:10] if sid else '?'}"),
             "strategy_name": kub.get("strategy_name") or s.get("strategy_name") or "—",
             "stage":        kub.get("stage", "paper_trading"),
             "venue_paper_id": sid,
-            "market":       s.get("market") or "—",
-            "venue":        s.get("venue") or "—",
+            "market":       s.get("market") or kub.get("market") or "—",
+            "venue":        s.get("venue") or kub.get("venue") or "—",
             "status":       s.get("status") or "?",
             "initial_capital_usd": s.get("initial_capital") or kub.get("initial_capital_usd") or 0,
-            "paper_pnl_usd":    s.get("pnl") or s.get("realized_pnl") or 0,
+            "paper_pnl_usd":    cur_pnl + baseline,
             "paper_sharpe":     s.get("sharpe"),
             "paper_days_completed": s.get("days_running") or s.get("days_completed") or 0,
             "started_at":   s.get("started_at"),
         })
     # Backfill from kubera ledger for paper-stage strategies whose Flint
     # session has dropped out (e.g. risk_stopped sessions cleared on flint
-    # restart). Without this, /paper silently omits strats that DID trade
-    # — losing both the row and the PnL contribution to the total.
+    # restart, or NO_FLINT cloud mode). Without this, /paper silently
+    # omits strats that DID trade — losing both the row and the PnL
+    # contribution to the total. Lifetime PnL = baseline + last-known PnL.
     with L.ledger() as conn:
         for k in conn.execute(
             "SELECT strategy_id, strategy_name, stage, venue_paper_id, "
             "       initial_capital_usd, paper_pnl_usd, paper_sharpe, "
-            "       paper_days_completed "
+            "       paper_days_completed, market, venue, paper_pnl_baseline_usd "
             "FROM strategies WHERE venue_paper_id IS NOT NULL "
             "  AND stage IN ('paper_trading','live_simulated','live_pending_signoff')"
         ).fetchall():
             v = k["venue_paper_id"]
             if v in seen_venues:
                 continue
+            base = float(k["paper_pnl_baseline_usd"] or 0)
+            cur  = float(k["paper_pnl_usd"] or 0)
             merged.append({
                 "strategy_id":  k["strategy_id"],
                 "strategy_name": k["strategy_name"] or "—",
                 "stage":        k["stage"],
                 "venue_paper_id": v,
-                "market":       "—",
-                "venue":        "—",
+                "market":       k["market"] or "—",
+                "venue":        k["venue"] or "—",
                 "status":       "stopped",
                 "initial_capital_usd": k["initial_capital_usd"] or 0,
-                "paper_pnl_usd":    k["paper_pnl_usd"] or 0,
+                "paper_pnl_usd":    cur + base,
                 "paper_sharpe":     k["paper_sharpe"],
                 "paper_days_completed": k["paper_days_completed"] or 0,
                 "started_at":   None,
