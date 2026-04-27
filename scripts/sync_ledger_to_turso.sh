@@ -123,8 +123,36 @@ con.executemany(
     out,
 )
 con.commit()
-con.close()
 print(f"[sync] paper_equity_snapshots: {len(out)} points")
+
+# ---- exposure + unrealized PnL per strategy ----
+# Mapped via flint paper_sessions.strategy_name → kubera strategy_name so
+# values survive session restarts (e347658a → d459a96c keeps its name).
+dconn = duckdb.connect(SNAP)
+sess_name = dict(dconn.execute(
+    "SELECT session_id, strategy_name FROM paper_sessions"
+).fetchall())
+by_name = {}
+for sid, exp, upnl in dconn.execute(
+    "SELECT session_id, SUM(ABS(size)*entry_price), SUM(unrealized_pnl) "
+    "FROM paper_positions GROUP BY session_id"
+).fetchall():
+    name = sess_name.get(sid)
+    if not name: continue
+    cur = by_name.get(name, (0.0, 0.0))
+    by_name[name] = (cur[0] + float(exp or 0), cur[1] + float(upnl or 0))
+dconn.close()
+
+for r in con.execute(
+    "SELECT strategy_id, strategy_name FROM strategies WHERE strategy_name IS NOT NULL"
+).fetchall():
+    exp, upnl = by_name.get(r[1], (0.0, 0.0))
+    con.execute(
+        "UPDATE strategies SET exposure_usd=?, unrealized_pnl_usd=? WHERE strategy_id=?",
+        (exp, upnl, r[0]))
+con.commit()
+con.close()
+print(f"[sync] exposure/unrealized refreshed for {len(by_name)} strategies")
 PY
 
 # Re-dump as portable SQL (no unistr, no PRAGMA) — libSQL compatible.

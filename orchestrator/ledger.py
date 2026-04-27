@@ -291,6 +291,8 @@ def apply_paper_lifetime_migration(path: Path) -> None:
             ("market",                 "ALTER TABLE strategies ADD COLUMN market TEXT"),
             ("venue",                  "ALTER TABLE strategies ADD COLUMN venue TEXT"),
             ("paper_pnl_baseline_usd", "ALTER TABLE strategies ADD COLUMN paper_pnl_baseline_usd REAL DEFAULT 0"),
+            ("exposure_usd",           "ALTER TABLE strategies ADD COLUMN exposure_usd REAL"),
+            ("unrealized_pnl_usd",     "ALTER TABLE strategies ADD COLUMN unrealized_pnl_usd REAL"),
         ]:
             if col not in cols:
                 conn.execute(ddl)
