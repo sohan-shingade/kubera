@@ -1,0 +1,9 @@
+{% import 'macros.html' as m %}
+<div class="paper-hero">
+  {{ m.stat('active strategies', portfolio.active) }}
+  {{ m.stat('total equity', '$%s' % '{:,.0f}'.format(portfolio.equity)) }}
+  {{ m.stat('total PnL', ('+$' if portfolio.pnl >= 0 else '-$') ~ '{:,.0f}'.format(portfolio.pnl | abs),
+            tone='gain' if portfolio.pnl > 0 else ('loss' if portfolio.pnl < 0 else 'neutral')) }}
+  {{ m.stat('PnL %', ('%+.2f' % portfolio.pnl_pct) ~ '%',
+            tone='gain' if portfolio.pnl > 0 else ('loss' if portfolio.pnl < 0 else 'neutral')) }}
+</div>

@@ -1,0 +1,23 @@
+<div class="status-strip__cell">
+  <span class="status-strip__label">paper</span>
+  <span class="status-strip__value status-strip__value--cyan" data-value>{{ paper_equity or '$0' }}</span>
+</div>
+<div class="status-strip__cell">
+  <span class="status-strip__label">live cap</span>
+  <span class="status-strip__value status-strip__value--{{ 'cyan' if live_capital_active else 'lemon' }}">{{ live_capital or '— idle' }}</span>
+</div>
+<div class="status-strip__cell">
+  <span class="status-strip__label">sess/hr</span>
+  <span class="status-strip__value">{{ sessions_hr or 0 }}</span>
+</div>
+<div class="status-strip__cell">
+  <span class="status-strip__label">pending</span>
+  <span class="status-strip__value status-strip__value--lemon">{{ pending_signoff or 0 }}</span>
+</div>
+<div class="status-strip__cell">
+  <span class="status-strip__label">halt</span>
+  <span class="status-strip__value status-strip__value--{{ 'loss' if halted else 'cyan' }}">{{ '● HALTED' if halted else '○ clear' }}</span>
+</div>
+<div class="status-strip__cell" style="margin-left: auto">
+  <span class="status-strip__value" id="clock-strip">—</span>
+</div>

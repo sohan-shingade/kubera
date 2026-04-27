@@ -1,0 +1,20 @@
+{% import 'macros.html' as m %}
+{% call m.panel('NOW PLAYING') %}
+{% if in_flight and row %}
+  <p class="cockpit-now__head">
+    {{ m.status_dot('active') }}
+    {{ row.agent_id }} · sid {{ row.sid }} · {{ row.role }}
+  </p>
+  <p class="muted cockpit-now__elapsed"
+     data-started-at="{{ row.started_at }}"
+     data-elapsed-ticker>
+    elapsed {{ row.elapsed }}
+  </p>
+{% elif row %}
+  <p class="cockpit-now__head muted">— no session in flight</p>
+  <div class="label" style="margin-top:8px">last activity</div>
+  <p>{{ row.agent_id }} · {{ row.role }} · ended {{ row.ended_at[:19] }}</p>
+{% else %}
+  <p class="muted">— no sessions yet</p>
+{% endif %}
+{% endcall %}

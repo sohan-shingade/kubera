@@ -1,0 +1,68 @@
+{
+  "signal_id": "sig_02095093f6f2",
+  "created_at": "2026-04-24T22:55:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "SOL-PERP on Hyperliquid (Pyth-priced perpetual, hourly bars)",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "Hyperliquid SOL-PERP 24h volume > $200M (Q2 2026 typical: ~$500M)"
+  },
+  "economic_hypothesis": {
+    "claim": "When the slope of EMA-smoothed Hyperliquid SOL-PERP funding (24h-EMA minus 168h-EMA) reaches a 1.5-sigma extreme on its 168-hour trailing distribution, the next 24h SOL price drift mean-reverts AGAINST the slope direction because professional MMs unwind inventory accumulated while absorbing the late-trend retail flow.",
+    "mechanism": "Hyperliquid SOL-PERP market makers (Wintermute, GSR, Amber, Auros and similar inventory-aware perp MMs) absorb the directional flow that drives funding higher: when retail piles into longs, the funding rate accelerates positively and MMs accumulate short inventory at the offer. Funding receipts compensate them for carry but inventory itself is a separate, growing risk cost they must recycle. Recycle behavior tightens their offer / widens their bid on the side they are long, generating mild directional pressure that walks price back toward the long-window funding mean. The mirror holds for negative slope (longs capitulate, shorts pile in -> MMs accumulate long inventory -> recycle generates upward pressure). The named friction is MM inventory holding cost, which is real, capacity-bound, and not obviously priced into the funding-rate level alone (only into its acceleration vs. the long-window baseline). The signal is the z-score of (EMA_24h - EMA_168h), trade direction is opposite the slope sign.",
+    "why_persists": "Capacity-constrained behavioral edge. Inventory-aware quoting on HL SOL-PERP requires real-time position limits, venue-specific risk infra, and active rebalancing across the 1-hour funding cycle. Only ~3-5 desks run this at scale on HL; most are pure prop directional traders or simple spread market makers. The slope-z is also non-obvious: classic funding zscore strategies (which dominate the recent submission queue) act on the LEVEL of funding, not its acceleration vs a long-window mean. Retail and most quant funds don't measure or trade slope.",
+    "expected_capacity_usd": 500000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "ema_short = EMA(funding, halflife=24h); ema_long = EMA(funding, halflife=168h); slope = ema_short - ema_long; z = (slope - mean_168h(slope)) / std_168h(slope); IF |z| >= 1.5 AND flat: side = SHORT if slope>0 else LONG; size = 0.5 * cash / price; hold for 24 bars; cooldown = hold_hours.",
+    "lookback_window": "168h",
+    "rebalance_frequency": "event_driven",
+    "signal_direction": "long_short",
+    "transformations": [
+      "EMA smoothing (halflife=24h short, 168h long)",
+      "168-hour rolling z-score on the slope (EMA_short - EMA_long)",
+      "threshold |z| >= 1.5 for entry",
+      "timed exit after 24 bars; no pyramiding"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth Benchmarks API (SOL-PERP hourly OHLC; pre-cached in data/flint.duckdb)",
+      "Hyperliquid funding rates (hourly; pre-cached via scripts/download_funding_hyperliquid.py)"
+    ],
+    "history_required": "2y hourly funding + price (need ~336 bars warm-up for the 168h z-window plus EMA stabilization)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": -0.893,
+    "out_of_sample_sharpe": -0.073,
+    "observations": 5840,
+    "sample_period": {
+      "start": "2025-05-01",
+      "end": "2026-01-15"
+    },
+    "max_drawdown_pct": -11.0,
+    "turnover_annualized": 144.1,
+    "regime_stability_notes": "Honest disclosure: bridge OOS rf-adjusted Sharpe is -0.073 (gross IR +0.27), with IS rf-adjusted -0.893 over 2023-11-01 to 2025-04-30. The hypothesis as constructed does NOT clear the 0.5 OOS net-Sharpe accept threshold. Submitted because the reproducibility-proof prelim was the explicit deliverable; this row should be read as a verified null result on the slope-reversion direction at hourly resolution under 5bp taker fees. The signal IS gross-positive on OOS (gross IR +0.27) but transaction costs (turnover ~144x/yr at 5bp/leg) erase ~30bp/yr of edge. A larger-position-fraction or lower-fee venue might flip the sign; left for follow-up. IS losing more than OOS suggests regime shift in late 2024 funding microstructure; not consistent enough to claim a robust edge."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 5,
+    "academic_references": [
+      "Avellaneda & Stoikov (2008) \u2014 High-frequency trading in a limit order book (inventory-cost framework)",
+      "BitMEX research notes on perpetual funding cycles (2019-2021 series)",
+      "Makarov & Schoar (2020) \u2014 Trading and arbitrage in crypto markets"
+    ],
+    "correlation_to_existing_book_estimate": 0.15
+  },
+  "cost_budget": {
+    "tokens_used": 35000,
+    "compute_seconds": 240
+  },
+  "status": "submitted"
+}

@@ -1,0 +1,201 @@
+{% import 'macros.html' as m %}
+<div class="drawer__header">
+  <h2>{{ s.strategy_id }} — {{ s.strategy_name or '(unnamed)' }}</h2>
+  <button class="drawer__close" onclick="this.closest('.drawer').dataset.open='false'">close · esc</button>
+</div>
+
+<section>
+  <div class="label">STAGE</div>
+  {{ m.stage_pill(s.stage) }}
+</section>
+
+<section class="drawer__stats">
+  {{ m.stat('OOS', '%.2f' % s.oos_sharpe if s.oos_sharpe is not none else '—') }}
+  {{ m.stat('WF',  '%.2f' % s.walk_forward_sharpe if s.walk_forward_sharpe is not none else '—') }}
+  {{ m.stat('PnL', '%+.0f' % s.paper_pnl_usd if s.paper_pnl_usd is not none else '—',
+           tone='gain' if (s.paper_pnl_usd or 0) > 0 else ('loss' if (s.paper_pnl_usd or 0) < 0 else 'neutral')) }}
+  {{ m.stat('days', s.paper_days_completed or 0) }}
+</section>
+
+{% if sig_payload.get('universe') %}
+<section>
+  <div class="label">UNIVERSE</div>
+  <p class="drawer__prose">{{ sig_payload.universe.specification or '—' }}</p>
+  {% if sig_payload.universe.venues %}<p class="muted drawer__meta">venue: {{ sig_payload.universe.venues|join(', ') }}</p>{% endif %}
+</section>
+{% endif %}
+
+{% if docstrings.class %}
+<section>
+  <div class="label">DESCRIPTION · FROM STRATEGY DOCSTRING</div>
+  <p class="drawer__prose">{{ docstrings.class }}</p>
+</section>
+{% endif %}
+
+{% if sig_payload.get('economic_hypothesis') and 'Recovered after' not in (sig_payload.economic_hypothesis.mechanism or '') %}
+<section>
+  <div class="label">HYPOTHESIS · MECHANISM</div>
+  <p class="drawer__prose">{{ sig_payload.economic_hypothesis.mechanism or '—' }}</p>
+  {% if sig_payload.economic_hypothesis.persistence %}
+    <div class="label" style="margin-top:8px">PERSISTENCE</div>
+    <p class="drawer__prose">{{ sig_payload.economic_hypothesis.persistence }}</p>
+  {% endif %}
+</section>
+{% elif sig_payload.get('economic_hypothesis') %}
+<section>
+  <div class="label">HYPOTHESIS</div>
+  <p class="muted drawer__meta">— signal text was lost in the 2026-04-25 ledger wipe; class docstring above is the best-available description —</p>
+</section>
+{% endif %}
+
+{% if sig_payload.get('signal_construction') %}
+<section>
+  <div class="label">SIGNAL · CONSTRUCTION</div>
+  {% set sc = sig_payload.signal_construction %}
+  {% if sc.signal_logic %}<p class="drawer__prose">{{ sc.signal_logic }}</p>{% endif %}
+  {% if sc.trigger_conditions %}
+    <div class="label" style="margin-top:6px">TRIGGER</div>
+    <p class="drawer__prose">{{ sc.trigger_conditions }}</p>
+  {% endif %}
+  {% if sc.holding_period_hours %}
+    <p class="muted drawer__meta">holding period: {{ sc.holding_period_hours }}h</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if sig.researcher_id or sig.signal_id %}
+<section>
+  <div class="label">PARENT SIGNAL</div>
+  <p class="drawer__meta">
+    <span class="muted">id</span> {{ sig.signal_id or '—' }} &nbsp;·&nbsp;
+    <span class="muted">researcher</span> {{ sig.researcher_id or '—' }}
+  </p>
+</section>
+{% endif %}
+
+<section>
+  <div class="label">PAPER METRICS</div>
+  <div class="drawer__stats" style="grid-template-columns: repeat(4, 1fr);">
+    {{ m.stat('trades', metrics.trades_n) }}
+    {{ m.stat('win rate', '%.0f%%' % metrics.win_rate if metrics.trades_n else '—',
+              tone='gain' if metrics.win_rate > 50 else ('loss' if metrics.win_rate < 50 and metrics.trades_n else 'neutral')) }}
+    {{ m.stat('return', '%+.2f%%' % metrics.return_pct,
+              tone='gain' if metrics.return_pct > 0 else ('loss' if metrics.return_pct < 0 else 'neutral')) }}
+    {{ m.stat('max DD', '%.2f%%' % metrics.max_drawdown_pct,
+              tone='loss' if metrics.max_drawdown_pct > 5 else 'neutral') }}
+  </div>
+  <div class="drawer__stats" style="grid-template-columns: repeat(4, 1fr); margin-top: 6px;">
+    {{ m.stat('avg win', '${:+,.0f}'.format(metrics.avg_win) if metrics.wins else '—', tone='gain') }}
+    {{ m.stat('avg loss', '${:+,.0f}'.format(metrics.avg_loss) if metrics.losses else '—', tone='loss') }}
+    {{ m.stat('fees', '$%.2f' % metrics.total_fees) }}
+    {{ m.stat('days', metrics.days) }}
+  </div>
+</section>
+
+<section>
+  <div class="label">EQUITY CURVE · FROM FLINT</div>
+  <canvas id="equity-chart" width="560" height="180"></canvas>
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <script>
+    (function() {
+      var pts = {{ equity | tojson }};
+      if (!pts || !pts.length) {
+        var el = document.getElementById('equity-chart');
+        if (el) el.outerHTML = '<div class="muted">— no equity history yet —</div>';
+        return;
+      }
+      // Convert epoch seconds → readable hour labels
+      var labels = pts.map(function(p) {
+        var d = new Date((p.t || 0) * 1000);
+        return d.toISOString().slice(5, 16).replace('T', ' ');
+      });
+      new Chart(document.getElementById('equity-chart'), {
+        type: 'line',
+        data: { labels: labels,
+                datasets: [{ data: pts.map(function(p) { return p.equity; }),
+                             borderColor: '#5fffd7', backgroundColor: 'rgba(95,255,215,0.08)',
+                             borderWidth: 1, fill: true, pointRadius: 0, tension: 0.1 }] },
+        options: { plugins: { legend: { display: false } },
+                   scales: { x: { ticks: { color: '#6678a0', font: { size: 9 }, maxTicksLimit: 8 }, grid: { display: false }},
+                              y: { ticks: { color: '#6678a0', font: { size: 9 }}, grid: { color: '#1f2842' }}}}
+      });
+    })();
+  </script>
+</section>
+
+{% if trades %}
+<section>
+  <div class="label">TRADES · {{ trades|length }}</div>
+  <table class="table">
+    {{ m.table_header(['side', 'size', 'entry', 'exit', 'pnl', 'replay']) }}
+    <tbody>
+    {% for t in trades[:30] %}
+      <tr>
+        <td>{{ t.side or '—' }}</td>
+        <td class="num">{{ '%.4f' % (t.size or 0) }}</td>
+        <td class="num">{{ '%.2f' % (t.entry_price or 0) }}</td>
+        <td class="num">{{ ('%.2f' % t.exit_price) if t.exit_price else '—' }}</td>
+        <td class="num {{ 'num--pos' if (t.pnl or 0) > 0 else ('num--neg' if (t.pnl or 0) < 0 else '') }}">
+          {{ '%+.0f' % (t.pnl or 0) }}
+        </td>
+        <td>{{ '↩' if t.is_replay else '·' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if replay %}
+<section>
+  <div class="label">REPLAY · FROM FLINT EVENT LOG</div>
+  {% if replay.unreachable %}
+    <p class="muted drawer__meta">flint replay endpoint unreachable</p>
+  {% else %}
+    <div class="drawer__stats">
+      {{ m.stat('events', replay.summary.event_count or 0) }}
+      {{ m.stat('latest seq', replay.summary.latest_seq if replay.summary.latest_seq is not none else '—') }}
+      {{ m.stat('snapshots', replay.summary.snapshot_count or 0) }}
+    </div>
+    {% if replay.events %}
+      <p class="muted drawer__meta" style="margin-top:8px">tail · {{ s.venue_paper_id }}</p>
+      <table class="table table--compact">
+        {{ m.table_header(['seq','kind','payload']) }}
+        <tbody>
+        {% for ev in replay.events %}
+          <tr>
+            <td class="num">{{ ev.seq }}</td>
+            <td>{{ ev.kind }}</td>
+            <td class="muted">{{ ev.payload | tojson if ev.payload else '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if replay.has_more %}<p class="muted drawer__meta">… more in flint /replay/{{ s.venue_paper_id }}</p>{% endif %}
+    {% else %}
+      <p class="muted drawer__meta">no events yet — strategy may not have ticked</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+<section>
+  <div class="label">TRANSITIONS</div>
+  <table class="table">
+    {{ m.table_header(['at','from','to','actor']) }}
+    <tbody>
+    {% for t in transitions %}
+      <tr><td>{{ t.at[:19] }}</td><td>{{ t.from_stage }}</td><td>{{ t.to_stage }}</td><td>{{ t.actor }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if sig.direct_code %}
+<section>
+  <div class="label">STRATEGY CODE</div>
+  <pre class="code-block">{{ sig.direct_code }}</pre>
+</section>
+{% endif %}
+
+<script>document.getElementById('drawer')?.setAttribute('data-open','true');</script>

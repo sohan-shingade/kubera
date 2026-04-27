@@ -2076,6 +2076,100 @@ def test_run_backtest_loads_funding_when_requested(tmp_path: Path) -> None:
     assert "oos_sharpe" in result
 
 
+def test_run_backtest_loads_funding_by_default(tmp_path: Path) -> None:
+    """Regression for strat_869144283b2c: a perp funding-rate strategy was
+    auto-promoted to backtested with 0 trades / 0 OOS because Tech's bridge
+    invocation lacked an include_funding key, and the bridge defaulted to
+    SKIPPING funding rate ingestion. Researcher + QSD bridges saw 39 trades.
+
+    Funding fees, margin, and funding-as-signal are first-class for perp
+    trading. The bridge must load funding ALWAYS unless caller explicitly
+    opts out via include_funding=False.
+    """
+    from unittest.mock import patch
+    from flint.store import FlintStore
+    from flint.providers.funding_rates import FundingSnapshot
+
+    db = tmp_path / "flint.duckdb"
+    store = FlintStore(str(db))
+    store.upsert_candles(_make_synthetic_candles(n=400))
+    funding_seed = [
+        FundingSnapshot(venue="hyperliquid", market="SOL-PERP",
+                        ts=1_700_000_000 + i * 3600,
+                        rate_hourly=0.0001 * (i % 5 - 2),
+                        mark_price=100.0, index_price=100.0)
+        for i in range(200)
+    ]
+    store.upsert_venue_funding(funding_seed)
+    store.close()
+
+    strat_path = _write_test_strategy_py(tmp_path)
+    captured_kwargs: dict = {}
+
+    from flint.backtest.engine import BacktestEngine
+    orig_bt_engine = BacktestEngine
+
+    def capturing_engine(*args, **kwargs):
+        captured_kwargs.update(kwargs)
+        return orig_bt_engine(*args, **kwargs)
+
+    with patch("flint.backtest.engine.BacktestEngine", side_effect=capturing_engine):
+        # NOTE: no include_funding key — exactly the shape Tech's bridge
+        # passed for strat_869144283b2c. Pre-fix, this resulted in
+        # funding_rates=None passed to BacktestEngine and zero trades.
+        run_backtest(strat_path, {
+            "start_date": "2023-11-14", "end_date": "2023-11-30",
+            "initial_capital": 10_000.0, "universe": "SOL-PERP",
+            "store_path": str(db), "raw_output_dir": str(tmp_path),
+        })
+
+    fr = captured_kwargs.get("funding_rates")
+    assert fr is not None, (
+        "BacktestEngine called with funding_rates=None; bridge skipped "
+        "funding ingestion despite store containing funding rows. Perp "
+        "strategies that read ctx.get_funding_rates() get zero data and "
+        "make zero trades."
+    )
+    assert len(fr) > 0, "funding_rates list was empty despite data in store"
+
+
+def test_run_backtest_respects_explicit_funding_opt_out(tmp_path: Path) -> None:
+    """Even with the default flipped to load funding, callers can opt out by
+    passing include_funding=False. This guards against accidentally inverting
+    the default — keeps the explicit-False path tested.
+    """
+    from unittest.mock import patch
+    from flint.store import FlintStore
+
+    db = tmp_path / "flint.duckdb"
+    store = FlintStore(str(db))
+    store.upsert_candles(_make_synthetic_candles(n=400))
+    store.close()
+
+    strat_path = _write_test_strategy_py(tmp_path)
+    captured_kwargs: dict = {}
+
+    from flint.backtest.engine import BacktestEngine
+    orig_bt_engine = BacktestEngine
+
+    def capturing_engine(*args, **kwargs):
+        captured_kwargs.update(kwargs)
+        return orig_bt_engine(*args, **kwargs)
+
+    with patch("flint.backtest.engine.BacktestEngine", side_effect=capturing_engine):
+        run_backtest(strat_path, {
+            "start_date": "2023-11-14", "end_date": "2023-11-30",
+            "initial_capital": 10_000.0, "universe": "SOL-PERP",
+            "store_path": str(db), "raw_output_dir": str(tmp_path),
+            "include_funding": False,
+        })
+
+    fr = captured_kwargs.get("funding_rates")
+    assert fr is None or len(fr) == 0, (
+        f"include_funding=False must disable funding loading, got {fr!r}"
+    )
+
+
 def test_run_backtest_multi_market_passes_dict_to_engine(tmp_path: Path) -> None:
     """Phase 3 Blocker 3: when config['universe'] lists multiple markets,
     run_backtest must load candles AND funding for each, then call
@@ -2499,6 +2593,8 @@ def _run_all() -> None:
             test_validator_rejects_short_oos_gap,
             test_validator_accepts_adequate_oos_gap,
             test_run_backtest_loads_funding_when_requested,
+            test_run_backtest_loads_funding_by_default,
+            test_run_backtest_respects_explicit_funding_opt_out,
             test_run_backtest_multi_market_passes_dict_to_engine,
             test_run_backtest_works_with_concurrent_writer,
             test_run_backtest_returns_full_schema,

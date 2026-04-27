@@ -1,0 +1,14 @@
+.signoff-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 32px; }
+.signoff-id { font-size: 24px; color: var(--amber); letter-spacing: 0; text-transform: none; margin: 4px 0 0; }
+.signoff-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin: 18px 0 10px; }
+.signoff-disc { padding-left: 18px; color: var(--ghost); font-size: 12px; line-height: 1.6; }
+.signoff-form input, .signoff-form textarea {
+  width: 100%; background: var(--surface); border: 1px solid var(--border);
+  color: var(--terminal); padding: 8px 10px; font-family: var(--font-mono); font-size: 13px;
+}
+.signoff-form label { display: block; color: var(--ghost); font-size: 10px; letter-spacing: var(--track-label); text-transform: uppercase; margin-top: 10px; }
+.btn { display: inline-block; padding: 10px 18px; text-decoration: none; font-family: var(--font-mono); font-size: 12px; border: 1px solid; cursor: pointer; }
+.btn--signoff { color: var(--cyan); background: var(--cyan-glow); border-color: #1a6a3a; margin-top: 18px; }
+.btn--signoff:disabled { opacity: .4; cursor: not-allowed; }
+.btn--cancel { color: var(--ghost); background: none; border-color: var(--border); margin-left: 10px; }
+.signoff-error { color: var(--loss); font-size: 12px; padding: 8px 10px; border: 1px solid #5a2020; background: rgba(255,95,135,.06); margin-bottom: 12px; }

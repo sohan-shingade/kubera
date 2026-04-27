@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/agents.css">{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+{% call m.panel('DATA SOURCES') %}
+  <div hx-get="/partials/price_sources" hx-trigger="load, every 10s" hx-swap="innerHTML">
+    <div class="muted">loading…</div>
+  </div>
+{% endcall %}
+
+{% call m.panel('AGENTS · 24H ACTIVITY') %}
+  <table class="table agents-table">
+    {{ m.table_header(['','agent','role','tokens 24h','submitted 24h','reviewed 24h','own rej 24h','sessions/h']) }}
+    <tbody>
+    {% for a in agents %}
+      <tr hx-get="/partials/agent/{{ a.agent_id }}" hx-target="#drawer" hx-trigger="click">
+        <td>{{ m.status_dot('in_flight' if a.in_flight else ('active' if a.active else 'idle')) }}</td>
+        <td>{{ a.agent_id }}</td>
+        <td class="muted">{{ a.role }}</td>
+        <td class="num">{{ '{:,}'.format(a.tokens_24h or 0) }}</td>
+        <td class="num">{{ a.submitted_24h or 0 }}{% if a.daily_signal_quota %}<span class="muted"> / {{ a.daily_signal_quota }}</span>{% endif %}</td>
+        <td class="num">{{ a.reviewed_24h or 0 }}</td>
+        <td class="num">{{ a.own_rejected_24h or 0 }}</td>
+        <td>{{ m.ascii_sparkline(a.sparkline_series, width=24) }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">— no active agents —</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endcall %}
+
+<aside id="drawer" class="drawer"></aside>
+{% endblock %}

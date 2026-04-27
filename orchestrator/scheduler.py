@@ -52,6 +52,20 @@ FIRM_ROOT = ROOT / "firm"
 HALT_FILE = FIRM_ROOT / "HALT"
 
 
+def halt_firm() -> None:
+    """Create firm/HALT to pause the scheduler. Emits firm.halt event."""
+    from orchestrator.ledger import _emit
+    HALT_FILE.touch()
+    _emit("firm.halt", "human", "firm", {})
+
+
+def resume_firm() -> None:
+    """Remove firm/HALT to resume the scheduler. Emits firm.resume event."""
+    from orchestrator.ledger import _emit
+    HALT_FILE.unlink(missing_ok=True)
+    _emit("firm.resume", "human", "firm", {})
+
+
 def log(msg: str) -> None:
     print(f"[{datetime.utcnow().isoformat()}Z] {msg}", flush=True)
 
@@ -64,12 +78,15 @@ def start_session(role: str, prompt: str, agent_id: Optional[str] = None) -> int
     the agent_id directly; for parallel-researcher dispatch it's the
     specific researcher picked by the rotation rule.
     """
+    from orchestrator.ledger import _emit
     with ledger() as conn:
         cur = conn.execute(
             "INSERT INTO sessions (role, prompt, started_at, agent_id) VALUES (?, ?, ?, ?)",
             (role, prompt, _now(), agent_id),
         )
-        return cur.lastrowid
+        session_id = cur.lastrowid
+    _emit("session.started", agent_id or "scheduler", str(session_id), {"role": role})
+    return session_id
 
 
 def end_session(
@@ -79,13 +96,23 @@ def end_session(
     artifacts: Optional[list] = None,
     notes: str = "",
 ) -> None:
+    from orchestrator.ledger import _emit
+    # Look up agent_id before updating so we can use it as the event actor.
+    actor = "scheduler"
     with ledger() as conn:
+        row = conn.execute(
+            "SELECT agent_id FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if row and row["agent_id"]:
+            actor = row["agent_id"]
         conn.execute(
             """UPDATE sessions
                SET ended_at = ?, exit_code = ?, tokens_used = ?, artifacts_produced = ?, notes = ?
                WHERE session_id = ?""",
             (_now(), exit_code, tokens_used, json.dumps(artifacts or []), notes, session_id),
         )
+    outcome = "completed" if exit_code == 0 else f"exit_{exit_code}"
+    _emit("session.ended", actor, str(session_id), {"outcome": outcome})
 
 
 # ---------- Real claude -p dispatch ----------
@@ -727,6 +754,7 @@ def real_run_tech(
 # ---------- Auto-promotion (deterministic, no LLM) ----------
 def auto_promote() -> list[dict]:
     """Apply promotion_rules to strategies. Returns list of promotions made."""
+    from orchestrator.ledger import _emit
     promotions = []
     with ledger() as conn:
         rules = conn.execute("SELECT * FROM promotion_rules WHERE active = 1").fetchall()
@@ -752,6 +780,10 @@ def auto_promote() -> list[dict]:
                         "to": rule["to_stage"],
                         "rule": rule["rule_id"],
                     })
+    # Emit one transition.stage_changed per promotion AFTER the ledger context exits.
+    for p in promotions:
+        _emit("transition.stage_changed", "auto", p["strategy_id"],
+              {"old_stage": p["from"], "new_stage": p["to"]})
     return promotions
 
 

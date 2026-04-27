@@ -7,6 +7,8 @@ vague hypothesis, insufficient observations) without invoking an LLM.
 
 Principle: if a check can be expressed as code, it should be code.
 """
+from __future__ import annotations
+
 import json
 from pathlib import Path
 from typing import Tuple

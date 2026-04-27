@@ -1,0 +1,12 @@
+<div class="audit-mini">
+  {% for e in audit_events %}
+    <div class="audit-row">
+      <span class="audit-row__ts">{{ e.at[:19] if e.at else '' }}</span>
+      <span class="audit-row__actor">{{ e.actor or '—' }}</span>
+      <span class="audit-row__type">{{ e.type }}</span>
+      <span class="audit-row__target">{{ e.target or '' }}</span>
+    </div>
+  {% else %}
+    <div class="audit-row audit-row--empty">— no events yet —</div>
+  {% endfor %}
+</div>

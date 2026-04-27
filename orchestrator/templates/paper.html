@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/paper.css">{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+<!-- flint v1.4.0 WebSocket subscription. paper-ws.js reads data-ws-targets,
+     opens one /ws/paper/<id> per session, and dispatches the
+     custom 'flint-ws-poke' event to refresh the polled htmx panels. -->
+<div id="paper-ws"
+     data-ws-targets='{{ (ws_targets or []) | tojson }}'
+     data-flint-base="{{ flint_base or 'http://127.0.0.1:8000' }}">
+  <span id="paper-ws-status" data-state="connecting" class="ws-status">○ ws connecting</span>
+</div>
+<script src="/static/js/paper-ws.js" type="module" defer></script>
+
+{% call m.panel('PAPER PORTFOLIO', heavy=True) %}
+  <div id="paper-port" hx-get="/partials/paper_portfolio"
+       hx-trigger="every 10s, flint-ws-poke from:body">
+    {% include 'partials/paper_portfolio.html' %}
+  </div>
+{% endcall %}
+
+{% call m.panel('PAPER STRATEGIES') %}
+  <div id="paper-strats" hx-get="/partials/paper_strategies"
+       hx-trigger="every 10s, flint-ws-poke from:body">
+    {% include 'partials/paper_strategies.html' %}
+  </div>
+{% endcall %}
+
+{% call m.panel('PAPER PnL (AGGREGATE)') %}
+  <canvas id="paper-pnl-chart" width="900" height="220"></canvas>
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <script>
+    (function() {
+      var pts = {{ pnl_series | tojson }};
+      new Chart(document.getElementById('paper-pnl-chart'), {
+        type: 'line',
+        data: { labels: pts.map(function(p) { return p.t; }),
+                datasets: [{ data: pts.map(function(p) { return p.pnl; }),
+                             borderColor: '#e8a849', borderWidth: 1, fill: false, pointRadius: 0 }]},
+        options: { plugins: { legend: { display: false }},
+                   scales: { x: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { display: false }},
+                              y: { ticks: { color: '#78788a', font: { size: 10 }}, grid: { color: '#1f1f1f' }}}}
+      });
+    })();
+  </script>
+{% endcall %}
+
+{% call m.panel('KILLED SESSIONS') %}
+  <div id="killed" hx-get="/partials/killed_sessions" hx-trigger="every 15s">
+    {% include 'partials/killed_sessions.html' %}
+  </div>
+{% endcall %}
+
+<aside id="drawer" class="drawer"></aside>
+{% endblock %}

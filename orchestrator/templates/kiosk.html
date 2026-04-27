@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Kubera · kiosk</title>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/typography.css">
+<link rel="stylesheet" href="/static/css/scanline.css">
+<link rel="stylesheet" href="/static/css/panel.css">
+<link rel="stylesheet" href="/static/css/components.css">
+<link rel="stylesheet" href="/static/css/pages/kiosk.css">
+<script src="/static/js/ember-canvas.js" type="module" defer></script>
+<script src="/static/js/event-bus.js" type="module" defer></script>
+<script src="/static/js/kiosk-rotator.js" type="module" defer></script>
+</head>
+<body data-page="kiosk">
+<canvas id="ember" aria-hidden="true"></canvas>
+{% import 'macros.html' as m %}
+
+<section class="scene" data-scene="pipeline">
+  <h1 class="scene__label">PROMOTION PIPELINE</h1>
+  <div class="scene__body scene__body--big">{{ m.ascii_flow(counts) }}</div>
+  <div class="scene__quote">— the firm at a glance.</div>
+</section>
+
+<section class="scene" data-scene="approvals" hidden>
+  <h1 class="scene__label">APPROVALS · LAST 5</h1>
+  <div class="scene__body">
+    {% for r in approvals %}<div class="kiosk-row">{{ r.at[:19] }} · {{ r.actor }} ══▶ {{ r.target }}</div>
+    {% else %}<div class="muted">— none yet —</div>{% endfor %}
+  </div>
+  <div class="scene__quote">— what made it through.</div>
+</section>
+
+<section class="scene" data-scene="sessions" hidden>
+  <h1 class="scene__label">SESSIONS IN FLIGHT · {{ sessions|length }}</h1>
+  <div class="scene__body">
+    {% for s in sessions %}<div class="kiosk-row">{{ s.agent_id }} &nbsp; <span class="muted">{{ s.role }}</span> &nbsp; {{ s.session_id }}</div>
+    {% else %}<div class="muted">— all idle —</div>{% endfor %}
+  </div>
+  <div class="scene__quote">— the firm thinking.</div>
+</section>
+
+<section class="scene" data-scene="paper-pnl" hidden>
+  <h1 class="scene__label">PAPER PnL</h1>
+  <div class="scene__body muted">(aggregate chart lands in Phase 2)</div>
+  <div class="scene__quote">— the book, weighed.</div>
+</section>
+
+<section class="scene" data-scene="heartbeat" hidden>
+  <h1 class="scene__label">AGENTS</h1>
+  <div class="scene__body">
+    {% for a in heartbeat %}<div class="kiosk-row">
+      {{ m.status_dot('in_flight' if a.in_flight else ('active' if a.active else 'idle')) }}
+      {{ a.agent_id }} &nbsp; <span class="muted">{{ a.role }}</span>
+    </div>{% endfor %}
+  </div>
+  <div class="scene__quote">— who's at the desk.</div>
+</section>
+
+<section class="scene" data-scene="rejections" hidden>
+  <h1 class="scene__label">REJECTIONS · LAST 5</h1>
+  <div class="scene__body">
+    {% for r in rejections %}<div class="kiosk-row">{{ r.at[:19] }} · {{ r.actor }} — {{ r.target }}</div>
+    {% else %}<div class="muted">— none —</div>{% endfor %}
+  </div>
+  <div class="scene__quote">— what the qsd refused.</div>
+</section>
+
+{% if has_live_real %}
+<section class="scene" data-scene="live-book" hidden>
+  <h1 class="scene__label" style="color: var(--cyan)">LIVE BOOK · REAL CAPITAL</h1>
+  <div class="scene__body">
+    {% for s in live_real %}<div class="kiosk-row">
+      {{ s.strategy_id }} &nbsp;
+      <span style="color: var(--cyan)">${{ '{:,.0f}'.format(s.live_capital_usd or 0) }}</span> &nbsp;
+      <span class="muted">{{ s.live_venue or '—' }}</span> &nbsp;
+      <span class="{% if (s.live_pnl_usd or 0) >= 0 %}num--pos{% else %}num--neg{% endif %}">
+        {{ ('%+.0f' % s.live_pnl_usd) if s.live_pnl_usd is not none else '—' }}
+      </span>
+    </div>{% endfor %}
+  </div>
+  <div class="scene__quote">— skin in the game.</div>
+</section>
+{% endif %}
+
+{# Phase 2 — high-weight breaking scenes (kept hidden; the interrupt rule
+   in kiosk-rotator.js shows them on the matching kubera:* event). #}
+<section class="scene scene--breaking" data-scene="breaking-signoff" hidden>
+  <h1 class="scene__label" style="color: var(--cyan)">SIGNOFF · LIVE_REAL</h1>
+  <div class="scene__body scene__body--big">a strategy just went live with real capital.</div>
+</section>
+<section class="scene scene--breaking" data-scene="breaking-kill" hidden>
+  <h1 class="scene__label" style="color: var(--magenta)">KILL</h1>
+  <div class="scene__body scene__body--big">a session was killed.</div>
+</section>
+<section class="scene scene--breaking" data-scene="breaking-halt" hidden>
+  <h1 class="scene__label" style="color: var(--magenta)">HALTED</h1>
+  <div class="scene__body scene__body--big">firm scheduling is paused.</div>
+</section>
+<section class="scene scene--breaking" data-scene="breaking-resume" hidden>
+  <h1 class="scene__label" style="color: var(--cyan)">RESUMED</h1>
+  <div class="scene__body scene__body--big">firm scheduling is back online.</div>
+</section>
+<section class="scene scene--breaking" data-scene="breaking-livereal" hidden>
+  <h1 class="scene__label" style="color: var(--cyan)">PROMOTED · LIVE_REAL</h1>
+  <div class="scene__body scene__body--big">automatic promotion into the live book.</div>
+</section>
+</body>
+</html>

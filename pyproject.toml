@@ -3,7 +3,11 @@ name = "kubera"
 version = "0.1.0"
 description = "Multi-agent quant firm simulation, Claude Code driven"
 requires-python = ">=3.11"
-dependencies = ["jsonschema>=4.0"]
+dependencies = [
+  "jsonschema>=4.0",
+  "flask>=3.0",
+  "libsql-client>=0.3",
+]
 
 [project.scripts]
 kub = "orchestrator.cli:main"

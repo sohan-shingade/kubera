@@ -1,0 +1,28 @@
+body[data-page="kiosk"] { cursor: none; overflow: hidden; }
+.scene { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 8vw; }
+.scene[hidden] { display: none; }
+.scene__label { font-family: var(--font-mono); color: var(--amber); font-size: 14px; letter-spacing: .35em; text-transform: uppercase; margin-bottom: 40px; }
+.scene__body { font-size: 28px; line-height: 1.6; color: var(--terminal); max-width: 1100px; }
+.scene__body--big { font-size: 18px; }
+.kiosk-row { font-size: 22px; padding: 8px 0; }
+.muted { color: var(--ghost); font-size: 14px; }
+
+/* Phase 2: high-weight interrupt scenes */
+.scene--breaking { animation: scene-fade-in 700ms ease-out; }
+@keyframes scene-fade-in { from { opacity: 0 } to { opacity: 1 } }
+.scene--breaking .scene__label { font-size: 22px; letter-spacing: .4em; }
+@media (prefers-reduced-motion: reduce) { .scene--breaking { animation: none; } }
+
+/* Phase 3: scene fade-in + Playfair quote per scene */
+.scene { animation: scene-fade-in 700ms ease-out; }
+.scene__quote {
+  font-family: var(--font-display); font-style: italic;
+  color: var(--ghost); font-size: 14px; margin-top: 36px;
+  letter-spacing: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene { animation: none; }
+}
+
+/* Use cyan instead of legacy amber for the scene label */
+.scene__label { color: var(--cyan); }

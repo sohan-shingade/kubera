@@ -1,0 +1,10 @@
+<ul class="palette-targets">
+  {% for r in rows %}
+  <li data-id="{{ r.strategy_id }}">
+    <span class="palette-target-id">{{ r.strategy_id }}</span>
+    <span class="palette-target-name">{{ r.strategy_name or '—' }}</span>
+  </li>
+  {% else %}
+  <li class="palette-targets__empty">— no strategies pending signoff —</li>
+  {% endfor %}
+</ul>

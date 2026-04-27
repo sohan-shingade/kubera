@@ -1,0 +1,69 @@
+{
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "SOL-PERP on Hyperliquid",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "Hyperliquid SOL-PERP 24h volume > $200M; resting top-of-book depth typically $0.5-1.5M per side"
+  },
+  "economic_hypothesis": {
+    "claim": "When the slope of EMA-smoothed Hyperliquid SOL-PERP funding (short-EMA minus long-EMA) reaches an extreme z-score relative to its trailing distribution, the next-cycle SOL-PERP price drift mean-reverts AGAINST that slope, because the slope extreme marks the point where market makers' inventory carry costs exceed the funding receipts and they begin walking quotes back to recycle that inventory.",
+    "mechanism": "The Hyperliquid SOL-PERP MM cohort (Wintermute, GSR, Amber, plus a tail of professional perp MMs) absorbs the late-trend retail directional flow at the offer/bid. Funding receipts compensate them for the carry on the resulting inventory, but inventory itself is a separate growing cost (VAR/margin/correlation-hedge slippage) that funding does NOT cover one-for-one when positioning becomes asymmetric. The funding-slope z-score (short-EMA vs long-EMA, normalized over a 168h window) is a low-noise estimator of WHERE in the inventory-build cycle the venue currently is. When that slope reaches a z-extreme, MMs widen their bid (if absorbing longs) or tighten their offer (if absorbing shorts), which generates passive sell or buy pressure that walks price AGAINST the recent slope direction over the following 12-36 hours. We capture this by entering the opposite side at the z-cross and holding for 24 hours.",
+    "why_persists": "Capacity-constrained, not information-gapped. Inventory-aware quoting on Hyperliquid SOL-PERP requires (a) a real-time HL position-limit feed integrated with the MM's inventory P&L, (b) venue-specific risk infra that competes against latency-sensitive alpha shops for engineer time, and (c) willingness to hold the slope-fade trade through the 24h window when other carry strategies are demanding the same balance sheet. Only a handful of desks run all three; the marginal capacity below ~$2-5M per cycle goes uncontested.",
+    "expected_capacity_usd": 2500000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "ema_short = EMA(funding_rate, halflife=24h); ema_long = EMA(funding_rate, halflife=168h); slope = ema_short - ema_long; z = (slope - mean(slope, 168h)) / std(slope, 168h); if flat AND |z| >= 1.5: enter side = SHORT if slope > 0 else LONG, size = 0.5 * cash / close; exit after 24h hold (timed).",
+    "lookback_window": "168h (z-score window); 24h short-EMA halflife; 168h long-EMA halflife",
+    "rebalance_frequency": "intraday",
+    "signal_direction": "long_short",
+    "transformations": [
+      "EMA smoothing of hourly venue funding rates at two halflives (24h, 168h)",
+      "Slope = EMA_short - EMA_long",
+      "Rolling 168h z-score on slope, excluding current bar (no leakage)",
+      "Threshold |z| >= 1.5 for entry; opposite-sign entry vs slope",
+      "Timed 24h exit; no pyramiding (one open position at a time)"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Hyperliquid funding rates (hourly, ingested via HyperliquidFundingProvider, store table venue_funding_rates)",
+      "Pyth-priced SOL-PERP hourly OHLC candles (store table candles)"
+    ],
+    "history_required": "2y hourly funding + candles (used: 2023-11-01 \u2192 2026-01-15)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": -0.893,
+    "out_of_sample_sharpe": -0.073,
+    "observations": 15082,
+    "sample_period": {
+      "start": "2025-05-01",
+      "end": "2026-01-15"
+    },
+    "max_drawdown_pct": -11.003,
+    "turnover_annualized": 144.133,
+    "regime_stability_notes": "Honest-mediocre result. Bridge-measured OOS rf-adjusted Sharpe is -0.073 (gross IR +0.269); total return over the 8.5-month OOS window is +5.05% with max DD -11%. The IS window (2023-11-01 \u2192 2025-04-30) was sharply negative (rf-adj -0.893) \u2014 consistent with the hypothesis that the BTC-spot-ETF-driven 2024 trend regime suppressed inventory-recycle reversion (MMs were continuously net-short into a one-way market). The OOS regime (post-2025-05) was more two-sided, allowing the slope-fade to break even before fees and earn small alpha gross. This signal is below the 0.5 net-of-fees promotion bar. Submitting it for QSD review as honest negative evidence: the funding-slope-fade-on-SOL-only mechanism does not pay net of 5bp taker fees in single-leg form. A useful follow-up would be a market-neutral version (long Hyperliquid / short OKX same-direction slope-extreme) once the OKX-vs-HL spread series is long enough."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 5,
+    "academic_references": [
+      "Funding rate term-structure literature (BitMEX research notes 2020-2022)",
+      "Inventory-aware market-making (Avellaneda & Stoikov 2008)",
+      "Crypto perp basis / carry meta-analyses (Makarov & Schoar 2020, 2023)"
+    ],
+    "correlation_to_existing_book_estimate": 0.15
+  },
+  "cost_budget": {
+    "tokens_used": 38000,
+    "compute_seconds": 240
+  },
+  "signal_id": "sig_b6ff9d4cb040",
+  "created_at": "2026-04-25T06:02:07.326277Z",
+  "status": "submitted"
+}

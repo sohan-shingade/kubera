@@ -1,0 +1,17 @@
+{% import 'macros.html' as m %}
+<table class="table">
+  <thead><tr><th>id</th><th>researcher</th><th>status</th><th>created</th></tr></thead>
+  <tbody>
+  {% for s in signals %}
+    <tr data-signal-id="{{ s.signal_id }}"
+        hx-get="/partials/signal/{{ s.signal_id }}" hx-target="#drawer" hx-trigger="click">
+      <td>{{ s.signal_id }}</td>
+      <td>{{ s.researcher_id }}</td>
+      <td>{{ s.status }}</td>
+      <td class="num">{{ (s.created_at or '')[11:19] or '—' }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">— no signals —</td></tr>
+  {% endfor %}
+  </tbody>
+</table>

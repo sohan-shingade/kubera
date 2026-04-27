@@ -1,0 +1,45 @@
+{% import 'macros.html' as m %}
+{% call m.panel('PIPELINE') %}
+<div class="cockpit-spine">
+  {% set stages = [
+    ('submit',               'submit',     'researcher'),
+    ('review',               'review',     'qsd'),
+    ('approved',             'approved',   'qsd'),
+    ('backtested',           'backtested', 'tech'),
+    ('paper_trading',        'paper',      'auto'),
+    ('live_simulated',       'live_sim',   'auto'),
+    ('live_pending_signoff', 'signoff',    'auto → human'),
+    ('live_real',            'live_real',  'human ✓'),
+  ] %}
+  {% for key, label, actor in stages %}
+    <div class="cockpit-spine__slot{% if key == 'live_real' %} cockpit-spine__slot--terminal{% endif %}"
+         data-stage="{{ key }}">
+      <div class="cockpit-spine__label">{{ label|upper }}</div>
+      <div class="cockpit-spine__count">{{ counts[key] }}</div>
+      <div class="cockpit-spine__actor muted">{{ actor }}</div>
+    </div>
+    {% if not loop.last %}<div class="cockpit-spine__arrow">→</div>{% endif %}
+  {% endfor %}
+</div>
+{% if funnel %}
+<p class="muted cockpit-spine__funnel">
+  funnel:
+  <b>{{ funnel.submitted }}</b> submitted →
+  <b>{{ funnel.passed_qsd }}</b> qsd-passed
+  {% if funnel.qsd_pass_rate is not none %}<span>({{ funnel.qsd_pass_rate }}%)</span>{% endif %} →
+  <b>{{ funnel.strategies }}</b> built
+  {% if funnel.tech_yield is not none %}<span>({{ funnel.tech_yield }}%)</span>{% endif %} →
+  <b>{{ funnel.paper }}</b> paper
+  {% if funnel.paper_promote is not none %}<span>({{ funnel.paper_promote }}%)</span>{% endif %} →
+  <b>{{ funnel.livesim }}</b> livesim+
+  {% if funnel.livesim_promote is not none %}<span>({{ funnel.livesim_promote }}%)</span>{% endif %} →
+  <b>{{ funnel.live_real }}</b> live_real
+</p>
+{% endif %}
+{% if last %}
+  <p class="muted cockpit-spine__last">
+    last: <span class="cockpit-spine__last-id">{{ last.entity_id }}</span>
+    · {{ last.to_status }} · by {{ last.actor }} · {{ last.occurred_at[:19] }}
+  </p>
+{% endif %}
+{% endcall %}

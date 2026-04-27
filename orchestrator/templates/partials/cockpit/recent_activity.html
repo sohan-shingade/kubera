@@ -1,0 +1,18 @@
+{% import 'macros.html' as m %}
+{% call m.panel('RECENT ACTIVITY') %}
+<table class="table">
+  {{ m.table_header(['ts','actor','to','entity']) }}
+  <tbody>
+  {% for e in events %}
+    <tr>
+      <td class="muted">{{ e.occurred_at[:19] if e.occurred_at else '—' }}</td>
+      <td>{{ e.actor }}</td>
+      <td>{{ e.to_status if e.to_status else '—' }}</td>
+      <td class="muted">{{ e.entity_id }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">— no recent transitions —</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endcall %}

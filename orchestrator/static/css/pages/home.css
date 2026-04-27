@@ -1,0 +1,18 @@
+.home-row { display: grid; grid-template-columns: 1fr; gap: 0; margin-bottom: 6px; }
+.home-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+  gap: 0;
+  margin-top: 0;
+}
+.home-grid .panel { margin: 0; }
+.home-grid .panel + .panel { border-left: none; }
+.ticker { display:flex; flex-direction:column; gap:4px; max-height: 320px; overflow-y: auto; }
+.vitals { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; }
+.heartbeat { display:flex; flex-wrap:wrap; gap: 14px 22px; font-size: 12px; }
+.heartbeat__name { color: var(--terminal); }
+.sessions { display:flex; flex-direction:column; gap:2px; font-size:12px; }
+.session-row { display: grid; grid-template-columns: 1fr 1fr 100px 200px; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--panel-hi); }
+.session-row--empty { color: var(--ghost); grid-template-columns: 1fr; }
+.muted { color: var(--ghost); font-size: 11px; margin-top: 10px; }
+.label { font-size: 9px; color: var(--ghost); letter-spacing: var(--track-label); text-transform: uppercase; }

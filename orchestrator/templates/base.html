@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}Kubera{% endblock %}</title>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/typography.css">
+<link rel="stylesheet" href="/static/css/scanline.css">
+<link rel="stylesheet" href="/static/css/panel.css">
+<link rel="stylesheet" href="/static/css/components.css">
+{% block css %}{% endblock %}
+<script src="/static/vendor/htmx.min.js" defer></script>
+<script src="/static/js/keyboard-nav.js" type="module" defer></script>
+<script src="/static/js/ember-canvas.js" type="module" defer></script>
+<script src="/static/js/event-bus.js" type="module" defer></script>
+<script src="/static/js/value-flash.js" type="module" defer></script>
+<script src="/static/js/sound.js" type="module" defer></script>
+<script src="/static/js/command-palette.js" type="module" defer></script>
+<script src="/static/js/cockpit-keybinds.js" type="module" defer></script>
+{% block js %}{% endblock %}
+</head>
+<body data-page="{{ active_page|default('home') }}">
+<canvas id="ember" aria-hidden="true"></canvas>
+
+<header class="status-strip" id="status-strip"
+        hx-get="/partials/status_strip" hx-trigger="every 5s" hx-swap="innerHTML">
+  {% include 'partials/status_strip.html' ignore missing %}
+</header>
+
+<nav class="topnav">
+  <a class="topnav__brand" href="/">KUBERA</a>
+  <ul class="topnav__items">
+    {% set items = [('/', 'HOME', '1'), ('/paper','PAPER','2'),
+                    ('/live','LIVE','3'), ('/agents','AGENTS','4'),
+                    ('/log','LOG','5'), ('/explainer','EXPLAIN','6')] %}
+    {% for href,label,key in items %}
+      <li><a class="topnav__link" href="{{ href }}" data-key="{{ key }}"
+             {% if request.path == href or (href == '/' and request.path == '/') %}aria-current="page"{% endif %}>
+        <span class="topnav__bracket">[</span>
+        <span class="topnav__key">{{ key }}</span>
+        <span class="topnav__bracket">]</span>
+        <span class="topnav__label">{{ label }}</span>
+      </a></li>
+    {% endfor %}
+  </ul>
+  <div class="topnav__right">
+    {% if not read_only %}
+    <a class="topnav__kiosk" href="/kiosk" title="K" data-key="k">&#8858; KIOSK</a>
+    {% else %}
+    <span class="topnav__readonly muted" style="font-size:10px; letter-spacing:.1em">[ READ-ONLY ]</span>
+    {% endif %}
+    <span id="clock" class="topnav__clock">—</span>
+  </div>
+</nav>
+
+<main class="page">{% block content %}{% endblock %}</main>
+
+<footer class="topfoot">
+  <span>KUBERA · autonomous firm</span>
+  <span class="playfair-italic" id="idle-tagline"></span>
+  <span id="sse-state" class="topnav__sse" data-state="connecting">○ connecting</span>
+</footer>
+</body>
+</html>

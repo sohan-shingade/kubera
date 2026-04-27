@@ -1,0 +1,65 @@
+{
+  "researcher_id": "researcher_alice",
+  "asset_class": "solana_perps",
+  "universe": {
+    "specification": "SOL-PERP on Hyperliquid",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "24h perp volume > $50M on venue"
+  },
+  "economic_hypothesis": {
+    "claim": "Drift perp funding rates above the 95th percentile of their 30-day distribution predict 8-hour mean-reversion of the mark price, because overleveraged longs are being forced to pay shorts at unsustainable rates.",
+    "mechanism": "When perp funding spikes, it signals that longs are overextended relative to spot. Market makers providing liquidity to longs accumulate short inventory and require compensation via funding to hold it. Historically these spikes resolve as either (a) retail longs get liquidated on a spot pullback or (b) funding itself makes the position uneconomic and longs unwind. Both resolutions push mark back toward spot-implied fair value within 4-12 hours. The specific mechanism is inventory risk compensation for market makers combined with retail capitulation.",
+    "why_persists": "Retail on Drift is sticky \u2014 they don't close positions just because funding is expensive, because they're directionally committed. Professional arbs exist but capacity is limited by Drift's orderbook depth (~$5M per side) and the 8-hour funding cycle means arbs can't hold indefinitely. The persistence is a capacity constraint, not an information gap.",
+    "expected_capacity_usd": 2000000,
+    "expected_half_life_days": 90
+  },
+  "signal_construction": {
+    "formula": "z = (current_funding - mean_30d_funding) / std_30d_funding; signal = -sign(z) if abs(z) > 2 else 0",
+    "lookback_window": "30d",
+    "rebalance_frequency": "event_driven",
+    "signal_direction": "long_short",
+    "transformations": [
+      "30d rolling z-score",
+      "threshold at |z| > 2"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Drift S3 CSVs historical funding",
+      "Drift Data API live funding"
+    ],
+    "history_required": "2y 8-hour funding observations",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.8,
+    "out_of_sample_sharpe": 1.4,
+    "observations": 720,
+    "sample_period": {
+      "start": "2023-04-01",
+      "end": "2025-04-01"
+    },
+    "max_drawdown_pct": -0.09,
+    "turnover_annualized": 120.0,
+    "regime_stability_notes": "Sharpe degrades in low-vol regimes (<40% annualized BTC vol) but stays positive"
+  },
+  "prior_art_check": {
+    "related_signals_tried": 3,
+    "academic_references": [
+      "Makarov/Schoar funding rate papers",
+      "BitMEX research notes"
+    ],
+    "correlation_to_existing_book_estimate": 0.1
+  },
+  "cost_budget": {
+    "tokens_used": 18500,
+    "compute_seconds": 72
+  },
+  "signal_id": "sig_511470d8baf0",
+  "created_at": "2026-04-25T19:53:39.919506Z",
+  "status": "submitted"
+}

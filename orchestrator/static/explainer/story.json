@@ -1,0 +1,62 @@
+{
+  "title": "How a signal becomes live_real",
+  "duration_ms": 90000,
+  "scenes": [
+    {
+      "id": "submit",
+      "duration_ms": 12000,
+      "stage_after": "submitted",
+      "actor": "researcher_so",
+      "headline": "researcher_so submits sig_demo",
+      "body": "A researcher agent reads firm/research_agenda.md, writes a Flint Strategy in Python, and submits via `kub signal submit`. The signal lands in the under_review queue."
+    },
+    {
+      "id": "review",
+      "duration_ms": 14000,
+      "stage_after": "approved",
+      "actor": "qsd_so",
+      "headline": "qsd_so reviews sig_demo · approved",
+      "body": "QSD checks for data leakage, sizing sanity, correlation to existing book, and reproducibility of the prelim backtest. Approved signals advance to the implementation queue."
+    },
+    {
+      "id": "backtest",
+      "duration_ms": 14000,
+      "stage_after": "backtested",
+      "actor": "tech_so",
+      "headline": "tech_so backtests · str_demo · OOS Sharpe 1.12",
+      "body": "Tech agent runs the strategy through Flint's bridge with a held-out OOS window. Records full result dict to the ledger; promotion thresholds read from firm/strategy_config.yaml."
+    },
+    {
+      "id": "paper",
+      "duration_ms": 14000,
+      "stage_after": "paper_trading",
+      "actor": "auto",
+      "headline": "auto-promote · paper_trading",
+      "body": "Auto-promoter reads OOS + walk-forward Sharpe, gates against bt_to_paper rule. Paper session starts on the venue declared in signal.universe.venues. Fills accumulate via the live data feed."
+    },
+    {
+      "id": "livesim",
+      "duration_ms": 14000,
+      "stage_after": "live_simulated",
+      "actor": "auto",
+      "headline": "auto-promote · live_simulated",
+      "body": "After 14 paper days at Sharpe ≥ 0.8, the auto-promoter advances the strategy to live_simulated. Same paper engine, same data — the label change tells the operator the strategy has cleared its first quality gate."
+    },
+    {
+      "id": "pending",
+      "duration_ms": 14000,
+      "stage_after": "live_pending_signoff",
+      "actor": "auto",
+      "headline": "auto-promote · live_pending_signoff · awaiting human",
+      "body": "30 paper days at Sharpe ≥ 1.0. The strategy is now waiting for the operator to type the strategy id into the signoff ritual at /signoff/<strategy_id>. The auto-promoter goes no further."
+    },
+    {
+      "id": "signoff",
+      "duration_ms": 8000,
+      "stage_after": "live_real",
+      "actor": "human",
+      "headline": "human · signoff · live_real",
+      "body": "Operator types the strategy id, supplies a reason, submits. The dashboard's signoff ritual calls human_approve_live; the kiosk interrupts to a SIGNOFF · LIVE_REAL breaking scene. Real capital is now deployed."
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{% import 'macros.html' as m %}
+<div class="stage-filter">
+  <a href="?stage=" hx-get="/partials/home_strategies" hx-target="#home-strategies"
+     class="chip{% if not stage %} chip--on{% endif %}">all</a>
+  {% for s in stages %}
+    <a href="?stage={{ s }}" hx-get="/partials/home_strategies?stage={{ s }}" hx-target="#home-strategies"
+       class="chip{% if stage == s %} chip--on{% endif %}">{{ s }}</a>
+  {% endfor %}
+</div>
+<table class="table">
+  <thead><tr><th>id</th><th>name</th><th>stage</th><th class="num">OOS</th><th class="num">PaperShp</th><th class="num">PnL</th><th class="num">days</th></tr></thead>
+  <tbody>
+  {% for st in strategies %}
+    <tr data-strategy-id="{{ st.strategy_id }}"
+        hx-get="/partials/strategy/{{ st.strategy_id }}" hx-target="#drawer" hx-trigger="click">
+      <td>{{ st.strategy_id }}</td>
+      <td>{{ st.strategy_name or '—' }}</td>
+      <td>{{ m.stage_pill(st.stage) }}</td>
+      <td class="num">{{ '%.2f' % st.oos_sharpe if st.oos_sharpe is not none else '—' }}</td>
+      <td class="num">{{ '%.2f' % st.paper_sharpe if st.paper_sharpe is not none else '—' }}</td>
+      <td class="num {{ 'num--pos' if (st.paper_pnl_usd or 0)>0 else ('num--neg' if (st.paper_pnl_usd or 0)<0 else '') }}">{{ ('%+.0f' % st.paper_pnl_usd) if st.paper_pnl_usd is not none else '—' }}</td>
+      <td class="num">{{ st.paper_days_completed or 0 }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">— no strategies in this stage —</td></tr>
+  {% endfor %}
+  </tbody>
+</table>

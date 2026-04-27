@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/log.css">{% endblock %}
+{% block js %}<script src="/static/js/log-nav.js" type="module" defer></script>{% endblock %}
+{% block content %}
+{% import 'macros.html' as m %}
+
+{% call m.panel('AUDIT LOG') %}
+  <div class="log-filters">
+    {% for g in groups %}
+      <a class="chip{% if group == g %} chip--on{% endif %}" href="/log?group={{ g }}">{{ g }}</a>
+    {% endfor %}
+  </div>
+  <table class="table log-table">
+    {{ m.table_header(['at','actor','type','target']) }}
+    <tbody>
+    {% for e in events %}
+      <tr class="log-row" tabindex="0">
+        <td>{{ e.at[:19] }}</td><td>{{ e.actor }}</td><td>{{ e.type }}</td><td>{{ e.target }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endcall %}
+{% endblock %}

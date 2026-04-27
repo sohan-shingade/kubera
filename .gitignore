@@ -79,3 +79,4 @@ credentials.json
 # Tmp
 /tmp/
 *.tmp
+.vercel

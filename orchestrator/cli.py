@@ -181,6 +181,10 @@ def cmd_human_approve_live(args):
                VALUES ('strategy', ?, 'live_pending_signoff', 'live_real', ?, ?, ?)""",
             (args.strategy_id, f"human:{args.name}", _now(), args.notes),
         )
+    from orchestrator.ledger import _emit
+    _emit("human.signoff", args.name, args.strategy_id, {"reason": args.notes})
+    _emit("transition.stage_changed", "human", args.strategy_id,
+          {"old_stage": "live_pending_signoff", "new_stage": "live_real"})
     _ok(f"Strategy {args.strategy_id} promoted to LIVE_REAL by {args.name}")
 
 

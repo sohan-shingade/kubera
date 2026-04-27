@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block css %}<link rel="stylesheet" href="/static/css/pages/cockpit.css">{% endblock %}
+{% block content %}
+
+<div id="cockpit-hero" class="cockpit-zone"
+     hx-get="/partials/cockpit/hero" hx-trigger="every 5s, flint-ws-poke from:body" hx-swap="innerHTML">
+  {% include 'partials/cockpit/hero.html' %}
+</div>
+
+<div id="cockpit-pipeline" class="cockpit-zone"
+     hx-get="/partials/cockpit/pipeline_spine" hx-trigger="every 5s, flint-ws-poke from:body" hx-swap="innerHTML">
+  {% include 'partials/cockpit/pipeline_spine.html' %}
+</div>
+
+<div class="cockpit-row">
+  <div id="cockpit-now-playing" class="cockpit-zone"
+       hx-get="/partials/cockpit/now_playing" hx-trigger="every 3s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/now_playing.html' %}
+  </div>
+  <div id="cockpit-agents-live" class="cockpit-zone"
+       hx-get="/partials/cockpit/agents_live" hx-trigger="every 5s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/agents_live.html' %}
+  </div>
+</div>
+
+<div id="cockpit-trading-book" class="cockpit-zone"
+     hx-get="/partials/cockpit/trading_book" hx-trigger="every 10s, flint-ws-poke from:body" hx-swap="innerHTML">
+  {% include 'partials/cockpit/trading_book.html' %}
+</div>
+
+<div class="cockpit-row">
+  <div id="cockpit-signals-all" class="cockpit-zone"
+       hx-get="/partials/cockpit/signals_all" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/signals_all.html' %}
+  </div>
+  <div id="cockpit-strategies-all" class="cockpit-zone"
+       hx-get="/partials/cockpit/strategies_all" hx-trigger="every 10s, flint-ws-poke from:body" hx-swap="innerHTML">
+    {% include 'partials/cockpit/strategies_all.html' %}
+  </div>
+</div>
+
+<div class="cockpit-row">
+  <div id="cockpit-recent-activity" class="cockpit-zone"
+       hx-get="/partials/cockpit/recent_activity" hx-trigger="every 5s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/recent_activity.html' %}
+  </div>
+  <div id="cockpit-rejections" class="cockpit-zone"
+       hx-get="/partials/cockpit/rejections" hx-trigger="every 15s" hx-swap="innerHTML">
+    {% include 'partials/cockpit/rejections.html' %}
+  </div>
+</div>
+
+<div id="cockpit-cost-ledger" class="cockpit-zone"
+     hx-get="/partials/cockpit/cost_ledger" hx-trigger="every 30s" hx-swap="innerHTML">
+  {% include 'partials/cockpit/cost_ledger.html' %}
+</div>
+
+<aside id="drawer" class="drawer"></aside>
+{% endblock %}

@@ -316,7 +316,17 @@ def run_backtest(strategy_path: Path, config: dict) -> dict:
         try:
             for m in markets:
                 candles_by_market[m] = _read_candles(conn, m, resolution_s, start_ts, end_ts)
-            if config.get("include_funding", False):
+            # Funding rates are loaded by default for ALL backtests. Perp
+            # strategies use them as signals and the engine uses them to
+            # accrue/discount margin per the venue's funding schedule.
+            # Bug 2026-04-27: strat_869144283b2c (BTC funding-slope reversion)
+            # auto-promoted with 0 OOS / 0 trades because the orchestrator
+            # bridge ran without `include_funding` set, so the strategy's
+            # `ctx.get_funding_rates()` returned empty and never fired.
+            # Researcher + QSD bridges had their own configs with funding
+            # enabled and saw 39 trades / 1.60 Sharpe. Default-on closes the
+            # gap. Explicit `include_funding=False` still opts out.
+            if config.get("include_funding", True):
                 funding_rates_list = []
                 for m in markets:
                     funding_rates_list.extend(

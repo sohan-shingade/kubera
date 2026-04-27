@@ -15,13 +15,15 @@ Non-responsibilities (delegated, do not bloat this file):
 - The agents themselves are invoked via Claude Code subagents; this file is the
   driver that reads their outputs and files them.
 """
+from __future__ import annotations
+
 import json
 import uuid
 from datetime import datetime, date
 from pathlib import Path
 from typing import Literal
 
-from .ledger import ledger, init_ledger
+from .ledger import ledger, init_ledger, human_approve_live as _ledger_human_approve_live
 from .validators import (
     validate_signal_structure,
     validate_strategy_structure,
@@ -376,31 +378,19 @@ def pending_human_signoff() -> list[dict]:
 # ---------- Human signoff gate (non-negotiable) ----------
 def human_approve_live(strategy_id: str, human_name: str, notes: str) -> None:
     """
-    The ONLY way a strategy reaches 'live' stage. Must be called by a human,
+    The ONLY way a strategy reaches 'live_real' stage. Must be called by a human,
     not an agent. The orchestrator cannot and will not bypass this gate.
+
+    Delegates to ledger.human_approve_live (the single canonical implementation)
+    which transitions stage to live_real and emits human.signoff +
+    transition.stage_changed events.
     """
-    with ledger() as conn:
-        current = conn.execute(
-            "SELECT stage FROM strategies WHERE strategy_id = ?", (strategy_id,)
-        ).fetchone()
-        if not current:
-            raise ValueError(f"Strategy {strategy_id} not found")
-        if current["stage"] != "live_pending_signoff":
-            raise ValueError(
-                f"Strategy {strategy_id} is in stage '{current['stage']}', "
-                f"not 'live_pending_signoff'. Cannot promote."
-            )
-        conn.execute(
-            """UPDATE strategies
-               SET stage = 'live', human_signed_off_by = ?, human_signed_off_at = ?
-               WHERE strategy_id = ?""",
-            (human_name, _now(), strategy_id),
-        )
-        conn.execute(
-            """INSERT INTO transitions (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            ("strategy", strategy_id, "live_pending_signoff", "live", f"human:{human_name}", _now(), notes),
-        )
+    _ledger_human_approve_live(
+        None,  # conn_or_path=None means use default LEDGER_PATH
+        strategy_id,
+        operator=human_name,
+        reason=notes,
+    )
 
 
 if __name__ == "__main__":

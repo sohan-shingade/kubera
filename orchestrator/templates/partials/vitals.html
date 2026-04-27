@@ -1,0 +1,9 @@
+{% import 'macros.html' as m %}
+<div class="vitals">
+  {{ m.stat('sessions/hr', v.sessions_hr) }}
+  {{ m.stat('paper equity', v.paper_equity) }}
+  {{ m.stat('live capital', v.live_capital, tone='phosphor' if v.live_capital != '— · idle' else 'neutral') }}
+  {{ m.stat('pending signoff', v.pending_signoff, tone='pending' if v.pending_signoff else 'neutral') }}
+  {{ m.stat('HALT', ('● halted' if v.halted else '○ clear'),
+            tone='loss' if v.halted else 'neutral') }}
+</div>
