@@ -23,3 +23,31 @@ def test_signal_drawer_renders_reason_and_code(client, fixture_ledger):
 def test_drawer_404_for_unknown_id(client, fixture_ledger):
     assert client.get("/partials/strategy/nope").status_code == 404
     assert client.get("/partials/signal/nope").status_code == 404
+
+
+def test_drawer_paper_pnl_includes_baseline(client, fixture_ledger):
+    """Lifetime PnL (baseline + current) must match what /paper renders.
+
+    Regression: after restarting a risk_stopped session, strat_07efecc0
+    showed +$527 in the paper list (which sums baseline + current) but
+    +$0 in the drawer (which only read paper_pnl_usd). Two views of
+    the same strategy disagreed.
+    """
+    import sqlite3
+    seed_test_parents(fixture_ledger, researcher_id="r_x", signal_id="sig_x",
+                      strategy_id="str_x")
+    promote_strategy_stage(fixture_ledger, "str_x", "backtested", "paper_trading", "auto")
+    con = sqlite3.connect(fixture_ledger)
+    con.execute(
+        "UPDATE strategies SET paper_pnl_baseline_usd=?, paper_pnl_usd=?, "
+        "  venue_paper_id=?, market=?, venue=? WHERE strategy_id=?",
+        (500.0, 0.0, "vsess", "BTC-PERP", "hyperliquid", "str_x"),
+    )
+    con.commit(); con.close()
+
+    body = client.get("/partials/strategy/str_x").get_data(as_text=True)
+    # Drawer should render lifetime PnL (+500), not raw $0 session PnL.
+    assert "+500" in body, (
+        "Drawer ignored paper_pnl_baseline_usd. PnL block:\n" +
+        body[max(0, body.find("Paper PnL")):body.find("Paper PnL")+300]
+    )

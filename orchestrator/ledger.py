@@ -267,6 +267,44 @@ def apply_session_agent_id_migration(path: Path) -> None:
         conn.close()
 
 
+def apply_paper_lifetime_migration(path: Path) -> None:
+    """Adds columns to `strategies` so the public mirror can render data
+    that lives only on disk / Flint locally. Idempotent.
+
+    - oos_pnl_usd / oos_trades / oos_days: backtest summary stats (so
+      `backtested`-stage strats show OOS PnL on the cloud, where
+      firm/strategies/<id>/raw/ artifacts aren't available).
+    - market / venue: trading-book identity (so the paper page shows
+      "hyperliquid · BTC-PERP" instead of the opaque flint session id).
+    - paper_pnl_baseline_usd: lifetime PnL accumulator across paper
+      session restarts. Without it, restarting a risk_stopped session
+      zeroed out the prior PnL (e.g. strat_07efecc0's +$527 vanished
+      when it was restarted with a fresh session).
+    """
+    conn = sqlite3.connect(path)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(strategies)")}
+        for col, ddl in [
+            ("oos_pnl_usd",            "ALTER TABLE strategies ADD COLUMN oos_pnl_usd REAL"),
+            ("oos_trades",             "ALTER TABLE strategies ADD COLUMN oos_trades INTEGER"),
+            ("oos_days",               "ALTER TABLE strategies ADD COLUMN oos_days INTEGER"),
+            ("market",                 "ALTER TABLE strategies ADD COLUMN market TEXT"),
+            ("venue",                  "ALTER TABLE strategies ADD COLUMN venue TEXT"),
+            ("paper_pnl_baseline_usd", "ALTER TABLE strategies ADD COLUMN paper_pnl_baseline_usd REAL DEFAULT 0"),
+        ]:
+            if col not in cols:
+                conn.execute(ddl)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS paper_equity_snapshots ("
+            "  ts INTEGER PRIMARY KEY,"
+            "  equity REAL NOT NULL,"
+            "  refreshed_at TEXT NOT NULL)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def apply_strategy_name_migration(path: Path) -> None:
     """Adds `strategies.strategy_name TEXT` so Tech can persist the
     Strategy class's `.name` property at file time. Idempotent.
@@ -334,6 +372,7 @@ def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     apply_phase_a1_migration(path)
     apply_strategy_name_migration(path)
     apply_session_agent_id_migration(path)
+    apply_paper_lifetime_migration(path)
 
 
 @contextmanager

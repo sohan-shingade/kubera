@@ -12,11 +12,18 @@
 {# Pre-paper strats (stage=backtested) have paper_pnl_usd=0 and
    paper_days_completed=0 by definition — show OOS backtest stats from
    on-disk artifacts instead. Once promoted to paper_trading and beyond,
-   the paper numbers take over. #}
+   the paper numbers take over.
+
+   Paper PnL = paper_pnl_baseline_usd + current session's paper_pnl_usd.
+   Without baseline, restarting a risk_stopped session would zero out
+   prior PnL and drawer would show $0 while the paper list (which sums
+   baseline correctly) would still show the lifetime value — two views
+   of the same row disagreeing. See test_drawer_paper_pnl_includes_baseline. #}
 {% set is_pre_paper = s.stage == 'backtested' %}
 {% set pnl_label = 'OOS PnL' if is_pre_paper else 'Paper PnL' %}
 {% set days_label = 'OOS days' if is_pre_paper else 'paper days' %}
-{% set pnl_val = oos_stats.pnl_usd if is_pre_paper else s.paper_pnl_usd %}
+{% set lifetime_paper_pnl = (s.paper_pnl_usd or 0) + (s.paper_pnl_baseline_usd or 0) %}
+{% set pnl_val = oos_stats.pnl_usd if is_pre_paper else lifetime_paper_pnl %}
 {% set days_val = oos_stats.days if is_pre_paper else s.paper_days_completed %}
 <section class="drawer__stats">
   {{ m.stat('OOS', '%.2f' % s.oos_sharpe if s.oos_sharpe is not none else '—') }}
