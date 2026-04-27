@@ -301,6 +301,8 @@ def apply_paper_lifetime_migration(path: Path) -> None:
             ("paper_avg_win",          "ALTER TABLE strategies ADD COLUMN paper_avg_win REAL"),
             ("paper_avg_loss",         "ALTER TABLE strategies ADD COLUMN paper_avg_loss REAL"),
             ("paper_total_fees",       "ALTER TABLE strategies ADD COLUMN paper_total_fees REAL"),
+            ("paper_position_size",    "ALTER TABLE strategies ADD COLUMN paper_position_size REAL"),
+            ("paper_position_side",    "ALTER TABLE strategies ADD COLUMN paper_position_side TEXT"),
         ]:
             if col not in cols:
                 conn.execute(ddl)

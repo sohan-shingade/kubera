@@ -1,6 +1,6 @@
 {% import 'macros.html' as m %}
 <table class="table">
-  {{ m.table_header(['id','name','stage','initial','PnL','unreal','exposure','Sharpe','days','venue']) }}
+  {{ m.table_header(['id','name','stage','initial','PnL','unreal','qty','exposure','Sharpe','days','venue']) }}
   <tbody>
   {% for s in strategies %}
     <tr data-strategy-id="{{ s.strategy_id }}"
@@ -15,6 +15,9 @@
          means flat. Distinct from PnL (which is realized closed-trade PnL
          + lifetime baseline). #}
       <td class="num {{ 'num--pos' if (s.unrealized_pnl_usd or 0) > 0 else ('num--neg' if (s.unrealized_pnl_usd or 0) < 0 else '') }}">{% if s.unrealized_pnl_usd %}{{ '%+.0f' % s.unrealized_pnl_usd }}{% else %}—{% endif %}</td>
+      {# Position size (signed: + long, − short). Asset units (BTC, SOL,
+         ETH), not USD — pair with the venue column to read units. #}
+      <td class="num {{ 'num--pos' if (s.paper_position_size or 0) > 0 else ('num--neg' if (s.paper_position_size or 0) < 0 else '') }}">{% if s.paper_position_size %}{{ '%+.4f' % s.paper_position_size }}{% else %}—{% endif %}</td>
       {# Exposure = notional value of open positions in USD.
          A non-zero row means the strategy currently has skin in. #}
       <td class="num">{% if s.exposure_usd and s.exposure_usd > 0 %}${{ '{:,.0f}'.format(s.exposure_usd) }}{% else %}—{% endif %}</td>

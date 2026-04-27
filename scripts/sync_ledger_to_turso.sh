@@ -151,23 +151,37 @@ sess_name = dict(dconn.execute(
     "SELECT session_id, strategy_name FROM paper_sessions"
 ).fetchall())
 by_name = {}
-for sid, exp, upnl in dconn.execute(
-    "SELECT session_id, SUM(ABS(size)*entry_price), SUM(unrealized_pnl) "
-    "FROM paper_positions GROUP BY session_id"
+# Keyed by strategy_name → (exposure_usd, unrealized_usd, qty_signed, side)
+for sid, side, sz, exp, upnl in dconn.execute(
+    "SELECT session_id, side, SUM(size), SUM(ABS(size)*entry_price), SUM(unrealized_pnl) "
+    "FROM paper_positions GROUP BY session_id, side"
 ).fetchall():
     name = sess_name.get(sid)
     if not name: continue
-    cur = by_name.get(name, (0.0, 0.0))
-    by_name[name] = (cur[0] + float(exp or 0), cur[1] + float(upnl or 0))
+    cur = by_name.get(name, [0.0, 0.0, 0.0, None])
+    cur[0] += float(exp or 0)
+    cur[1] += float(upnl or 0)
+    # signed qty: + for long, - for short. Multiple positions per session
+    # in opposite directions cancel into a net.
+    signed = float(sz or 0) * (1 if side == 'long' else -1)
+    cur[2] += signed
+    cur[3] = side  # last-seen side; if multi-leg, see signed qty
+    by_name[name] = cur
 dconn.close()
 
 for r in con.execute(
     "SELECT strategy_id, strategy_name FROM strategies WHERE strategy_name IS NOT NULL"
 ).fetchall():
-    exp, upnl = by_name.get(r[1], (0.0, 0.0))
+    cur = by_name.get(r[1])
+    if cur is None:
+        exp, upnl, qty, side = 0.0, 0.0, 0.0, None
+    else:
+        exp, upnl, qty, side = cur
     con.execute(
-        "UPDATE strategies SET exposure_usd=?, unrealized_pnl_usd=? WHERE strategy_id=?",
-        (exp, upnl, r[0]))
+        "UPDATE strategies SET exposure_usd=?, unrealized_pnl_usd=?, "
+        "  paper_position_size=?, paper_position_side=? "
+        "WHERE strategy_id=?",
+        (exp, upnl, qty, side, r[0]))
 con.commit()
 print(f"[sync] exposure/unrealized refreshed for {len(by_name)} strategies")
 

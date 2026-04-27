@@ -557,7 +557,8 @@ def _kubera_strategies_by_venue_full():
         rows = conn.execute(
             "SELECT strategy_id, strategy_name, parent_signal_id, stage, "
             "       venue_paper_id, initial_capital_usd, market, venue, "
-            "       paper_pnl_baseline_usd, exposure_usd, unrealized_pnl_usd "
+            "       paper_pnl_baseline_usd, exposure_usd, unrealized_pnl_usd, "
+            "       paper_position_size, paper_position_side "
             "FROM strategies WHERE venue_paper_id IS NOT NULL"
         )
         return {r["venue_paper_id"]: dict(r) for r in rows}
@@ -617,6 +618,8 @@ def _flint_paper_state():
             "started_at":   s.get("started_at"),
             "exposure_usd": kub.get("exposure_usd") or 0,
             "unrealized_pnl_usd": kub.get("unrealized_pnl_usd") or 0,
+            "paper_position_size": kub.get("paper_position_size"),
+            "paper_position_side": kub.get("paper_position_side"),
         })
     # Backfill from kubera ledger for paper-stage strategies whose Flint
     # session has dropped out (e.g. risk_stopped sessions cleared on flint
@@ -628,7 +631,8 @@ def _flint_paper_state():
             "SELECT strategy_id, strategy_name, stage, venue_paper_id, "
             "       initial_capital_usd, paper_pnl_usd, paper_sharpe, "
             "       paper_days_completed, market, venue, paper_pnl_baseline_usd, "
-            "       exposure_usd, unrealized_pnl_usd "
+            "       exposure_usd, unrealized_pnl_usd, "
+            "       paper_position_size, paper_position_side "
             "FROM strategies WHERE venue_paper_id IS NOT NULL "
             "  AND stage IN ('paper_trading','live_simulated','live_pending_signoff')"
         ).fetchall():
@@ -653,6 +657,8 @@ def _flint_paper_state():
                 "started_at":   None,
                 "exposure_usd": k["exposure_usd"] or 0,
                 "unrealized_pnl_usd": k["unrealized_pnl_usd"] or 0,
+                "paper_position_size": k["paper_position_size"],
+                "paper_position_side": k["paper_position_side"],
             })
     if portfolio_resp:
         portfolio = {
