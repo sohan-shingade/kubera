@@ -1,0 +1,21 @@
+{
+  "total_pnl": 33.57997404076559,
+  "win_rate": 0.5882352941176471,
+  "max_drawdown": 0.12235588482250194,
+  "sharpe_ratio": 0.0924740062331962,
+  "total_trades": 17,
+  "winning_trades": 10,
+  "losing_trades": 7,
+  "total_fees": 150.94646611696683,
+  "funding_paid": 8.654348372278234,
+  "equity_curve_len": 7635,
+  "warnings": [],
+  "metrics_extended": {
+    "sortino_ratio": 0.13676351048799268,
+    "calmar_ratio": 0.03151779444568962,
+    "turnover_annualized": 34.545338610307475,
+    "annualized_return_pct": 0.38563876270560904,
+    "annualized_volatility_pct": 12.234024954533153,
+    "profit_factor": 1.1676067372246242
+  }
+}

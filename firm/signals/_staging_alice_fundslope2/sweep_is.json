@@ -1,0 +1,47 @@
+[
+  {
+    "threshold": 1e-05,
+    "is_sharpe": -2.0941166717651987,
+    "is_gross_ir": -0.6350051152826994,
+    "trades": 3,
+    "turnover": 10.426720887609331,
+    "ret_pct": -1.1686262708489048,
+    "mdd_pct": -2.4080838180238766
+  },
+  {
+    "threshold": 1.5e-05,
+    "is_sharpe": 0.0,
+    "is_gross_ir": 0.0,
+    "trades": 0,
+    "turnover": 0.0,
+    "ret_pct": 0.0,
+    "mdd_pct": -0.0
+  },
+  {
+    "threshold": 2e-05,
+    "is_sharpe": 0.0,
+    "is_gross_ir": 0.0,
+    "trades": 0,
+    "turnover": 0.0,
+    "ret_pct": 0.0,
+    "mdd_pct": -0.0
+  },
+  {
+    "threshold": 3e-05,
+    "is_sharpe": 0.0,
+    "is_gross_ir": 0.0,
+    "trades": 0,
+    "turnover": 0.0,
+    "ret_pct": 0.0,
+    "mdd_pct": -0.0
+  },
+  {
+    "threshold": 5e-05,
+    "is_sharpe": 0.0,
+    "is_gross_ir": 0.0,
+    "trades": 0,
+    "turnover": 0.0,
+    "ret_pct": 0.0,
+    "mdd_pct": -0.0
+  }
+]

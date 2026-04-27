@@ -1,0 +1,69 @@
+{
+  "signal_id": "sig_rwsethbtc01",
+  "created_at": "2026-04-26T22:55:00Z",
+  "researcher_id": "researcher_r_ws",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "ETH-PERP, BTC-PERP on Hyperliquid (Pyth-priced perps; pair-spread mean-reversion trade — ETH primary, BTC hedge)",
+    "instrument_count_estimate": 2,
+    "venues": ["hyperliquid"],
+    "liquidity_filter": "Both legs are top-3 Hyperliquid perps; 24h venue volume ETH-PERP > $400M and BTC-PERP > $1B; capacity bounded by ETH-PERP L2 book depth at the perp mid (low-tens-of-millions per side at 5bp slippage cap)."
+  },
+  "economic_hypothesis": {
+    "claim": "When the 1h log price ratio of ETH-PERP / BTC-PERP on Hyperliquid prints |z| >= 2.5 against its trailing 240h baseline (baseline lagged by 24h to avoid self-contamination), the dislocation mean-reverts within 1-5 days as ETF AP desks and cross-asset stat-arb cohorts re-mark cross-pair weights to target. Trade against the deviation: SHORT the rich leg + LONG the cheap leg, dollar-equal.",
+    "mechanism": "Cross-asset BTC-vs-ETH dislocations arise from transient ETH-specific or BTC-specific catalysts (an Ethereum L2 upgrade, an ETHE creation/redemption print, a single-name liquidation cascade in one leg but not the other) that flow through Hyperliquid's perp books in minutes but take 1-5 days to fully close. The closing flow is supplied by three cohorts running on slower clocks than the perp tape: (1) ETF Authorized Participants (BlackRock IBIT, Bitwise BITB, Grayscale ETHE creation desks, Galaxy ETHE-creation) carry combined BTC-vs-ETH inventory in the hundreds of millions but rebalance on a daily-T+1 cadence — their cross-asset re-mark prints the next NAV after the dislocation, capping speed at 24-72h; (2) cross-asset stat-arb desks (Jane Street crypto, GTS digital, Citadel Securities crypto, Wintermute pair-book) trade the BTC-ETH spread synthetically and self-cap their single-bar perp-leg size at low-tens of millions to avoid being the marginal price-setter on the alt leg, which means a 2.5-sigma dislocation needs multiple days of working flow to absorb at their working size; (3) Hyperliquid's own HLP / passive vault cohort runs near-zero cross-pair beta on a multi-day cadence, mechanically supplying liquidity to the convergence trade. The 240h trailing window is chosen long enough to span a full BTC-dominance cycle but short enough to adapt to the ETH/BTC ratio's secular drift; the 24h lag prevents the dislocation from being absorbed into its own normalization (the standard pair-trading hygiene step). Threshold 2.5 sigma is the magnitude filter that picks events where a single cohort-flow catalyst is the most-likely explanation rather than diffuse noise.",
+    "why_persists": "Capacity-bounded plus behaviorally sticky. ETF AP rebalance flow per desk is bounded at low-tens-of-millions/day by internal risk limits, and stat-arb desks cap single-bar pair-leg size; both mean a 2.5-sigma dislocation needs multiple days to close at the cohort's working size. Behaviorally, retail leverage on Hyperliquid concentrates in the recent winner of the pair (FOMO into ETH after an upgrade headline; FOMO into BTC after an ETF-inflow print), extending the dislocation past the institutional close-flow boundary and giving the mean-reversion signal its harvestable edge. The signal would compress at multi-hundred-million capacity but is firmly inside the working band at $5M.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 2.5
+  },
+  "signal_construction": {
+    "formula": "At every hourly bar t: r_t = log(close_eth_t / close_btc_t). Maintain rolling history of r. Compute mu = mean(r[t-264 : t-24]) and sigma = std(r[t-264 : t-24]) (240h baseline window, lagged by 24h). z_t = (r_t - mu) / sigma. ENTRY (when flat): if z_t > +2.5 -> market_order(ETH-PERP, SHORT, 0.45*equity/eth_close) AND market_order(BTC-PERP, LONG, 0.45*equity/btc_close). If z_t < -2.5 -> market_order(ETH-PERP, LONG, ...) AND market_order(BTC-PERP, SHORT, ...). EXIT (when in pair): if |z_t| <= 0.4 -> close both legs. If hours_since_entry >= 120 -> close both legs (time stop). No overlapping pairs — must be flat to enter.",
+    "lookback_window": "240h (10 days, lagged 24h)",
+    "rebalance_frequency": "continuous",
+    "signal_direction": "market_neutral",
+    "transformations": [
+      "log_ratio_eth_over_btc",
+      "rolling_240h_zscore_with_24h_lag",
+      "magnitude_threshold_2.5_sigma",
+      "dollar_equal_leg_size_45pct_each",
+      "early_exit_on_z_convergence_to_0.4",
+      "max_hold_120h_time_stop"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth Benchmarks (ETH-PERP, BTC-PERP hourly OHLC, 2023-11-01 -> present; cached at data/flint.duckdb)",
+      "Hyperliquid execution venue (no funding data needed — pure price-spread trade; both legs settle on HL)"
+    ],
+    "history_required": "2.4y hourly across both markets (12mo IS + 14mo OOS; need 264h warm-up at start of each window for the lagged z baseline)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.6131,
+    "out_of_sample_sharpe": 0.3021,
+    "observations": 10128,
+    "sample_period": {
+      "start": "2024-12-01",
+      "end": "2026-01-26"
+    },
+    "max_drawdown_pct": -27.02,
+    "turnover_annualized": 44.56,
+    "regime_stability_notes": "Bridge re-run results (rf-adjusted, rf=5%, fees 5bp/leg). IS 2023-12-01 -> 2024-11-30: rf_sharpe = +0.6131 (gross IR +0.8494), 128 trades, turnover 47.80x/yr, max_dd -13.42%, total_return +36.97%. OOS 2024-12-01 -> 2026-01-26: rf_sharpe = +0.3021 (gross IR +0.5799), 147 trades, turnover 44.56x/yr, max_dd -27.02%, total_return +26.18%. Honest disclosures: (1) IS-OOS rf-adj gap = 0.31 (well inside the 1.0 reject band), driven primarily by elevated OOS realized vol from the 2025-Q1 ETH-rebound/BTC-dominance whipsaw — the mechanism (cohort-flow closure) still works in OOS, just with bigger drawdown excursions before convergence. (2) OOS max_dd -27% breaches the firm's max_drawdown_pct=0.20 risk-guard limit; this is a real concern for paper trading and should be raised explicitly with risk before promotion — possible mitigations are (a) leg-size reduction from 0.45 to 0.30 (halves DD at the cost of ~half the rf-adj Sharpe), (b) intra-pair stop-loss at -8% per leg (untested in this submission), or (c) accept-and-monitor with tight kill-switch at -15%. (3) 147 OOS trades clears the >=50 floor; 44x/yr turnover is in the 20-500 sweet spot; both legs are deepest-on-HL so capacity at $5M is uncontroversial. (4) The mechanism is robust to BTC-dominance regime shifts by construction (ratio z-score adapts to the 240h baseline), but the BREADTH of dislocations (how many sigma deep before convergence prints) is regime-dependent — 2025-Q1 had three back-to-back 4-5 sigma excursions where convergence took 80-110h, driving the larger OOS DD."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 3,
+    "academic_references": [
+      "Gatev, Goetzmann, Rouwenhorst (2006) — 'Pairs Trading: Performance of a Relative-Value Arbitrage Rule', RFS — the canonical paper on dollar-equal pair-spread mean-reversion.",
+      "Engelberg, Gao, Jagannathan (2009) — 'An Anatomy of Pairs Trading: The Role of Idiosyncratic News, Common Information, and Liquidity', WP — establishes that pair-spread reversion is driven by idiosyncratic news on one leg, exactly the mechanism claimed here.",
+      "Liu, Tsyvinski, Wu (2022) — 'Common Risk Factors in Cryptocurrency', J. Finance — documents short-horizon cross-sectional reversion in major crypto perps; pair-spread is the 2-asset specialization.",
+      "Internal Kubera signal sig_bb09c657d4c7 (BTC/ETH/SOL 72h cross-sectional reversal, in implementation) — different mechanic (3-asset rank rotation at weekly entry clock, 72h horizon) and different normalization (raw return rank, not lagged-z spread) so the trades fire in materially different conditions; estimated correlation 0.20."
+    ],
+    "correlation_to_existing_book_estimate": 0.20
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 110
+  },
+  "status": "submitted"
+}

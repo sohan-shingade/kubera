@@ -25,11 +25,17 @@
         "lookahead_bias",
         "correlation_too_high",
         "capacity_too_low",
+        "capacity_bound_unverifiable",
         "transaction_costs_kill_edge",
         "regime_dependent_alpha",
+        "regime_only_works_one_year",
         "execution_infeasible",
         "risk_profile_unacceptable",
         "multiple_testing_unadjusted_significant",
+        "prelim_not_reproducible",
+        "code_violation",
+        "mechanism_unverifiable",
+        "deployment_density_too_sparse",
         "other"
       ]
     },

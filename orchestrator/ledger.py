@@ -34,7 +34,15 @@ CREATE TABLE IF NOT EXISTS signals (
         'submitted', 'under_review', 'rejected', 'approved',
         'in_implementation', 'live', 'archived'
     )),
-    tokens_used INTEGER NOT NULL DEFAULT 0
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    -- Required by the dashboard's signal_drawer to render hypothesis text
+    -- and the strategy source. Recovery scripts populate these from
+    -- firm/signals/<id>/{signal.json,strategy.py}; live scheduler writes
+    -- these alongside the artifact files.
+    payload TEXT,
+    direct_code TEXT,
+    strategy_py_path TEXT,
+    prelim_backtest_path TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_signals_status ON signals(status);
 CREATE INDEX IF NOT EXISTS idx_signals_researcher ON signals(researcher_id);
@@ -60,7 +68,17 @@ CREATE TABLE IF NOT EXISTS strategies (
     live_sharpe REAL,
     stage_entered_at TEXT,
     human_signed_off_by TEXT,
-    human_signed_off_at TEXT
+    human_signed_off_at TEXT,
+    -- Dashboard reads these for the paper/live tables and the kiosk view.
+    strategy_name TEXT,
+    venue_paper_id TEXT,
+    venue_live_id TEXT,
+    last_paper_poll_ts TEXT,
+    initial_capital_usd REAL DEFAULT 10000,
+    live_capital_usd REAL DEFAULT 0,
+    live_venue TEXT,
+    live_positions_json TEXT,
+    live_drawdown_pct REAL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_strategies_stage ON strategies(stage);
 
@@ -161,6 +179,34 @@ CREATE TABLE IF NOT EXISTS paper_fills (
     pnl_contribution_usd REAL
 );
 CREATE INDEX IF NOT EXISTS idx_paper_fills_strategy ON paper_fills(strategy_id);
+
+-- Dashboard event log (rendered by /log). Closed-set actor/type appended on
+-- every state-changing scheduler action; events not surfaced through this
+-- table do not appear in the live event feed.
+CREATE TABLE IF NOT EXISTS events_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT,
+    actor TEXT,
+    type TEXT,
+    target TEXT,
+    payload TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_log_at ON events_log(at);
+
+-- Per-strategy equity sample, used by the strategy_drawer chart for
+-- strategies whose paper sessions live in Kubera (vs. read from Flint).
+CREATE TABLE IF NOT EXISTS strategy_equity_history (
+    strategy_id TEXT,
+    t TEXT,
+    equity REAL
+);
+CREATE INDEX IF NOT EXISTS idx_strategy_equity_history_strategy ON strategy_equity_history(strategy_id);
+
+-- Aggregate paper PnL series for the /paper page chart.
+CREATE TABLE IF NOT EXISTS paper_pnl_aggregate (
+    t TEXT,
+    pnl REAL
+);
 """
 
 
@@ -189,6 +235,86 @@ DEFAULT_PROMOTION_RULES = [
         "min_paper_sharpe": 1.0,
     },
 ]
+
+
+def apply_killed_sessions_migration(path: Path) -> None:
+    """Creates `killed_sessions` so we can audit which paper sessions were
+    shut down, when, by whom, and why. Idempotent.
+
+    Operational rationale (2026-04-23): we discovered orphan flint sessions
+    (in flint serve but not in ledger.strategies) — one RSI(14) session
+    over-traded itself to -31% PnL with no kill switch trip. Killing it
+    without a record loses the evidence; this table keeps the story.
+
+    `strategy_id` is nullable: orphan sessions have no corresponding Kubera
+    strategy row.
+    """
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS killed_sessions (
+                session_id        TEXT PRIMARY KEY,
+                strategy_id       TEXT,
+                strategy_name     TEXT,
+                market            TEXT,
+                venue             TEXT,
+                initial_capital   REAL,
+                final_equity      REAL,
+                final_pnl         REAL,
+                total_trades      INTEGER,
+                killed_at         TEXT NOT NULL,
+                killed_by         TEXT NOT NULL,
+                reason            TEXT
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def record_killed_session(
+    path: Path,
+    *,
+    session_id: str,
+    strategy_id: str | None,
+    strategy_name: str | None,
+    market: str | None,
+    venue: str | None,
+    initial_capital: float | None,
+    final_equity: float | None,
+    final_pnl: float | None,
+    total_trades: int | None,
+    killed_by: str,
+    reason: str | None = None,
+    killed_at: str | None = None,
+) -> None:
+    """Inserts or replaces one row in killed_sessions. `killed_at` defaults
+    to now (UTC, ISO-8601). `killed_by` is a short tag (e.g. 'orphan_cleanup',
+    'manual', 'kill_switch')."""
+    from datetime import datetime, timezone
+    if killed_at is None:
+        killed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO killed_sessions (
+                session_id, strategy_id, strategy_name, market, venue,
+                initial_capital, final_equity, final_pnl, total_trades,
+                killed_at, killed_by, reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id, strategy_id, strategy_name, market, venue,
+                initial_capital, final_equity, final_pnl, total_trades,
+                killed_at, killed_by, reason,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def apply_session_agent_id_migration(path: Path) -> None:
@@ -278,6 +404,7 @@ def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     apply_phase_a1_migration(path)
     apply_strategy_name_migration(path)
     apply_session_agent_id_migration(path)
+    apply_killed_sessions_migration(path)
 
 
 @contextmanager

@@ -1,0 +1,66 @@
+{
+  "signal_id": "sig_bb09c657d4c7",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "BTC-PERP, ETH-PERP, SOL-PERP on Hyperliquid (Pyth-priced perps; cross-sectional rank trade)",
+    "instrument_count_estimate": 3,
+    "venues": ["hyperliquid"],
+    "liquidity_filter": "Hyperliquid 24h volume > $50M on each leg; capacity-bound by the SOL leg's L2 book depth at mid (smallest of the three)"
+  },
+  "economic_hypothesis": {
+    "claim": "Among {BTC-PERP, ETH-PERP, SOL-PERP} on Hyperliquid, the asset with the lowest trailing 72h return outperforms the asset with the highest trailing 72h return over the next 72h, after controlling for shared crypto-beta by trading them as a dollar-equal long-short pair.",
+    "mechanism": "Three-day cross-sectional reversion is driven by the asymmetric exhaustion of leveraged-flow cohorts. Over a 72h window, the worst-performing of the three majors is typically the one whose long-leverage cohort got cleaned out via stop-cascade liquidations (forced selling pushes the price below informationally-justified fair value). The best-performing is the one whose momentum-chasing cohort piled in (forced short covers, retail FOMO buying push the price above fair value). At the marginal flow level, both cohorts are capital-constrained: stop-loss queues exhaust, and momentum chasers run out of dry powder. Once exhausted, the marginal price-setter becomes the inventory holder (basis-arb desks, ETF-flow hedgers), who rebalances toward fair-value relativities at a 1-3 day timescale. The cross-sectional ranking removes the macro-beta common factor (BTC/ETH/SOL all share a strong common Bitcoin beta on this horizon), isolating the cohort-specific flow imbalance. The 72h horizon is chosen because it spans the typical liquidation-cycle decay (24-48h) while still being short enough that the basis desks have not yet fully recapacitated.",
+    "why_persists": "Capacity-constrained by basis-arb desk inventory. Wintermute, Galaxy Digital and Cumberland each carry low-tens-of-millions of usable inventory per major perp; they cannot fully close a 3-asset relative dislocation in under 1-3 days without moving the market against themselves. Behavioral persistence: retail momentum-chasers in the best-performing leg hold longer than fundamentals justify, sustaining the dislocation. The signal's edge is bounded by precisely how much capacity those desks deploy; growing competition slowly compresses it but the 1-3 day reversion has not been arbed to zero.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 3
+  },
+  "signal_construction": {
+    "formula": "At every Monday 00:00 UTC bar: r_btc = (close_btc_t - close_btc_{t-72h}) / close_btc_{t-72h}; analogous r_eth and r_sol. Rank the three. long_market = argmin(r); short_market = argmax(r). Enter market_order(long_market, LONG, 0.45*equity/price) and market_order(short_market, SHORT, 0.45*equity/price). Hold for 72h, then close both legs and re-evaluate at the next Monday 00:00 UTC bar.",
+    "lookback_window": "72h",
+    "rebalance_frequency": "weekly",
+    "signal_direction": "market_neutral",
+    "transformations": [
+      "cross_sectional_rank_3_assets",
+      "dollar_equal_legs_45pct_each",
+      "fixed_holding_period_72h",
+      "weekly_entry_clock_monday_0000_UTC"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth Benchmarks (BTC-PERP, ETH-PERP, SOL-PERP hourly OHLC, 2023-11-01 → present)",
+      "Hyperliquid execution venue (no funding data needed for this signal — pure price-rank trade)"
+    ],
+    "history_required": "2y hourly across all three markets (one year IS + one year OOS, weekly rebalance gives ~52 entries per year)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": -0.11,
+    "out_of_sample_sharpe": 0.30575274179653944,
+    "observations": 9241,
+    "sample_period": {
+      "start": "2025-01-01",
+      "end": "2026-01-21"
+    },
+    "max_drawdown_pct": -17.17,
+    "turnover_annualized": 24.33,
+    "regime_stability_notes": "Bridge re-run results (rf-adjusted, rf=5%): IS 2023-12-01 → 2024-12-31 rf_sharpe = -0.11 (gross IR +0.09); OOS 2025-01-01 → 2026-01-21 rf_sharpe = +0.31 (gross IR +0.51). The IS-vs-OOS pattern is unusual: IS is mediocre/negative, OOS is positive. Honest interpretation: 2024 was a strong-trend bull regime in which cross-sectional reversion was suppressed (the strongest leg kept winning); 2025 saw choppier rotation (BTC dominance shifted multiple times with ETH and SOL rotating leadership), conditions in which cross-sectional reversion works. The mechanism (cohort exhaustion) is regime-conditional, not universal. Disclosed in full to the QSD: this is a marginal-OOS submission near the 0.3 floor with elevated regime-flip risk; acceptance should weigh whether the QSD believes the 2025-style rotation regime is more representative of forward conditions than the 2024 trend regime. Trade count in OOS: 65 trades, well above the 50-trade floor, so the OOS Sharpe is not an artifact of a tiny sample. Drawdown -17% is well inside the 20% kill-switch."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 8,
+    "academic_references": [
+      "Lehmann (1990) — 'Fads, Martingales, and Market Efficiency', QJE — short-term cross-sectional reversal in equities.",
+      "Lo & MacKinlay (1990) — 'When Are Contrarian Profits Due to Stock Market Overreaction?', RFS — cross-sectional reversal decomposition into own-autocovariance vs cross-autocovariance.",
+      "Liu, Tsyvinski, Wu (2022) — 'Common Risk Factors in Cryptocurrency', J. Finance — short-term reversal documented in crypto cross-section.",
+      "Existing in_implementation Kubera signal sig_00afde8e30c9 (single-asset SOL weekly fade) — the cross-sectional version trades a different signal (relative ranks) on a different horizon (72h vs 168h), so they're complementary not redundant; correlation_to_existing_book_estimate reflects this."
+    ],
+    "correlation_to_existing_book_estimate": 0.25
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 90
+  },
+  "status": "submitted"
+}

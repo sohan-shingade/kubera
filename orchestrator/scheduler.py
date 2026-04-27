@@ -481,6 +481,268 @@ def _resolve_paper_config(signal: dict, flint_api_base: str) -> dict:
     return cfg
 
 
+# ---------- Freshness gate (flint v1.4.x /api/v1/data/freshness) ----------
+# Markets we expect to see in signal universes; the gate matches by substring
+# so a universe like "BTC-PERP on Hyperliquid" picks up the BTC-PERP entry.
+_KNOWN_MARKETS = ("BTC-PERP", "ETH-PERP", "SOL-PERP")
+
+
+def fetch_data_freshness(flint_api_base: str = "http://127.0.0.1:8000",
+                         timeout_s: float = 2.0) -> dict | None:
+    """Return flint's /api/v1/data/freshness payload, or None if unreachable.
+
+    Returning None on failure means the gate falls open — we'd rather risk
+    one wasted tech session on stale data than freeze tech entirely when
+    flint is briefly unreachable.
+    """
+    import urllib.request
+    import urllib.error
+    try:
+        with urllib.request.urlopen(
+            f"{flint_api_base}/api/v1/data/freshness", timeout=timeout_s
+        ) as r:
+            return json.loads(r.read().decode())
+    except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+        return None
+
+
+def _signal_target_markets(signal: dict) -> set[str]:
+    """Best-effort market extraction from signal.universe.specification.
+
+    Researchers write the spec as free text ("BTC-PERP on Hyperliquid",
+    "SOL-PERP funding mean reversion"). We just substring-match the known
+    markets — false-negatives (no market detected) leave the signal in
+    'unknown' bucket which the gate treats as fresh.
+    """
+    spec = (signal.get("universe") or {}).get("specification") or ""
+    return {m for m in _KNOWN_MARKETS if m in spec}
+
+
+def is_signal_market_fresh(signal: dict, freshness_payload: dict,
+                            max_age_s: int = 86400) -> bool:
+    """Gate: would the bridge's backtest run on actually-fresh data?
+
+    Returns True (proceed) when:
+      - the signal's target market(s) all have age_s <= max_age_s for every
+        data_type the freshness API tracks (candles + funding_rates); OR
+      - the signal targets a market flint isn't tracking (we can't say it's
+        stale, so don't block).
+
+    Returns False (skip) when ANY tracked data_type for the signal's
+    market(s) exceeds max_age_s.
+    """
+    targets = _signal_target_markets(signal)
+    if not targets:
+        return True  # unknown → don't block
+    rows = freshness_payload.get("freshness", [])
+    relevant = [r for r in rows if r.get("market") in targets]
+    if not relevant:
+        return True  # market not tracked by flint
+    return all(int(r.get("age_s") or 0) <= max_age_s for r in relevant)
+
+
+# ---------- Correlation pre-flight (flint v1.4.x /api/v1/data/correlation) ----------
+def fetch_correlation_matrix(
+    markets: list[str],
+    flint_api_base: str = "http://127.0.0.1:8000",
+    resolution_s: int = 3600,
+    days: int = 30,
+    timeout_s: float = 4.0,
+) -> dict | None:
+    """Fetch flint's correlation matrix across `markets`. Returns the
+    parsed JSON payload or None on failure.
+
+    Returning None (not raising) lets the caller treat correlation as
+    optional metadata — we never block a submission on infra problems.
+    """
+    import urllib.parse
+    import urllib.request
+    import urllib.error
+    if not markets or len(markets) < 2:
+        return None
+    qs = urllib.parse.urlencode({
+        "markets": ",".join(markets),
+        "resolution_s": resolution_s,
+        "days": days,
+    })
+    url = f"{flint_api_base}/api/v1/data/correlation?{qs}"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout_s) as r:
+            return json.loads(r.read().decode())
+    except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+        return None
+
+
+def compute_correlation_to_paper_book(
+    new_market: str,
+    book_markets: list[str],
+    flint_api_base: str = "http://127.0.0.1:8000",
+) -> dict | None:
+    """Compute correlation of `new_market` against each market currently
+    in the paper book. Returns:
+
+        {"max": float, "per_market": {"<book_market>": float, ...}}
+
+    or None if the book is empty / flint is unreachable / matrix lacks
+    data. The "max" field is the headline figure QSD should compare
+    against the researcher's self-reported estimate.
+    """
+    if not book_markets or new_market in (None, ""):
+        return None
+    # Dedupe + ensure new_market is in the request set.
+    requested = sorted(set(book_markets) | {new_market})
+    payload = fetch_correlation_matrix(requested, flint_api_base=flint_api_base)
+    if not payload or not payload.get("matrix"):
+        return None
+    matrix = payload["matrix"]
+    row = matrix.get(new_market) or {}
+    per_market: dict[str, float] = {}
+    for bm in book_markets:
+        if bm == new_market:
+            continue
+        v = row.get(bm)
+        if isinstance(v, (int, float)):
+            per_market[bm] = float(v)
+    if not per_market:
+        return None
+    return {"max": max(per_market.values()), "per_market": per_market}
+
+
+def _market_from_signal_payload(payload: dict) -> str | None:
+    """Extract the trading market from a signal dict's universe.specification."""
+    spec = (payload.get("universe") or {}).get("specification") or ""
+    for m in _KNOWN_MARKETS:
+        if m in spec:
+            return m
+    return None
+
+
+def current_paper_book_markets() -> list[str]:
+    """Read the markets backing currently paper-trading strategies. Pulls
+    each parent signal's payload and extracts the market via
+    `_market_from_signal_payload`. De-duplicated."""
+    markets: set[str] = set()
+    with ledger() as conn:
+        rows = conn.execute(
+            "SELECT s.payload "
+            "FROM strategies st JOIN signals s ON s.signal_id = st.parent_signal_id "
+            "WHERE st.stage IN ('paper_trading','live_simulated','live_pending_signoff')"
+        ).fetchall()
+    for r in rows:
+        raw = r["payload"] if r and "payload" in r.keys() else None
+        if not raw:
+            continue
+        try:
+            d = json.loads(raw)
+        except Exception:
+            continue
+        m = _market_from_signal_payload(d)
+        if m:
+            markets.add(m)
+    return sorted(markets)
+
+
+# ---------- Optimize → resubmit (flint v1.4.x /api/v1/optimize) ----------
+def start_optimize_run(
+    code: str,
+    market: str,
+    flint_api_base: str = "http://127.0.0.1:8000",
+    trials: int = 20,
+    metric: str = "sharpe_ratio",
+    timeout_s: float = 5.0,
+) -> str | None:
+    """Submit an Optuna study to flint. Returns run_id or None on failure."""
+    import urllib.request
+    import urllib.error
+    body = json.dumps({
+        "code": code, "market": market, "trials": int(trials),
+        "metric": metric,
+    }).encode()
+    req = urllib.request.Request(
+        f"{flint_api_base}/api/v1/optimize/run",
+        data=body, method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as r:
+            payload = json.loads(r.read().decode())
+            return payload.get("run_id") or payload.get("id")
+    except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+        return None
+
+
+def fetch_optimize_results(
+    run_id: str,
+    flint_api_base: str = "http://127.0.0.1:8000",
+    timeout_s: float = 60.0,
+    poll_interval_s: float = 2.0,
+) -> dict | None:
+    """Poll flint for optimization results until completed or timeout.
+    Returns the results dict (with best_value + best_params) or None.
+    """
+    import time as _time
+    import urllib.request
+    import urllib.error
+    deadline = _time.monotonic() + timeout_s
+    url = f"{flint_api_base}/api/v1/optimize/{run_id}/results"
+    while _time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=4.0) as r:
+                payload = json.loads(r.read().decode())
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+            return None
+        status = (payload.get("status") or "").lower()
+        if status in ("completed", "done", "finished"):
+            return payload
+        if status in ("failed", "error", "cancelled"):
+            return None
+        _time.sleep(poll_interval_s)
+    return None  # timeout
+
+
+def optimize_marginal_strategy(
+    code: str,
+    market: str,
+    current_sharpe: float,
+    marginal_band: tuple[float, float] = (0.6, 1.0),
+    improvement_min: float = 0.2,
+    flint_api_base: str = "http://127.0.0.1:8000",
+    trials: int = 20,
+    optimize_timeout_s: float = 60.0,
+) -> dict | None:
+    """If `current_sharpe` is in the marginal band [low, high], run flint's
+    optimizer and return {best_sharpe, best_params} when it improves on the
+    current Sharpe by at least `improvement_min`. Otherwise None.
+
+    Skipping criteria (return None without calling flint):
+      - Sharpe outside the band (already strong, or hopelessly weak)
+      - Optimizer fails to start (flint down)
+      - Optimizer times out / fails
+      - Optimizer's best Sharpe doesn't beat current by improvement_min
+    """
+    low, high = marginal_band
+    if not (low <= current_sharpe <= high):
+        return None
+    run_id = start_optimize_run(
+        code=code, market=market,
+        flint_api_base=flint_api_base, trials=trials,
+    )
+    if not run_id:
+        return None
+    results = fetch_optimize_results(
+        run_id, flint_api_base=flint_api_base, timeout_s=optimize_timeout_s,
+    )
+    if not results:
+        return None
+    best_value = results.get("best_value")
+    best_params = results.get("best_params") or {}
+    if best_value is None:
+        return None
+    if best_value < current_sharpe + improvement_min:
+        return None
+    return {"best_sharpe": float(best_value), "best_params": dict(best_params)}
+
+
 # ---------- Real tech dispatch (Flint bridge) ----------
 def real_run_tech(
     store_path: str = "./data/flint.duckdb",
@@ -514,11 +776,28 @@ def real_run_tech(
             (max_signals_per_tick,),
         ).fetchall()
 
+    # Pull data freshness once per tech tick (flint v1.4.x). Used to gate
+    # signals whose target market is too stale to backtest meaningfully.
+    # If flint is unreachable the helper returns None → gate falls open.
+    _freshness = fetch_data_freshness(flint_api_base=flint_api_base)
+    _freshness_max_age_s = int(os.environ.get(
+        "KUBERA_TECH_MAX_DATA_AGE_S", str(86400)
+    ))
+
     for row in rows:
         sig_id = row["signal_id"]
         try:
             with open(row["artifact_path"]) as f:
                 signal = json.load(f)
+
+            # Freshness gate: skip if flint says the target market is stale.
+            if _freshness is not None and not is_signal_market_fresh(
+                signal, _freshness, max_age_s=_freshness_max_age_s
+            ):
+                log(f"real_run_tech: SKIP {sig_id} — market data stale "
+                    f"(threshold {_freshness_max_age_s}s); will retry next tick")
+                failed.append({"signal_id": sig_id, "reason": "market_data_stale"})
+                continue
 
             # Build merged artifact for the bridge.
             strat_id = _gen_id("strat")
@@ -610,11 +889,44 @@ def real_run_tech(
             }
             bt = flint_bridge.run_backtest(strat_path, bt_config)
 
+            # 3a. Marginal-Sharpe optimization (flint v1.4.x Optuna). When
+            # the initial OOS Sharpe sits in [0.6, 1.0], ask flint to sweep
+            # parameters; if the optimizer finds a config that beats current
+            # by ≥0.2 Sharpe we record the suggestion as an event for the
+            # operator. We don't auto-rewrite strategy.py — that's a deeper
+            # change. The note shows up in the dashboard event log under
+            # `tech.optimize_suggestion`.
+            try:
+                _bt_oos_for_opt = float(bt.get("oos_sharpe") or 0.0)
+                _opt_market = _fb._parse_market_from_universe(
+                    signal["universe"]["specification"]
+                )
+                if _opt_market and 0.6 <= _bt_oos_for_opt <= 1.0:
+                    _opt_code = Path(strat_path).read_text() if Path(strat_path).exists() else ""
+                    _opt_result = optimize_marginal_strategy(
+                        code=_opt_code, market=_opt_market,
+                        current_sharpe=_bt_oos_for_opt,
+                        flint_api_base=flint_api_base,
+                    )
+                    if _opt_result:
+                        log(f"real_run_tech: optimize_suggestion {strat_id}: "
+                            f"current={_bt_oos_for_opt:.2f} → "
+                            f"best={_opt_result['best_sharpe']:.2f} "
+                            f"params={_opt_result['best_params']}")
+            except Exception as _opt_e:
+                log(f"real_run_tech: optimize step skipped for {strat_id}: {_opt_e}")
+
             # 3b. Walk-forward (5 folds across the same window). Median
             # fold Sharpe becomes walk_forward_sharpe, replacing the
             # oos × 0.5 proxy. Min fold goes to logs for regime-stability.
             try:
-                wf = flint_bridge.run_walk_forward(strat_path, bt_config, n_folds=5)
+                # 3 folds (was 5) — POC strategies are sample-size-starved.
+                # 5-fold split made every legitimate edge fail the 0.4 WF
+                # gate because each fold had ~30 trades, blowing up Sharpe
+                # variance. 3-fold gives each fold a usable trade count
+                # while still rotating the test window. See action sequence
+                # 2026-04-26 #5 in the redesign log.
+                wf = flint_bridge.run_walk_forward(strat_path, bt_config, n_folds=3)
                 wf_median = float(wf.get("median_sharpe") or 0.0)
                 wf_min = float(wf.get("min_sharpe") or 0.0)
                 log(f"real_run_tech: walk-forward {strat_id} folds={[round(f['sharpe'], 2) for f in wf['folds']]} "

@@ -223,20 +223,62 @@ def _seed_strategy(
     return True
 
 
-def main() -> None:
-    print(f"Reading Flint sessions from {FLINT_DUCKDB}...")
-    if not FLINT_DUCKDB.exists():
-        print(f"  ERROR: {FLINT_DUCKDB} not found.")
-        sys.exit(1)
+def _read_sessions_via_http(base_url: str) -> tuple[list[tuple], list[str]]:
+    """Fall back path when Flint's DuckDB is locked (flint serve is up).
 
-    fconn = duckdb.connect(str(FLINT_DUCKDB), read_only=True)
-    sessions = fconn.execute(
-        "SELECT session_id, strategy_name, strategy_code, market, venue, "
-        "       initial_capital, started_at, stopped_at, status "
-        "FROM paper_sessions ORDER BY started_at"
-    ).fetchall()
-    cols = [d[0] for d in fconn.description]
-    fconn.close()
+    Returns (rows, cols) shaped like the DuckDB query output. strategy_code
+    is None — recovery will fall back to synthetic signal IDs.
+    """
+    import urllib.request
+    print(f"Reading Flint sessions via HTTP from {base_url}/api/v1/paper/sessions...")
+    with urllib.request.urlopen(f"{base_url}/api/v1/paper/sessions", timeout=10) as r:
+        payload = json.loads(r.read().decode())
+    sessions_raw = payload.get("sessions", [])
+    cols = ["session_id", "strategy_name", "strategy_code", "market", "venue",
+            "initial_capital", "started_at", "stopped_at", "status"]
+    rows: list[tuple] = []
+    for s in sessions_raw:
+        rows.append((
+            s["session_id"],
+            s.get("strategy"),
+            None,  # strategy_code is not exposed over HTTP
+            s.get("market"),
+            s.get("venue"),
+            s.get("initial_capital"),
+            s.get("started_at"),
+            None,  # stopped_at not exposed; live sessions have none anyway
+            s.get("status"),
+        ))
+    return rows, cols
+
+
+def main() -> None:
+    use_http = "--http" in sys.argv
+    http_base = "http://127.0.0.1:8000"
+
+    if use_http:
+        sessions, cols = _read_sessions_via_http(http_base)
+    else:
+        print(f"Reading Flint sessions from {FLINT_DUCKDB}...")
+        if not FLINT_DUCKDB.exists():
+            print(f"  ERROR: {FLINT_DUCKDB} not found.")
+            sys.exit(1)
+        try:
+            fconn = duckdb.connect(str(FLINT_DUCKDB), read_only=True)
+        except duckdb.IOException as e:
+            if "lock" in str(e).lower():
+                print(f"  DuckDB locked (flint serve running) — falling back to HTTP")
+                sessions, cols = _read_sessions_via_http(http_base)
+            else:
+                raise
+        else:
+            sessions = fconn.execute(
+                "SELECT session_id, strategy_name, strategy_code, market, venue, "
+                "       initial_capital, started_at, stopped_at, status "
+                "FROM paper_sessions ORDER BY started_at"
+            ).fetchall()
+            cols = [d[0] for d in fconn.description]
+            fconn.close()
     print(f"  found {len(sessions)} paper_sessions")
 
     print(f"\nSeeding ledger at {LEDGER_PATH}...")

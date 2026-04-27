@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": -0.31316585553586673,
+  "oos_sharpe_gross": -0.1829725992946529,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -62.32834872474848,
+  "turnover_annualized": 349.40504162141974,
+  "total_return_pct": -41.833961957649954,
+  "trades_count": 451,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2023-11-01",
+    "end": "2025-09-30"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "/Users/sohan/Documents/kubera_dev/kubera/firm/signals/_staging_alice_solbtc/raw_is/backtest_raw_1777234486.json"
+}

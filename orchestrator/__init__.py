@@ -205,13 +205,15 @@ def submit_signal(
         with open(prelim_backtest_path, "w") as f:
             json.dump(prelim_backtest_result, f, indent=2, default=str)
 
-    # Ledger entry
+    # Ledger entry — payload carries the full submission JSON so the drawer
+    # renders hypothesis/universe/construction even after the on-disk
+    # signal.json gets archived or wiped.
     with ledger() as conn:
         conn.execute(
             """INSERT INTO signals
                (signal_id, researcher_id, created_at, asset_class, artifact_path, status, tokens_used,
-                strategy_py_path, prelim_backtest_path)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                strategy_py_path, prelim_backtest_path, payload, direct_code)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 signal_id,
                 researcher_id,
@@ -222,6 +224,8 @@ def submit_signal(
                 signal.get("cost_budget", {}).get("tokens_used", 0),
                 strategy_py_path,
                 prelim_backtest_path,
+                json.dumps(signal),
+                strategy_py_content,
             ),
         )
         conn.execute(
@@ -266,6 +270,30 @@ def submit_signal(
             suggested_fix=primary.suggested_fix,
         )
         return False, signal_id, failures
+
+    # Correlation pre-flight against current paper book (flint v1.4.x).
+    # Stamp the signal's payload with what flint actually says, so QSD
+    # can compare against payload.prior_art_check.correlation_to_existing_book_estimate.
+    # Best-effort — never blocks the submission on infra.
+    try:
+        from .scheduler import (
+            compute_correlation_to_paper_book,
+            current_paper_book_markets,
+            _market_from_signal_payload,
+        )
+        new_market = _market_from_signal_payload(signal)
+        book_markets = current_paper_book_markets() if new_market else []
+        cor = compute_correlation_to_paper_book(new_market, book_markets) if new_market else None
+        if cor is not None:
+            signal_with_cor = dict(signal)
+            signal_with_cor["correlation_to_paper_book_computed"] = cor
+            with ledger() as conn:
+                conn.execute(
+                    "UPDATE signals SET payload = ? WHERE signal_id = ?",
+                    (json.dumps(signal_with_cor), signal_id),
+                )
+    except Exception:
+        pass  # correlation pre-flight is advisory, never load-bearing
 
     # Advance to under_review (QSD queue)
     _transition_signal(signal_id, "submitted", "under_review", "orchestrator", "Passed structural validation")

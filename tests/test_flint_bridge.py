@@ -80,11 +80,10 @@ def _columns(db: Path, table: str) -> set[str]:
 
 
 def test_migration_adds_columns(tmp_path: Path) -> None:
+    """venue_paper_id, venue_live_id, last_paper_poll_ts are now canonical
+    (added 2026-04-25 after the ledger-wipe incident); apply_flint_migrations
+    runs idempotently against ledgers that already have them."""
     db = _bare_ledger(tmp_path)
-    # Pre-condition: columns absent. (They're not in SCHEMA.)
-    assert "venue_paper_id" not in _columns(db, "strategies")
-    assert "venue_live_id" not in _columns(db, "strategies")
-
     apply_flint_migrations(db)
 
     cols = _columns(db, "strategies")
@@ -112,13 +111,12 @@ def test_strategies_table_has_strategy_name_column(tmp_path: Path) -> None:
     later by re-loading the filed strategy.py)."""
     from orchestrator.ledger import apply_strategy_name_migration
     db = _bare_ledger(tmp_path)
-    pre = _columns(db, "strategies")
-    assert "strategy_name" not in pre
+    # strategy_name is now in canonical schema (2026-04-25); migration must
+    # still run idempotently for older databases.
     apply_strategy_name_migration(db)
     post = _columns(db, "strategies")
     assert "strategy_name" in post
-    # Idempotent
-    apply_strategy_name_migration(db)
+    apply_strategy_name_migration(db)  # idempotent
 
 
 def test_real_run_tech_uses_venue_from_signal_universe(tmp_path: Path, monkeypatch) -> None:
@@ -444,11 +442,8 @@ def test_phase_a1_migration_adds_direct_code_columns(tmp_path: Path) -> None:
     from orchestrator.ledger import apply_phase_a1_migration
     db = _bare_ledger(tmp_path)
 
-    # Pre-condition: columns absent
-    pre_cols = _columns(db, "signals")
-    assert "strategy_py_path" not in pre_cols
-    assert "prelim_backtest_path" not in pre_cols
-
+    # strategy_py_path / prelim_backtest_path are canonical (2026-04-25);
+    # the migration must still run idempotently for older databases.
     apply_phase_a1_migration(db)
     post_cols = _columns(db, "signals")
     assert "strategy_py_path" in post_cols
@@ -1852,12 +1847,21 @@ def test_poll_paper_fills_returns_empty_on_no_new(tmp_path: Path) -> None:
     assert fills == []
 
 
-def test_poll_paper_fills_excludes_replay_trades(tmp_path: Path) -> None:
-    """Replay trades represent backtest of past data, not live fills — exclude them."""
+def test_poll_paper_fills_includes_replay_trades(tmp_path: Path) -> None:
+    """Flint v1.5.x routes ALL paper trades through replay-forward execution
+    (PaperTradingEngine.deploy_session). Every trade arrives with
+    is_replay=True. Filtering them out (the v1.4 behavior) made
+    poll_paper_fills return [] for every paper session and broke
+    paper-PnL sync end-to-end. Accept replay trades as real paper fills.
+
+    Bug-loop regression: an empty paper_fills table on a session whose
+    Flint API reports total_trades>=1 was a load-bearing silent failure
+    that prevented every strategy from ever promoting past paper_trading.
+    """
     db = tmp_path / "flint.duckdb"
     sid = "sess0003"
     _seed_paper_trades(db, sid, [
-        {"trade_id": "r1", "market": "SOL-PERP", "side": "long",
+        {"trade_id": "replay-0", "market": "SOL-PERP", "side": "long",
          "size": 10.0, "entry_price": 100.0, "exit_price": 105.0,
          "entry_ts": 1_700_000_000, "exit_ts": 1_700_001_000, "pnl": 50.0,
          "fees": 0.5, "is_replay": True},
@@ -1868,8 +1872,9 @@ def test_poll_paper_fills_excludes_replay_trades(tmp_path: Path) -> None:
     ])
     since = datetime.fromtimestamp(0, tz=timezone.utc)
     fills = poll_paper_fills(sid, since, store_path=str(db))
-    assert len(fills) == 1
-    assert fills[0]["pnl_contribution_usd"] == 10.0
+    assert len(fills) == 2, f"v1.5.x replay trades must be accepted as paper fills; got {len(fills)}"
+    pnls = sorted(f["pnl_contribution_usd"] for f in fills)
+    assert pnls == [10.0, 50.0]
 
 
 def _seed_live_fills(db_path: Path, session_id: str, fills: list[dict]) -> None:

@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.2950437453732975,
+  "oos_sharpe_gross": 0.5146246379033629,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -30.56332975761908,
+  "turnover_annualized": 76.7788010989077,
+  "total_return_pct": 14.001688318710116,
+  "trades_count": 95,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2025-07-01",
+    "end": "2026-01-21"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "/Users/sohan/Documents/kubera_dev/kubera/firm/signals/_staging_so_fundaccel/raw_oos/backtest_raw_1777238378.json"
+}

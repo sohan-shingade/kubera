@@ -199,9 +199,12 @@ def api_paper_portfolio():
     """Paper portfolio view: per-strategy live equity from flint serve +
     aggregated portfolio stats. Powers the Paper tab in the dashboard.
 
-    Joins ledger.strategies (stage in paper_trading/live_simulated/live_real
-    AND venue_paper_id IS NOT NULL) with live data from flint serve's
-    /api/v1/paper/sessions endpoint.
+    Every entry carries a `tracking` field:
+      - "tracked"  → ledger strategy + live flint session
+      - "zombie"   → ledger says paper_trading but flint has no live session
+                      (symptom of auto-promoter skipping start_paper; see B-2)
+      - "orphan"   → live flint session with no matching ledger row
+                      (manually-started or pre-Kubera session)
     """
     import urllib.request
     import urllib.error
@@ -217,11 +220,8 @@ def api_paper_portfolio():
                  AND venue_paper_id IS NOT NULL
                ORDER BY stage_entered_at DESC"""
         ).fetchall()
-    strategies = [dict(r) for r in rows]
+    tracked = [dict(r) for r in rows]
 
-    # Fetch live state from flint serve. If flint serve is down we still
-    # return ledger data — the live_* fields will be None and the dashboard
-    # renders "—" for them.
     flint_sessions: dict = {}
     flint_serve_reachable = False
     try:
@@ -233,30 +233,96 @@ def api_paper_portfolio():
             payload = json.loads(resp.read().decode("utf-8"))
             for s in payload.get("sessions", []):
                 sid = s.get("session_id")
-                if sid:
+                if sid and s.get("status") == "live":
                     flint_sessions[sid] = s
             flint_serve_reachable = True
     except Exception:
         pass
 
+    strategies: list[dict] = []
     portfolio_equity = 0.0
     portfolio_initial = 0.0
     portfolio_pnl = 0.0
     matched = 0
-    for s in strategies:
+    claimed_sessions: set[str] = set()
+
+    for s in tracked:
         live = flint_sessions.get(s["venue_paper_id"]) or {}
-        s["live_equity"] = live.get("equity")
+        if live:
+            claimed_sessions.add(s["venue_paper_id"])
+            s["tracking"] = "tracked"
+        else:
+            s["tracking"] = "zombie"
+        # 2026-04-24: flint's `initial_capital` field reports the *post-replay*
+        # cash — so for a session that ran 7 days of replay and ended up +$508,
+        # flint returns initial_capital=$10,508 and equity=$10,508, making our
+        # old equity-minus-initial PnL compute to $0. Use flint's `pnl` field
+        # (realized + unrealized) and back out the TRUE initial as equity - pnl.
+        live_equity = live.get("equity")
+        live_pnl = live.get("pnl")
+        s["live_pnl"] = live_pnl
+        s["live_equity"] = live_equity
         s["live_cash"] = live.get("cash")
-        s["live_initial"] = live.get("initial_capital")
+        s["live_initial"] = (
+            float(live_equity) - float(live_pnl)
+            if (live_equity is not None and live_pnl is not None)
+            else live.get("initial_capital")
+        )
         s["live_status"] = live.get("status")
         s["live_market"] = live.get("market")
+        s["live_strategy"] = live.get("strategy")
         s["live_positions_count"] = len(live.get("positions") or [])
         s["live_pending_orders"] = live.get("pending_orders")
-        if s["live_equity"] is not None:
+        s["live_total_trades"] = live.get("total_trades")
+        if live_equity is not None:
             matched += 1
-            portfolio_equity += float(s["live_equity"])
-            portfolio_initial += float(s.get("live_initial") or 0)
-            portfolio_pnl += float(s["live_equity"]) - float(s.get("live_initial") or 0)
+            portfolio_equity += float(live_equity)
+            portfolio_initial += float(s["live_initial"] or 0)
+            portfolio_pnl += float(live_pnl or 0)
+        strategies.append(s)
+
+    orphan_count = 0
+    for sid, live in flint_sessions.items():
+        if sid in claimed_sessions:
+            continue
+        orphan_count += 1
+        live_eq = live.get("equity")
+        live_pnl = live.get("pnl")
+        live_init = (
+            float(live_eq) - float(live_pnl)
+            if (live_eq is not None and live_pnl is not None)
+            else live.get("initial_capital")
+        )
+        orphan = {
+            "strategy_id": None,
+            "strategy_name": live.get("strategy"),
+            "parent_signal_id": None,
+            "stage": None,
+            "venue_paper_id": sid,
+            "oos_sharpe": None,
+            "walk_forward_sharpe": None,
+            "paper_pnl_usd": None,
+            "paper_sharpe": None,
+            "paper_days_completed": None,
+            "stage_entered_at": None,
+            "tracking": "orphan",
+            "live_equity": live_eq,
+            "live_pnl": live_pnl,
+            "live_cash": live.get("cash"),
+            "live_initial": live_init,
+            "live_status": live.get("status"),
+            "live_market": live.get("market"),
+            "live_strategy": live.get("strategy"),
+            "live_positions_count": len(live.get("positions") or []),
+            "live_pending_orders": live.get("pending_orders"),
+            "live_total_trades": live.get("total_trades"),
+        }
+        if live_eq is not None:
+            matched += 1
+            portfolio_equity += float(live_eq)
+            portfolio_initial += float(live_init or 0)
+            portfolio_pnl += float(live_pnl or 0)
+        strategies.append(orphan)
 
     return jsonify({
         "strategies": strategies,
@@ -267,10 +333,132 @@ def api_paper_portfolio():
             "total_pnl_pct": (portfolio_pnl / portfolio_initial * 100.0) if portfolio_initial else 0.0,
             "active_count": len(strategies),
             "live_matched_count": matched,
+            "tracked_count": sum(1 for s in strategies if s.get("tracking") == "tracked"),
+            "zombie_count": sum(1 for s in strategies if s.get("tracking") == "zombie"),
+            "orphan_count": orphan_count,
             "flint_serve_reachable": flint_serve_reachable,
             "now": datetime.utcnow().isoformat() + "Z",
         },
     })
+
+
+@app.route("/api/strategy/<strategy_id>/equity-history")
+def api_strategy_equity_history(strategy_id):
+    """Proxy flint's /api/v1/paper/<session_id>/equity-history for a strategy,
+    resolved via strategies.venue_paper_id. Powers the equity chart in the
+    strategy detail modal."""
+    import urllib.request
+    with ledger() as conn:
+        row = conn.execute(
+            "SELECT strategy_id, strategy_name, venue_paper_id FROM strategies "
+            "WHERE strategy_id = ?", (strategy_id,)
+        ).fetchone()
+    if not row:
+        return jsonify({"error": "strategy not found"}), 404
+    strategy = dict(row)
+    sid = strategy.get("venue_paper_id")
+    if not sid:
+        return jsonify({"error": "no paper session for this strategy",
+                        "strategy_id": strategy_id, "equity_curve": []}), 200
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:8000/api/v1/paper/{sid}/equity-history",
+            headers={"Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        return jsonify({"error": f"flint unreachable: {e}", "equity_curve": []}), 200
+    return jsonify({
+        "strategy_id": strategy_id,
+        "strategy_name": strategy.get("strategy_name"),
+        "session_id": sid,
+        "equity_curve": payload.get("equity_curve") or [],
+    })
+
+
+@app.route("/api/killed-sessions")
+def api_killed_sessions():
+    """Recent paper sessions that were killed (orphan cleanup, manual,
+    kill-switch, etc). Powers the 'Killed log' panel in the Paper tab."""
+    with ledger() as conn:
+        rows = conn.execute(
+            """SELECT session_id, strategy_id, strategy_name, market, venue,
+                      initial_capital, final_equity, final_pnl, total_trades,
+                      killed_at, killed_by, reason
+               FROM killed_sessions
+               ORDER BY killed_at DESC
+               LIMIT 100"""
+        ).fetchall()
+    return jsonify({"killed": [dict(r) for r in rows]})
+
+
+@app.route("/api/kill-session", methods=["POST"])
+def api_kill_session():
+    """Kill a live paper session via flint serve + record it in
+    killed_sessions. Body: {session_id, reason (optional)}. The caller (UI)
+    is expected to confirm before sending — this endpoint will just do it."""
+    import urllib.request
+    import urllib.error
+    from orchestrator.ledger import LEDGER_PATH, record_killed_session
+
+    payload = request.get_json(silent=True) or {}
+    session_id = payload.get("session_id")
+    reason = payload.get("reason") or "manual kill from dashboard"
+    if not session_id:
+        return jsonify({"error": "session_id required"}), 400
+
+    # Snapshot session state BEFORE killing so we record final equity/PnL.
+    snapshot = {}
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:8000/api/v1/paper/status/{session_id}",
+            headers={"Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            snapshot = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        pass
+
+    try:
+        kreq = urllib.request.Request(
+            "http://127.0.0.1:8000/api/v1/paper/kill",
+            data=json.dumps({"session_id": session_id}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(kreq, timeout=5) as resp:
+            kresp = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        return jsonify({"error": f"kill request failed: {e}"}), 502
+
+    if not kresp.get("killed"):
+        return jsonify({"error": "flint refused kill", "flint_response": kresp}), 502
+
+    strategy_id = None
+    with ledger() as conn:
+        r = conn.execute(
+            "SELECT strategy_id FROM strategies WHERE venue_paper_id = ?",
+            (session_id,),
+        ).fetchone()
+        if r:
+            strategy_id = r[0]
+
+    record_killed_session(
+        LEDGER_PATH,
+        session_id=session_id,
+        strategy_id=strategy_id,
+        strategy_name=snapshot.get("strategy"),
+        market=snapshot.get("market"),
+        venue=snapshot.get("venue"),
+        initial_capital=snapshot.get("initial_capital"),
+        final_equity=snapshot.get("equity"),
+        final_pnl=snapshot.get("pnl"),
+        total_trades=snapshot.get("total_trades"),
+        killed_by="manual",
+        reason=reason,
+    )
+    return jsonify({"ok": True, "session_id": session_id, "strategy_id": strategy_id})
 
 
 @app.route("/api/force-tick", methods=["POST"])
@@ -587,7 +775,22 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 text-transform: uppercase; letter-spacing: 0.04em; }
   .infra-pill.up { background: #0a3a1a; color: #4ade80; }
   .infra-pill.down { background: #3a0a0a; color: #f87171; }
+  .track-pill { display: inline-block; padding: 1px 7px; border-radius: 8px; font-size: 9px;
+                text-transform: uppercase; letter-spacing: 0.05em; margin-left: 6px; vertical-align: middle; }
+  .track-tracked { background: #0a2a2a; color: #7dd3fc; }
+  .track-orphan  { background: #3a2a0a; color: #fbbf24; }
+  .track-zombie  { background: #3a0a0a; color: #f87171; }
+  .btn-kill { background: #2a0a0a; color: #f87171; border: 1px solid #5a2020;
+              font-size: 11px; padding: 3px 9px; border-radius: 4px; cursor: pointer; }
+  .btn-kill:hover { background: #3a0a0a; }
+  .equity-chart-wrap { position: relative; height: 240px; background: #0a0a0a;
+                       border: 1px solid #222; border-radius: 6px; padding: 8px; }
+  .equity-chart-legend { font-size: 11px; color: #888; margin-top: 6px; display: flex; gap: 16px; }
+  .equity-chart-legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+                             margin-right: 4px; vertical-align: middle; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
 </head>
 <body>
 <header>
@@ -630,11 +833,32 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <th>Equity</th>
         <th>PnL ($)</th>
         <th>PnL (%)</th>
+        <th>Trades</th>
         <th>Positions</th>
         <th>WF Sharpe</th>
         <th>Status</th>
         <th>Days</th>
         <th></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="panel" style="grid-column: 1 / -1;">
+    <h2>Killed sessions</h2>
+    <div class="muted" style="font-size: 11px; margin-bottom: 8px;">
+      Recent paper sessions that were killed (orphan cleanup, manual, kill-switch).
+    </div>
+    <table id="killed-sessions-table">
+      <thead><tr>
+        <th>Killed at (UTC)</th>
+        <th>Name</th>
+        <th>Strategy ID</th>
+        <th>Market</th>
+        <th>Trades</th>
+        <th>Final PnL</th>
+        <th>Reason</th>
+        <th>By</th>
       </tr></thead>
       <tbody></tbody>
     </table>
@@ -1132,6 +1356,21 @@ async function openStrategyDetail(strategyId) {
       </div>
     </div>`;
 
+    // Equity chart (paper session) — injected only if strategy has a paper session.
+    if (s.venue_paper_id) {
+      html += `<div class="detail-section">
+        <h3>Paper equity curve</h3>
+        <div class="equity-chart-wrap">
+          <canvas id="equity-chart-${_esc(strategyId)}"></canvas>
+        </div>
+        <div class="equity-chart-legend">
+          <span><span class="sw" style="background:#64748b;"></span>replay</span>
+          <span><span class="sw" style="background:#7dd3fc;"></span>live</span>
+          <span class="muted" id="equity-chart-summary-${_esc(strategyId)}"></span>
+        </div>
+      </div>`;
+    }
+
     // Lifecycle — chronological transitions from signal-creation through current state.
     // Each row: timestamp, what changed, who changed it, reasoning if any.
     const transitions = data.transitions || [];
@@ -1280,13 +1519,93 @@ async function openStrategyDetail(strategyId) {
     }
 
     body.innerHTML = html;
+
+    // After DOM settles, fetch + render the equity chart (if we injected one).
+    if (s.venue_paper_id) {
+      renderEquityChart(strategyId);
+    }
   } catch (e) {
     body.innerHTML = `<div class="reject">Error loading detail: ${_esc(e.message)}</div>`;
   }
 }
 
+// Per-strategy Chart.js instances so re-opening the modal doesn't leak.
+const _equityCharts = {};
+
+async function renderEquityChart(strategyId) {
+  try {
+    const data = await fetch(`/api/strategy/${strategyId}/equity-history`).then(r => r.json());
+    const curve = data.equity_curve || [];
+    const canvas = document.getElementById(`equity-chart-${strategyId}`);
+    if (!canvas || !window.Chart) return;
+
+    if (_equityCharts[strategyId]) {
+      _equityCharts[strategyId].destroy();
+      delete _equityCharts[strategyId];
+    }
+
+    if (!curve.length) {
+      canvas.parentElement.innerHTML = '<div class="muted" style="padding: 80px 0; text-align: center;">No equity history yet</div>';
+      return;
+    }
+
+    const labels = curve.map(p => new Date(p.ts * 1000));
+    const equity = curve.map(p => p.equity);
+    // Separate series for replay vs live so we can color them differently.
+    const replayPts = curve.map(p => p.is_replay ? p.equity : null);
+    const livePts   = curve.map(p => p.is_replay ? null : p.equity);
+
+    _equityCharts[strategyId] = new Chart(canvas.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels: labels,
+        datasets: [
+          { label: 'replay', data: replayPts, borderColor: '#64748b', backgroundColor: 'rgba(100,116,139,0.1)',
+            pointRadius: 0, borderWidth: 1.5, tension: 0, spanGaps: false },
+          { label: 'live',   data: livePts,   borderColor: '#7dd3fc', backgroundColor: 'rgba(125,211,252,0.12)',
+            pointRadius: 0, borderWidth: 1.8, tension: 0, spanGaps: false, fill: true },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        interaction: { intersect: false, mode: 'index' },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `$${Number(ctx.parsed.y).toFixed(2)}`,
+              title: (items) => items.length ? new Date(items[0].parsed.x).toLocaleString() : '',
+            },
+          },
+        },
+        scales: {
+          x: { type: 'time', grid: { color: '#1a1a1a' }, ticks: { color: '#888', font: { size: 10 }, maxTicksLimit: 6 } },
+          y: { grid: { color: '#1a1a1a' }, ticks: { color: '#888', font: { size: 10 },
+               callback: (v) => '$' + Number(v).toFixed(0) } },
+        },
+      },
+    });
+
+    const summary = document.getElementById(`equity-chart-summary-${strategyId}`);
+    if (summary) {
+      const first = curve[0].equity;
+      const last  = curve[curve.length - 1].equity;
+      const pnl   = last - first;
+      const pct   = first ? (pnl / first * 100) : 0;
+      const pnlClass = pnl > 0 ? 'pnl-positive' : (pnl < 0 ? 'pnl-negative' : '');
+      summary.innerHTML = `  · ${curve.length} snapshots · start $${first.toFixed(0)} → now $${last.toFixed(0)} · <span class="${pnlClass}">$${pnl.toFixed(0)} (${pct.toFixed(2)}%)</span>`;
+    }
+  } catch (e) {
+    console.error('renderEquityChart failed:', e);
+  }
+}
+
 function closeStrategyDetail() {
   document.getElementById('strategy-detail-modal').classList.remove('open');
+  for (const k in _equityCharts) {
+    try { _equityCharts[k].destroy(); } catch (e) {}
+    delete _equityCharts[k];
+  }
 }
 
 // Click on backdrop closes the strategy modal
@@ -1485,8 +1804,11 @@ async function refreshPaper() {
     for (const s of (data.strategies || [])) {
       const eq = s.live_equity != null ? `$${s.live_equity.toFixed(0)}` : '—';
       const init = s.live_initial != null ? `$${s.live_initial.toFixed(0)}` : '—';
-      const pnl = (s.live_equity != null && s.live_initial != null)
-        ? s.live_equity - s.live_initial : null;
+      // Use flint's `pnl` field (realized+unrealized) directly — their
+      // `initial_capital` is post-replay and yields 0 when differenced from equity.
+      const pnl = s.live_pnl != null
+        ? s.live_pnl
+        : (s.live_equity != null && s.live_initial != null ? s.live_equity - s.live_initial : null);
       const pnlPct = (pnl != null && s.live_initial)
         ? (pnl / s.live_initial * 100) : null;
       const pnlStr = pnl != null
@@ -1495,39 +1817,124 @@ async function refreshPaper() {
       const pnlPctStr = pnlPct != null
         ? `<span class="${pnlPct > 0 ? 'pnl-positive' : (pnlPct < 0 ? 'pnl-negative' : '')}">${pnlPct.toFixed(2)}%</span>`
         : '—';
-      const stageClass = STAGES.find(x => x[0] === s.stage)?.[2] || 'pill-bt';
+      const tracking = s.tracking || 'tracked';
+      const trackPill = `<span class="track-pill track-${tracking}">${tracking}</span>`;
+      const stageStr = s.stage ? s.stage.replace(/_/g, ' ') : '—';
+      const stageClass = s.stage ? (STAGES.find(x => x[0] === s.stage)?.[2] || 'pill-bt') : 'pill-bt';
+      const stagePill = s.stage
+        ? `<span class="pill ${stageClass}">${stageStr}</span>`
+        : `<span class="muted">—</span>`;
       const days = s.paper_days_completed || 0;
       const wf = s.walk_forward_sharpe != null ? s.walk_forward_sharpe.toFixed(2) : '—';
       const liveStatus = s.live_status || (s.live_equity != null ? 'running' : '—');
-      const displayName = s.strategy_name
-        ? `<span title="${_esc(s.strategy_id)}">${_esc(s.strategy_name.length > 38 ? s.strategy_name.slice(0, 38) + '…' : s.strategy_name)}</span>`
-        : `<span class="mono muted">${_esc(s.strategy_id.slice(0, 14))}</span>`;
+      const trades = s.live_total_trades != null ? s.live_total_trades : '—';
+      let displayName;
+      if (s.strategy_name) {
+        const short = s.strategy_name.length > 38 ? s.strategy_name.slice(0, 38) + '…' : s.strategy_name;
+        displayName = `<span title="${_esc(s.strategy_id || s.venue_paper_id || '')}">${_esc(short)}</span>`;
+      } else if (s.strategy_id) {
+        displayName = `<span class="mono muted">${_esc(s.strategy_id.slice(0, 14))}</span>`;
+      } else {
+        displayName = `<span class="mono muted">session ${_esc((s.venue_paper_id || '').slice(0, 8))}</span>`;
+      }
+      const actionBtn = (tracking === 'orphan' || (tracking === 'tracked' && s.live_status === 'live'))
+        ? (s.strategy_id
+            ? `<button class="btn-detail" onclick="openStrategyDetail('${s.strategy_id}')">Detail</button>
+               <button class="btn-kill" onclick="killSession('${s.venue_paper_id}','${_esc(s.strategy_name || s.venue_paper_id)}')">Kill</button>`
+            : `<button class="btn-kill" onclick="killSession('${s.venue_paper_id}','${_esc(s.strategy_name || s.venue_paper_id)}')">Kill</button>`)
+        : (s.strategy_id ? `<button class="btn-detail" onclick="openStrategyDetail('${s.strategy_id}')">Detail</button>` : '');
       tbody.insertAdjacentHTML('beforeend', `
         <tr>
-          <td>${displayName}</td>
-          <td><span class="pill ${stageClass}">${s.stage.replace(/_/g, ' ')}</span></td>
+          <td>${displayName}${trackPill}</td>
+          <td>${stagePill}</td>
           <td class="muted">${_esc(s.live_market || '—')}</td>
           <td class="mono">${init}</td>
           <td class="mono">${eq}</td>
           <td class="mono">${pnlStr}</td>
           <td class="mono">${pnlPctStr}</td>
+          <td style="text-align: center;" class="mono">${trades}</td>
           <td style="text-align: center;">${s.live_positions_count != null ? s.live_positions_count : '—'}</td>
           <td>${wf}</td>
           <td class="muted" style="font-size: 11px;">${_esc(liveStatus)}</td>
           <td>${days}</td>
-          <td><button class="btn-detail" onclick="openStrategyDetail('${s.strategy_id}')">Detail</button></td>
+          <td>${actionBtn}</td>
         </tr>
       `);
     }
     if ((data.strategies || []).length === 0) {
       tbody.insertAdjacentHTML('beforeend', `
-        <tr><td colspan="12" style="text-align: center; padding: 24px; color: #666;">
+        <tr><td colspan="13" style="text-align: center; padding: 24px; color: #666;">
           No strategies in paper / live yet. Promote one via the auto-promoter.
         </td></tr>
       `);
     }
+    refreshKilled();
   } catch (e) {
     console.error('refreshPaper failed:', e);
+  }
+}
+
+async function refreshKilled() {
+  try {
+    const data = await fetch('/api/killed-sessions').then(r => r.json());
+    const tbody = document.querySelector('#killed-sessions-table tbody');
+    tbody.innerHTML = '';
+    for (const k of (data.killed || [])) {
+      const pnl = k.final_pnl;
+      const pnlStr = pnl != null
+        ? `<span class="${pnl > 0 ? 'pnl-positive' : (pnl < 0 ? 'pnl-negative' : '')}">$${pnl.toLocaleString(undefined, {maximumFractionDigits: 0, signDisplay: 'always'})}</span>`
+        : '—';
+      const when = k.killed_at ? k.killed_at.replace('T', ' ').split('+')[0] : '—';
+      const name = k.strategy_name
+        ? (k.strategy_name.length > 36 ? k.strategy_name.slice(0, 36) + '…' : k.strategy_name)
+        : `<span class="muted">session ${(k.session_id || '').slice(0, 8)}</span>`;
+      const stratId = k.strategy_id
+        ? `<span class="mono">${_esc(k.strategy_id.slice(0, 14))}</span>`
+        : `<span class="track-pill track-orphan">orphan</span>`;
+      tbody.insertAdjacentHTML('beforeend', `
+        <tr>
+          <td class="mono" style="font-size: 11px;">${_esc(when)}</td>
+          <td>${name}</td>
+          <td>${stratId}</td>
+          <td class="muted">${_esc(k.market || '—')}</td>
+          <td class="mono" style="text-align: center;">${k.total_trades != null ? k.total_trades : '—'}</td>
+          <td class="mono">${pnlStr}</td>
+          <td class="muted" style="font-size: 11px;">${_esc(k.reason || '')}</td>
+          <td class="muted" style="font-size: 11px;">${_esc(k.killed_by || '')}</td>
+        </tr>
+      `);
+    }
+    if ((data.killed || []).length === 0) {
+      tbody.insertAdjacentHTML('beforeend', `
+        <tr><td colspan="8" style="text-align: center; padding: 18px; color: #666;">
+          No killed sessions yet.
+        </td></tr>
+      `);
+    }
+  } catch (e) {
+    console.error('refreshKilled failed:', e);
+  }
+}
+
+async function killSession(sessionId, displayName) {
+  if (!confirm(`Kill paper session for "${displayName}"?\\n\\nThis closes all positions and stops the session. It will be recorded in the killed log.`)) {
+    return;
+  }
+  const reason = prompt('Reason (optional):', '') || 'manual kill from dashboard';
+  try {
+    const resp = await fetch('/api/kill-session', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({session_id: sessionId, reason: reason}),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      alert(`Kill failed: ${data.error || 'unknown'}`);
+      return;
+    }
+    refreshPaper();
+  } catch (e) {
+    alert(`Kill failed: ${e}`);
   }
 }
 

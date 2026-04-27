@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.6130882286088223,
+  "oos_sharpe_gross": 0.8493826646384388,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -13.416119392398185,
+  "turnover_annualized": 47.79888445478788,
+  "total_return_pct": 36.96660931592839,
+  "trades_count": 128,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2023-12-01",
+    "end": "2024-11-30"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/signals/_staging_rws_ethbtc/raw_is/backtest_raw_1777243346.json"
+}

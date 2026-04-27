@@ -8,6 +8,8 @@ Scenario:
 4. Submit a well-specified signal -> should advance to under_review
 5. Verify ledger state
 """
+import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -24,12 +26,56 @@ from orchestrator.ledger import init_ledger, ledger, LEDGER_PATH
 import shutil
 
 
+def _ledger_looks_real(path: Path) -> bool:
+    """Heuristic: does this look like a populated production ledger?
+
+    Any strategy row, or > 5 signal rows, qualifies. Missing tables/files
+    are NOT real (a half-init'd ledger is fine to reset).
+    """
+    if not path.exists():
+        return False
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.OperationalError:
+        return False
+    try:
+        cur = con.cursor()
+        try:
+            n_strats = cur.execute("SELECT count(*) FROM strategies").fetchone()[0]
+        except sqlite3.OperationalError:
+            n_strats = 0
+        try:
+            n_sigs = cur.execute("SELECT count(*) FROM signals").fetchone()[0]
+        except sqlite3.OperationalError:
+            n_sigs = 0
+        return n_strats > 0 or n_sigs > 5
+    finally:
+        con.close()
+
+
 def _reset_for_test():
-    """Destructive: wipe ledger and artifact dirs. Only call from __main__."""
+    """Destructive: wipe ledger and artifact dirs. Only call from __main__.
+
+    Refuses to run against a populated production-like ledger unless the
+    operator opts in via KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST=1. (See
+    tests/test_smoke_test_safety.py — incident on 2026-04-24.)
+    """
+    if _ledger_looks_real(LEDGER_PATH) and not os.environ.get(
+        "KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST"
+    ):
+        raise SystemExit(
+            f"refusing to wipe populated ledger at {LEDGER_PATH} — set "
+            "KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST=1 to override (destructive). "
+            "Prefer running smoke_test against a throwaway ledger path."
+        )
     if LEDGER_PATH.exists():
         LEDGER_PATH.unlink()
+    # Scope the artifact-dir wipe to the ledger's own firm dir, not a
+    # hardcoded ROOT/firm — otherwise tests that monkeypatch LEDGER_PATH
+    # to a tmp dir still nuke the production firm/signals tree.
+    firm_dir = LEDGER_PATH.parent
     for sub in ["signals", "archive"]:
-        d = ROOT / "firm" / sub
+        d = firm_dir / sub
         if d.exists():
             shutil.rmtree(d)
             d.mkdir(parents=True)

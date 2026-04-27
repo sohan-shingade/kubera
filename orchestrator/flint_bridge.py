@@ -694,8 +694,10 @@ def poll_paper_fills(venue_paper_id: str, since: datetime, store_path: str = _DE
     represents a closed round-trip; we map the closing fill (exit_price, exit_ts)
     into a Kubera paper_fills row.
 
-    Excludes is_replay=True rows (those are the 7-day pre-live backtest, not
-    actual paper fills).
+    Includes ALL closed trades. Flint v1.5.x routes paper trades through
+    replay-forward execution (`PaperTradingEngine.deploy_session`) so every
+    trade arrives with is_replay=True. We treat replay+live alike — both
+    are real paper fills as far as kubera promotion logic is concerned.
 
     Returns [] when no new trades — not an error.
 
@@ -721,8 +723,11 @@ def poll_paper_fills(venue_paper_id: str, since: datetime, store_path: str = _DE
 
     out: list[dict] = []
     for t in all_trades:
-        if t.get("is_replay"):
-            continue
+        # v1.4-and-earlier semantic: is_replay=True meant "7-day pre-live
+        # backtest, not a real fill" — skip. v1.5.x routes ALL paper trades
+        # through replay-forward execution, so every trade arrives with
+        # is_replay=True. Skipping them broke paper-PnL sync. Accept all
+        # closed trades as paper fills regardless of is_replay.
         exit_ts = int(t.get("exit_ts") or 0)
         if exit_ts <= since_ts:
             continue
