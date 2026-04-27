@@ -456,9 +456,11 @@ def _flint_paper_state():
 
     by_venue = _kubera_strategies_by_venue()
     sessions = sessions_resp.get("sessions", []) or []
+    seen_venues: set = set()
     merged = []
     for s in sessions:
         sid = s.get("session_id") or s.get("id")
+        seen_venues.add(sid)
         kub = by_venue.get(sid, {})
         merged.append({
             "strategy_id":  kub.get("strategy_id", f"flint:{sid[:10] if sid else '?'}"),
@@ -474,6 +476,35 @@ def _flint_paper_state():
             "paper_days_completed": s.get("days_running") or s.get("days_completed") or 0,
             "started_at":   s.get("started_at"),
         })
+    # Backfill from kubera ledger for paper-stage strategies whose Flint
+    # session has dropped out (e.g. risk_stopped sessions cleared on flint
+    # restart). Without this, /paper silently omits strats that DID trade
+    # — losing both the row and the PnL contribution to the total.
+    with L.ledger() as conn:
+        for k in conn.execute(
+            "SELECT strategy_id, strategy_name, stage, venue_paper_id, "
+            "       initial_capital_usd, paper_pnl_usd, paper_sharpe, "
+            "       paper_days_completed "
+            "FROM strategies WHERE venue_paper_id IS NOT NULL "
+            "  AND stage IN ('paper_trading','live_simulated','live_pending_signoff')"
+        ).fetchall():
+            v = k["venue_paper_id"]
+            if v in seen_venues:
+                continue
+            merged.append({
+                "strategy_id":  k["strategy_id"],
+                "strategy_name": k["strategy_name"] or "—",
+                "stage":        k["stage"],
+                "venue_paper_id": v,
+                "market":       "—",
+                "venue":        "—",
+                "status":       "stopped",
+                "initial_capital_usd": k["initial_capital_usd"] or 0,
+                "paper_pnl_usd":    k["paper_pnl_usd"] or 0,
+                "paper_sharpe":     k["paper_sharpe"],
+                "paper_days_completed": k["paper_days_completed"] or 0,
+                "started_at":   None,
+            })
     portfolio = {
         "active":   int(portfolio_resp.get("active_sessions", 0)),
         "equity":   float(portfolio_resp.get("total_equity", 0)),
