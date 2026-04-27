@@ -17,19 +17,20 @@ body { text-shadow: 0 0 1px var(--phosphor-d); }
 .stage-pill { display:inline-block; padding:0; font-family:var(--font-mono);
               font-size:11px; letter-spacing:.06em; text-transform:uppercase;
               background:transparent; border:0; border-radius:0; }
-.stage-pill[data-stage="backtested"]            { color: var(--ghost); }
-.stage-pill[data-stage="paper_trading"]         { color: var(--phosphor-lo); }
-.stage-pill[data-stage="live_simulated"]        { color: var(--phosphor); }
-.stage-pill[data-stage="live_pending_signoff"]  { color: var(--phosphor); text-shadow: 0 0 4px var(--phosphor-d); }
-.stage-pill[data-stage="live_real"]             { color: var(--phosphor-hi); text-shadow: 0 0 6px var(--phosphor-d); }
-.stage-pill[data-stage="paused"]                { color: var(--ghost-dim); }
-.stage-pill[data-stage="killed"]                { color: var(--ghost-dim); text-decoration: line-through; }
-.stage-pill[data-stage="submitted"]              { color: var(--ghost); }
-.stage-pill[data-stage="under_review"]           { color: var(--phosphor-lo); }
-.stage-pill[data-stage="approved"]               { color: var(--phosphor); text-shadow: 0 0 3px var(--phosphor-d); }
-.stage-pill[data-stage="rejected"]               { color: var(--ghost-dim); text-decoration: line-through; }
-.stage-pill[data-stage="in_implementation"]      { color: var(--phosphor); }
+/* Stage progression: cool → warm → green = early → late → terminal. */
+.stage-pill[data-stage="submitted"]              { color: var(--blue); }
+.stage-pill[data-stage="under_review"]           { color: var(--cyan); }
+.stage-pill[data-stage="approved"]               { color: var(--cyan); text-shadow: 0 0 3px var(--cyan-glow); }
+.stage-pill[data-stage="in_implementation"]      { color: var(--magenta); }
+.stage-pill[data-stage="backtested"]             { color: var(--violet); }
+.stage-pill[data-stage="paper_trading"]          { color: var(--amber); }
+.stage-pill[data-stage="live_simulated"]         { color: var(--lemon); }
+.stage-pill[data-stage="live_pending_signoff"]   { color: var(--lemon); text-shadow: 0 0 4px var(--amber-glow); }
+.stage-pill[data-stage="live_real"]              { color: var(--phosphor-hi); text-shadow: 0 0 6px var(--phosphor-d); }
 .stage-pill[data-stage="live"]                   { color: var(--phosphor-hi); text-shadow: 0 0 6px var(--phosphor-d); }
+.stage-pill[data-stage="paused"]                 { color: var(--ghost-dim); }
+.stage-pill[data-stage="killed"]                 { color: var(--red-dim); text-decoration: line-through; }
+.stage-pill[data-stage="rejected"]               { color: var(--red-dim); text-decoration: line-through; }
 .stage-pill[data-stage="archived"]               { color: var(--ghost-dim); }
 
 .status-dot { display:inline-block; width:8px; height:8px; border-radius: 0; margin-right:6px; vertical-align:middle; }
@@ -68,9 +69,9 @@ body { text-shadow: 0 0 1px var(--phosphor-d); }
    prefix, NOT by a different hue. ▲/▼ render via ::before so existing
    templates keep their +/- text. */
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-.num--pos { color: var(--phosphor-hi); text-shadow: 0 0 3px var(--phosphor-d); }
+.num--pos { color: var(--gain); text-shadow: 0 0 3px var(--phosphor-d); }
 .num--pos::before { content: "▲ "; opacity: 0.9; }
-.num--neg { color: var(--phosphor-lo); }
+.num--neg { color: var(--loss); }
 .num--neg::before { content: "▼ "; opacity: 0.9; }
 
 .drawer {

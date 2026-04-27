@@ -7,6 +7,46 @@
 {% block content %}
 {% import 'macros.html' as m %}
 
+{# ──────────────────────────────────────────────────────────────────── #}
+{# 30-SECOND PITCH                                                       #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('30-SECOND PITCH', heavy=True) %}
+  <div class="explainer-pitch">
+    <p class="explainer-pitch__lead">
+      <b>Kubera is a quant firm where the analysts are LLMs.</b>
+      Researchers (LLM agents) write hypotheses, QSDs (LLM agents) review
+      them, Tech (LLM agents) implements + backtests, then an
+      <span data-role="auto"><b>auto-promoter</b></span>
+      walks each strategy through paper&nbsp;trading → simulated&nbsp;live → pending&nbsp;signoff.
+      Only the final hop to <span class="stage-pill" data-stage="live_real">[LIVE_REAL]</span>
+      (real capital) requires a <span data-role="qt"><b>human</b></span>.
+    </p>
+    <p class="explainer-pitch__sub muted">
+      The whole loop runs on <a href="#flint" class="explainer-link">Flint</a> — a local
+      backtest + paper-trading lab for Drift &amp; Hyperliquid perps — and writes
+      every transition to <code>firm/ledger.db</code>, which is what every screen
+      on this dashboard reads from.
+    </p>
+    <div class="explainer-pitch__snapshot">
+      <div><span class="label">right now</span></div>
+      <div class="explainer-pitch__nums">
+        <span><b>{{ funnel.submitted }}</b> signals submitted</span>
+        <span class="muted">·</span>
+        <span><b>{{ funnel.strategies }}</b> strategies built</span>
+        <span class="muted">·</span>
+        <span><b>{{ funnel.paper }}</b> paper-trading</span>
+        <span class="muted">·</span>
+        <span><b>{{ funnel.live_real }}</b> live_real</span>
+        <span class="muted">·</span>
+        <span><b>{{ '${:.2f}'.format(cost.today_cost_usd) }}</b> spent on tokens (24h)</span>
+      </div>
+    </div>
+  </div>
+{% endcall %}
+
+{# ──────────────────────────────────────────────────────────────────── #}
+{# STORY MODE                                                            #}
+{# ──────────────────────────────────────────────────────────────────── #}
 {% call m.panel('STORY MODE · WATCH A SIGNAL BECOME LIVE_REAL', heavy=True) %}
   <div class="story-mode">
     <div class="story-mode__head">
@@ -28,80 +68,384 @@
   </div>
 {% endcall %}
 
-{% call m.panel('WHAT IS KUBERA', heavy=True) %}
-  <p>An autonomous multi-agent quant firm. Researcher agents propose signals, QSDs filter them,
-  Tech implements and backtests, and an auto-promoter advances strategies through
-  paper → live_simulated → live_pending_signoff. The only step requiring a human is the
-  final promotion to <span class="stage-pill" data-stage="live_real">live_real</span>.</p>
-{% endcall %}
+{# ──────────────────────────────────────────────────────────────────── #}
+{# WHAT IS FLINT                                                         #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('WHAT IS FLINT', heavy=True) %}
+  <a id="flint"></a>
+  <div class="explainer-flint">
+    <p>
+      <b>Flint is a local backtest + paper-trading lab</b> for Drift &amp; Hyperliquid perps.
+      It is a separate Python project that lives next to Kubera at
+      <code>../flint/</code>. Kubera's Tech agent writes Flint
+      <code>Strategy</code> classes, runs them through Flint's backtester for OOS
+      stats, and hands the survivors to Flint's paper engine for the
+      simulated live run.
+    </p>
 
-{% call m.panel('AGENTS') %}
-  <div class="explainer-agents">
-    <div class="agent-card"><pre class="ascii-portrait">
-   ╭──────╮
-   │ res. │
-   ╰──────╯</pre>
-      <h3>researcher</h3>
-      <p>Watches market data, proposes signals. One agent per style; each runs on its own quota.</p>
+    <div class="explainer-flint__grid">
+      <div class="explainer-flint__card">
+        <div class="explainer-flint__head">▣ <b>Strategy API</b></div>
+        <p class="muted">
+          Three-line subclass of <code>flint.Strategy</code> with
+          <code>on_bar()</code> + <code>position()</code>. Same code path runs
+          backtest <em>and</em> paper trading — no rewrite needed to promote.
+        </p>
+      </div>
+      <div class="explainer-flint__card">
+        <div class="explainer-flint__head">▣ <b>Backtest</b></div>
+        <p class="muted">
+          Real on-chain candles + funding rates, venue-accurate fills,
+          per-venue margin. Walk-forward + OOS Sharpe come out of this.
+        </p>
+      </div>
+      <div class="explainer-flint__card">
+        <div class="explainer-flint__head">▣ <b>Paper trading</b></div>
+        <p class="muted">
+          Same strategy code, but driven by live WebSocket data from
+          Drift / Hyperliquid. Fills modelled with the same engine as
+          backtest. PnL accumulates in DuckDB.
+        </p>
+      </div>
+      <div class="explainer-flint__card">
+        <div class="explainer-flint__head">▣ <b>Reconciliation</b></div>
+        <p class="muted">
+          Upload a venue CSV; Flint diffs paper fills vs. actual venue
+          executions to catch model drift. Required before any
+          <span class="stage-pill" data-stage="live_pending_signoff">[PENDING]</span>
+          → live_real promotion.
+        </p>
+      </div>
+      <div class="explainer-flint__card">
+        <div class="explainer-flint__head">▣ <b>Storage</b></div>
+        <p class="muted">
+          One DuckDB file shared between Kubera and Flint. Kubera-dashboard's
+          <code>firm/ledger.db</code> is SQLite for orchestration; Flint's
+          <code>data/flint.duckdb</code> holds bars, fills, sessions.
+          Symlinked so both processes see the same disk state.
+        </p>
+      </div>
+      <div class="explainer-flint__card">
+        <div class="explainer-flint__head">▣ <b>Why a separate project</b></div>
+        <p class="muted">
+          Flint predates Kubera and is open source (MIT). Kubera is the
+          autonomous-firm shell <em>around</em> Flint — agents, promotion,
+          ledger. Strategies written here can run in Flint stand-alone.
+        </p>
+      </div>
     </div>
-    <div class="agent-card"><pre class="ascii-portrait">
-   ╭──────╮
-   │ qsd  │
-   ╰──────╯</pre>
-      <h3>qsd</h3>
-      <p>Reads the signal, flags data leakage / sizing / correlation issues. Approves or rejects.</p>
-    </div>
-    <div class="agent-card"><pre class="ascii-portrait">
-   ╭──────╮
-   │ tech │
-   ╰──────╯</pre>
-      <h3>tech</h3>
-      <p>Turns the signal into Python, runs it against historical data, produces OOS + walk-forward stats.</p>
-    </div>
-    <div class="agent-card"><pre class="ascii-portrait">
-   ╭──────╮
-   │ qt   │
-   ╰──────╯</pre>
-      <h3>qt</h3>
-      <p>Operates the paper/live book, monitors health, reports to the operator.</p>
-    </div>
-    <div class="agent-card"><pre class="ascii-portrait">
-   ╭──────╮
-   │human │
-   ╰──────╯</pre>
-      <h3>human</h3>
-      <p>Approves the last step to live_real. Can halt or kill at any moment.</p>
-    </div>
+
+    <details class="explainer-deep">
+      <summary>Why "Flint"? · click to expand</summary>
+      <p class="muted">
+        Flint was born as a personal lab for Drift + Hyperliquid perp
+        research. The name reflects spark/strike — small inputs, big
+        consequences. As of 2026-04, Drift mainnet is offline post-hack;
+        Flint runs primarily on Hyperliquid + Pyth feeds, with the
+        provider chain auto-failing-over (HL → Drift devnet → DuckDB cache).
+      </p>
+    </details>
   </div>
 {% endcall %}
 
-{% call m.panel('PIPELINE') %}
-  {{ m.ascii_flow(sample_counts) }}
-  <p class="muted">Every promotion between stages is automatic and driven by the rules below,
-  except the last one.</p>
+{# ──────────────────────────────────────────────────────────────────── #}
+{# THE STACK                                                             #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('THE STACK · HOW THE PIECES FIT', heavy=True) %}
+  <pre class="explainer-stack">
+                                             ┌─ DASHBOARD (you're here) ─┐
+                                             │  Flask + htmx, port 5050  │
+                                             │  reads ledger.db only     │
+                                             └────────────┬──────────────┘
+                                                          │ SQL reads
+                                                          ▼
+   ┌──────────────────────────────────────────────────────────────┐
+   │  KUBERA · firm/ledger.db (SQLite)                            │
+   │    signals · strategies · sessions · transitions · agents    │
+   │    promotion_rules · halt · token_costs · rejections         │
+   └────────────────┬───────────────────────────────┬─────────────┘
+                    │ writes                        │ writes
+                    ▼                               ▼
+   ┌─────────────────────────────┐     ┌──────────────────────────────┐
+   │  SCHEDULER (every N sec)    │     │  AGENT SESSIONS              │
+   │   • auto-promote            │     │   spawned by scheduler       │
+   │   • tick paper books        │     │   ─ researcher · LLM         │
+   │   • spawn agent claudes     │     │   ─ qsd        · LLM         │
+   │   • respect HALT            │     │   ─ tech       · LLM         │
+   └─────────────┬───────────────┘     │   ─ qt         · LLM         │
+                 │                     └──────────────┬───────────────┘
+                 │                                    │ writes Strategy
+                 │                                    ▼
+                 │                  ┌──────────────────────────────────┐
+                 └─────────────────▶│  FLINT · ../flint                │
+                                    │   data/flint.duckdb              │
+                                    │   backtester · paper engine      │
+                                    │   live data: HL, Pyth, Drift dev │
+                                    └──────────────────────────────────┘
+  </pre>
+  <p class="muted">
+    Both writers (scheduler &amp; agent sessions) go through the same
+    <code>orchestrator.ledger</code> module so transitions emit on a single
+    bus. The dashboard never writes — it polls partials over htmx and renders
+    state.
+  </p>
 {% endcall %}
 
-{% call m.panel('PROMOTION RULES') %}
+{# ──────────────────────────────────────────────────────────────────── #}
+{# AGENTS · expanded role cards                                          #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('THE AGENTS · WHO DOES WHAT', heavy=True) %}
+  <p class="muted explainer-intro">
+    Every box below is a real role registered in the firm. Each agent runs as a
+    headless <code>claude -p</code> subprocess when it has work; idle agents cost
+    nothing. <b>Click a card to expand.</b>
+  </p>
+  <div class="explainer-agents">
+    {% set roles = [
+      ('researcher', 'researcher',
+       'Reads firm/research_agenda.md + recent rejections, proposes new signals.',
+       ['inputs: agenda, market memos, rejection patterns',
+        'outputs: signal hypothesis (text + Flint strategy stub)',
+        'tools: kub signal submit, web search, internal docs',
+        'rate-limited by signal_quota per agent']),
+      ('qsd', 'qsd · quant strategy dev',
+       'Reviews submitted signals for data leakage, sizing sanity, correlation.',
+       ['inputs: signal text, similar past strategies',
+        'outputs: approve / reject + categorised reason',
+        'tools: kub signal review, ledger search',
+        'rejection categories drive the REJECTIONS rollup on the cockpit']),
+      ('tech', 'tech · implementation',
+       'Turns approved signals into Flint Strategy classes; runs OOS + walk-forward.',
+       ['inputs: approved signal, Flint API docs, market data',
+        'outputs: working Python strategy + backtest report',
+        'tools: kub strategy implement, flint backtest, pytest',
+        'a strategy that fails any gate is rejected back into the queue']),
+      ('qt', 'qt · ops',
+       'Operates the paper / live book once a strategy is promoted.',
+       ['inputs: live PnL, drawdown, divergence vs backtest',
+        'outputs: pause / resume / kill, risk reports',
+        'tools: kub strategy pause/resume/kill, reconcile_fills',
+        'first line of defence; auto-halt triggers escalate to human']),
+      ('auto', 'auto-promoter',
+       'Not an LLM — a deterministic ruleset (see PROMOTION GATES). Runs every scheduler tick.',
+       ['gate 1: backtested → paper (OOS Sharpe + walk-forward)',
+        'gate 2: paper → live_simulated (paper Sharpe + days)',
+        'gate 3: live_simulated → live_pending_signoff (more days)',
+        'never advances to live_real']),
+      ('human', 'human · operator',
+       'You. Approves the final hop to live_real, can halt or kill at any time.',
+       ['signoff queue lives at /kiosk',
+        'touch firm/HALT pauses scheduler globally',
+        'KILL ALL on /live flattens every position',
+        'this is the only stage that requires a person']),
+    ] %}
+    {% for slug, title, lead, bullets in roles %}
+    <details class="agent-card" data-role="{{ slug }}">
+      <summary>
+        <span class="agent-card__role" data-role="{{ slug }}">{{ title }}</span>
+      </summary>
+      <p class="agent-card__lead">{{ lead }}</p>
+      <ul class="agent-card__bullets">
+        {% for b in bullets %}<li>{{ b }}</li>{% endfor %}
+      </ul>
+    </details>
+    {% endfor %}
+  </div>
+
+  {% if agent_rows %}
+  <div class="explainer-roster">
+    <div class="label muted">currently registered ({{ agent_rows|length }})</div>
+    <div class="explainer-roster__list">
+      {% for a in agent_rows %}
+        <span class="explainer-roster__chip" data-role="{{ a.role }}">
+          {{ a.agent_id }} <span class="muted">· {{ a.role }}</span>
+        </span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+{% endcall %}
+
+{# ──────────────────────────────────────────────────────────────────── #}
+{# PIPELINE                                                              #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('PIPELINE · LIVE COUNTS') %}
+  {{ m.ascii_flow(sample_counts) }}
+  <p class="muted">
+    Same eight stages as the cockpit spine, same numbers (cumulative — counts
+    everything that <em>ever reached</em> this stage, not just the ones still
+    sitting there). The funnel below shows step-by-step conversion.
+  </p>
+  <p class="explainer-funnel">
+    <b>{{ funnel.submitted }}</b> submitted →
+    <b>{{ funnel.passed_qsd }}</b> qsd-passed
+    {% if funnel.qsd_pass_rate is not none %}<span>({{ funnel.qsd_pass_rate }}%)</span>{% endif %} →
+    <b>{{ funnel.strategies }}</b> built
+    {% if funnel.tech_yield is not none %}<span>({{ funnel.tech_yield }}%)</span>{% endif %} →
+    <b>{{ funnel.paper }}</b> paper
+    {% if funnel.paper_promote is not none %}<span>({{ funnel.paper_promote }}%)</span>{% endif %} →
+    <b>{{ funnel.livesim }}</b> livesim+
+    {% if funnel.livesim_promote is not none %}<span>({{ funnel.livesim_promote }}%)</span>{% endif %} →
+    <b>{{ funnel.live_real }}</b> live_real
+  </p>
+{% endcall %}
+
+{# ──────────────────────────────────────────────────────────────────── #}
+{# PROMOTION RULES · annotated                                           #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('PROMOTION GATES · WHAT THE AUTO-PROMOTER CHECKS') %}
+  <p class="muted">
+    Every value lives in the <code>promotion_rules</code> table. Tune at runtime
+    via <code>UPDATE promotion_rules SET …</code>. Gates that fail block
+    promotion silently — strategies just stay where they are.
+  </p>
   <table class="table">
-    {{ m.table_header(['rule','min OOS','min paper','min days']) }}
+    {{ m.table_header(['gate', 'min OOS sharpe', 'min paper sharpe', 'min days', 'meaning']) }}
     <tbody>
+    {% set gate_meaning = {
+      'bt_to_paper':     'backtest → paper · "the backtest is real, not curve-fit"',
+      'paper_to_livesim':'paper → live_simulated · "two weeks of paper trading agree with the backtest"',
+      'livesim_to_pending':'live_simulated → pending signoff · "a month of paper-against-live agrees too"',
+    } %}
     {% for r in rules %}
-      <tr><td>{{ r.rule_id }}</td><td>{{ r.min_oos_sharpe }}</td>
-          <td>{{ r.min_paper_sharpe }}</td><td>{{ r.min_days }}</td></tr>
+      <tr>
+        <td><code>{{ r.rule_id }}</code></td>
+        <td class="num">{{ r.min_oos_sharpe }}</td>
+        <td class="num">{{ r.min_paper_sharpe }}</td>
+        <td class="num">{{ r.min_days }}</td>
+        <td class="muted">{{ gate_meaning.get(r.rule_id, '—') }}</td>
+      </tr>
     {% endfor %}
     </tbody>
   </table>
 {% endcall %}
 
-{% call m.panel('KILL SWITCH') %}
-  <p><code>touch firm/HALT</code> pauses the scheduler globally.
-  The dashboard's kill palette can stop individual sessions; the KILL ALL affordance on
-  LIVE uses the signoff ritual to flatten everything.</p>
+{# ──────────────────────────────────────────────────────────────────── #}
+{# GLOSSARY                                                              #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('GLOSSARY · TERMS A FIRST-TIME QUANT MIGHT NOT KNOW HERE') %}
+  <dl class="explainer-glossary">
+    <dt>Signal</dt>
+    <dd>A research hypothesis. Text + a Flint strategy stub. Lives in the
+    <code>signals</code> table. Not yet code that runs.</dd>
+
+    <dt>Strategy</dt>
+    <dd>Implemented signal — a Python class subclassing
+    <code>flint.Strategy</code>. Has a backtest report. Lives in
+    <code>strategies</code> with a <code>stage</code>.</dd>
+
+    <dt>Stage</dt>
+    <dd>Where a strategy is in the pipeline: <code>backtested</code> →
+    <code>paper_trading</code> → <code>live_simulated</code> →
+    <code>live_pending_signoff</code> → <code>live_real</code>. Plus
+    <code>paused</code> &amp; <code>killed</code>.</dd>
+
+    <dt>OOS Sharpe</dt>
+    <dd>Out-of-sample Sharpe ratio from the backtest. Strategy was trained
+    on one slice of history, evaluated on a held-out slice. Catches overfit.</dd>
+
+    <dt>Walk-forward</dt>
+    <dd>Re-train every N days and evaluate on the next N. Gives a more honest
+    Sharpe than a single in-sample / out-of-sample split.</dd>
+
+    <dt>Paper Sharpe</dt>
+    <dd>Sharpe computed on Flint paper-trading PnL — i.e. live data, modelled
+    fills, no real money. The first reality check after backtest.</dd>
+
+    <dt>Paper trading</dt>
+    <dd>Strategy runs against live market data but fills are simulated by
+    Flint's engine. PnL accumulates in DuckDB. No exchange connectivity.</dd>
+
+    <dt>live_simulated</dt>
+    <dd>Identical to paper, just promoted — a longer paper run with stricter
+    risk caps. Lets a strategy prove it can survive 30 days of live data.</dd>
+
+    <dt>live_pending_signoff</dt>
+    <dd>Auto-promoter is done. Strategy is sitting in the human queue waiting
+    for an operator to click signoff at <code>/kiosk</code>.</dd>
+
+    <dt>live_real</dt>
+    <dd>Real money on a real venue. Only state that touches an exchange API
+    with credentials.</dd>
+
+    <dt>Auto-promoter</dt>
+    <dd>Deterministic ruleset (not an LLM) that runs every scheduler tick and
+    advances strategies whose metrics clear the next gate.</dd>
+
+    <dt>Session</dt>
+    <dd>One spawned <code>claude -p</code> subprocess for an agent. Has tokens,
+    started_at, finished_at. Top of the cockpit's NOW PLAYING zone.</dd>
+
+    <dt>Transition</dt>
+    <dd>Audit row: who moved which entity from which status to which status,
+    when, why. Powers the activity feed and the event bus.</dd>
+
+    <dt>Reconciliation</dt>
+    <dd>Diffing Flint paper fills against actual venue CSVs to catch model
+    drift before going live_real. Required step in the signoff ritual.</dd>
+
+    <dt>HALT</dt>
+    <dd>An empty file at <code>firm/HALT</code>. While present, the scheduler
+    skips every tick. No spawning, no promotion.</dd>
+  </dl>
 {% endcall %}
 
-{% call m.panel('LEDGER') %}
-  <p>Everything is written to <code>firm/ledger.db</code> — signals, rejections, strategies,
-  transitions, sessions, rejections, signoffs, HALT toggles. The LOG page is just a reader
-  for this table.</p>
+{# ──────────────────────────────────────────────────────────────────── #}
+{# SAFETY                                                                #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('SAFETY · WHAT KEEPS THIS FROM TURNING INTO A LOSS-MAKING ROBOT') %}
+  <ul class="explainer-safety">
+    <li>
+      <span data-role="human"><b>HALT switch</b></span> ·
+      <code>touch firm/HALT</code> stops every scheduler tick. Live strategies keep
+      reporting, but no new spawn, no promotion, no auto-action.
+    </li>
+    <li>
+      <span class="stage-pill" data-stage="live_real">[LIVE_REAL]</span>
+      <b>requires human signoff</b> · the auto-promoter's last legal stop is
+      <code>live_pending_signoff</code>. A human-in-the-loop is required by
+      design, not by accident — search <code>scheduler.auto_promote</code>.
+    </li>
+    <li>
+      <span data-role="qt"><b>QT auto-pause</b></span> ·
+      drawdown exceeds risk cap → strategy auto-pauses. Doesn't promote
+      back automatically, even if metrics recover.
+    </li>
+    <li>
+      <span data-role="auto"><b>Promotion gates are conservative by default</b></span> ·
+      OOS &gt; 1.0, walk-forward must agree, 14d paper, 30d livesim. All
+      tunable in the <code>promotion_rules</code> table.
+    </li>
+    <li>
+      <b>Single-writer ledger</b> · every state change goes through
+      <code>orchestrator.ledger</code>, every change emits on the bus. No
+      side-channel updates.
+    </li>
+    <li>
+      <b>Token budget tracking</b> · cost ledger on the cockpit shows 24h /
+      7d / inception spend; agents have per-role budgets.
+    </li>
+  </ul>
+{% endcall %}
+
+{# ──────────────────────────────────────────────────────────────────── #}
+{# LEDGER                                                                #}
+{# ──────────────────────────────────────────────────────────────────── #}
+{% call m.panel('LEDGER · WHAT TO READ IF YOU WANT GROUND TRUTH') %}
+  <p>
+    Everything is in <code>firm/ledger.db</code> — signals, rejections,
+    strategies, transitions, sessions, signoffs, HALT toggles, token costs,
+    promotion rules, agents. The <a href="/log">LOG</a> page is just a tail of
+    the transitions table.
+  </p>
+  <pre class="explainer-sql"><span class="muted"># 10 most recent transitions</span>
+sqlite3 firm/ledger.db \
+  "SELECT entity_id, from_status, to_status, actor, occurred_at \
+   FROM transitions ORDER BY transition_id DESC LIMIT 10"
+
+<span class="muted"># every strategy currently in paper</span>
+sqlite3 firm/ledger.db \
+  "SELECT strategy_id, oos_sharpe, paper_sharpe, paper_days_completed \
+   FROM strategies WHERE stage='paper_trading'"</pre>
 {% endcall %}
 {% endblock %}

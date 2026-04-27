@@ -1,9 +1,9 @@
-/* Hardcore phosphor terminal palette.
+/* ANSI-terminal palette.
  *
- * One hue family. Surfaces are near-black with the faintest green tint;
- * everything else is a brightness step of the same phosphor. Distinctions
- * (stage, gain/loss, alert) are conveyed by brightness, glyphs, or
- * bracket text — never by a second hue.
+ * Phosphor green is still the primary chrome color, but role/stage/value
+ * distinctions now use real ANSI hues — cyan, amber, magenta, red, blue.
+ * Goal: a first-time viewer can scan the screen and immediately tell
+ * researcher from qsd from tech, gain from loss, idle from running.
  */
 :root {
   /* Surfaces — near-black with a 1-2pt phosphor tint */
@@ -14,7 +14,7 @@
   --border:      #1a2418;
   --border-hi:   #2a3828;
 
-  /* Phosphor primary + brightness ladder */
+  /* Phosphor primary + brightness ladder (chrome, default text) */
   --phosphor:    #5fff8e;
   --phosphor-d:  rgba(95, 255, 142, 0.12);
   --phosphor-hi: #95ffb6;
@@ -26,15 +26,37 @@
   --ghost:       #4a6650;
   --ghost-dim:   #2c3e30;
 
-  /* P&L tones — same hue, different brightness; gain/loss conveyed by
-     glyph (▲/▼) and brightness. NOT a different color. */
-  --gain:        var(--phosphor-hi);
-  --loss:        var(--phosphor-lo);
-  --pending:     var(--phosphor);
+  /* ANSI-bright accents — distinct hues for role/stage/state */
+  --cyan:        #5ce0ff;
+  --cyan-dim:    #2a9bbf;
+  --cyan-glow:   rgba(92, 224, 255, 0.18);
+  --magenta:     #ff6fd0;
+  --magenta-dim: #c43e9a;
+  --amber:       #ffb84a;
+  --amber-dim:   #c98620;
+  --amber-glow:  rgba(255, 184, 74, 0.18);
+  --lemon:       #f0ff5c;
+  --violet:      #b48cff;
+  --red:         #ff5c6b;
+  --red-dim:     #c0394a;
+  --blue:        #6aa8ff;
+  --blue-dim:    #3a72c0;
 
-  /* Stage tints — eliminated. Stage pills are bracketed text, no fill.
-     These tokens still exist so any straggling reference still resolves
-     to a near-panel surface (no visible chip). */
+  /* Role colors — each agent type gets a distinct hue */
+  --role-researcher: var(--cyan);
+  --role-qsd:        var(--magenta);
+  --role-tech:       var(--amber);
+  --role-qt:         var(--violet);
+  --role-auto:       var(--phosphor);
+  --role-human:      var(--lemon);
+
+  /* P&L — gain green, loss red. Glyph still carries meaning, but color
+     does too now. */
+  --gain:        var(--phosphor-hi);
+  --loss:        var(--red);
+  --pending:     var(--amber);
+
+  /* Stage tints — still no chip fills; tokens kept so stragglers resolve. */
   --stage-bt:        var(--panel);
   --stage-paper:     var(--panel);
   --stage-livesim:   var(--panel);
@@ -42,19 +64,6 @@
   --stage-livereal:  var(--panel);
   --stage-paused:    var(--panel);
   --stage-killed:    var(--panel);
-
-  /* Backwards-compat aliases (templates / older CSS still reference these
-     names). All point at phosphor brightness steps. */
-  --cyan:        var(--phosphor);
-  --cyan-dim:    var(--phosphor-lo);
-  --cyan-glow:   var(--phosphor-d);
-  --magenta:     var(--phosphor-lo);
-  --magenta-dim: var(--phosphor-xlo);
-  --lemon:       var(--phosphor);
-  --violet:      var(--phosphor-lo);
-  --amber:       var(--phosphor);
-  --amber-dim:   var(--phosphor-lo);
-  --amber-glow:  var(--phosphor-d);
 
   /* Type + tracking */
   --font-mono:    'JetBrains Mono', ui-monospace, monospace;

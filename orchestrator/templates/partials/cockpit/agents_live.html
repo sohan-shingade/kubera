@@ -1,4 +1,10 @@
 {% import 'macros.html' as m %}
+{% set role_desc = {
+  'researcher': 'generates trading hypotheses',
+  'qsd':        'filters signals (quant strategy dev)',
+  'tech':       'implements + backtests strategies',
+  'qt':         'tunes risk + paper monitoring',
+} %}
 {% call m.panel('AGENTS · LIVE') %}
 <table class="table">
   {{ m.table_header(['', 'agent', 'role', 'state']) }}
@@ -7,7 +13,7 @@
     <tr>
       <td>{{ m.status_dot(a.state) }}</td>
       <td>{{ a.agent_id }}</td>
-      <td class="muted">{{ a.role }}</td>
+      <td><span data-role="{{ a.role }}">{{ a.role }}</span> <span class="agents-live__roledesc">· {{ role_desc.get(a.role, '') }}</span></td>
       <td>{{ a.state }}</td>
     </tr>
   {% else %}

@@ -3,6 +3,8 @@ from flask import Blueprint, render_template
 import sys
 import importlib
 
+from orchestrator import db
+
 importlib.import_module("orchestrator.ledger")
 L = sys.modules["orchestrator.ledger"]
 
@@ -13,6 +15,7 @@ bp = Blueprint("home", __name__)
 def home():
     from orchestrator.routes.cockpit import (
         _hero_context, pipeline_counts_full, _last_transition,
+        _funnel_conversions,
         _now_playing_context, _agents_live_context,
         _live_strategies, token_cost_summary,
         SIGNAL_STATUSES, STRATEGY_STAGES, _format_tokens,
@@ -20,12 +23,12 @@ def home():
     from orchestrator.routes.partials import (
         _flint_paper_state, _recent_rejections,
     )
-    import sqlite3
 
     ledger_path = L.LEDGER_PATH
     hero = _hero_context(ledger_path)
     pipeline_counts = pipeline_counts_full(ledger_path)
     last_transition = _last_transition(ledger_path)
+    funnel = _funnel_conversions(ledger_path)
     now_playing = _now_playing_context(ledger_path)
     agents = _agents_live_context(ledger_path)
     portfolio, sessions = _flint_paper_state()
@@ -34,7 +37,7 @@ def home():
     live = _live_strategies(ledger_path)
     live_total_capital = sum(float(r["live_capital_usd"] or 0) for r in live)
     live_total_pnl = sum(float(r["live_pnl_usd"] or 0) for r in live)
-    con = sqlite3.connect(ledger_path)
+    con = db.connect(ledger_path)
     try:
         signals_all = [dict(zip(["signal_id", "researcher_id", "status", "created_at"], r))
                        for r in con.execute(
@@ -79,6 +82,7 @@ def home():
         # Pipeline
         counts=pipeline_counts,
         last=last_transition,
+        funnel=funnel,
         # Now Playing
         in_flight=now_playing.get("in_flight"),
         row=now_playing.get("row"),

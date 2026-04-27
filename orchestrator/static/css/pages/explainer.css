@@ -1,9 +1,140 @@
-.explainer-agents { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 18px; }
-.agent-card { border: 1px solid var(--border); padding: 14px; }
-.agent-card h3 { font-size: 12px; color: var(--amber); letter-spacing: var(--track-chrome); margin: 8px 0; }
-.ascii-portrait { margin: 0; color: var(--phosphor); font-size: 11px; line-height: 1.1; }
+/* Explainer page — deeper documentation. Each panel is dense but
+   scannable; expandable <details> hide the deepest material so the
+   default view stays a one-screen scroll for first-time viewers. */
 
-/* Phase 3: story mode block */
+/* ── 30-second pitch ─────────────────────────────────────────────── */
+.explainer-pitch__lead { font-size: 14px; line-height: 1.55; max-width: 80ch; }
+.explainer-pitch__lead b { color: var(--phosphor-hi); }
+.explainer-pitch__sub { font-size: 12px; max-width: 80ch; margin-top: 8px; }
+.explainer-pitch__snapshot {
+  margin-top: 14px; padding: 8px 12px;
+  border: 1px dashed var(--border-hi); background: var(--panel-hi);
+}
+.explainer-pitch__snapshot .label {
+  font-size: 9px; color: var(--ghost); letter-spacing: var(--track-label);
+  text-transform: uppercase;
+}
+.explainer-pitch__nums {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; font-size: 12px;
+}
+.explainer-pitch__nums b {
+  color: var(--phosphor-hi); font-variant-numeric: tabular-nums;
+}
+.explainer-link { color: var(--cyan); text-decoration: underline; }
+.explainer-link:hover { color: var(--phosphor-hi); }
+
+/* ── Flint section ───────────────────────────────────────────────── */
+.explainer-flint p { line-height: 1.55; max-width: 80ch; font-size: 13px; }
+.explainer-flint__grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px; margin: 14px 0;
+}
+.explainer-flint__card {
+  border: 1px solid var(--border); padding: 10px 12px; background: var(--panel-hi);
+}
+.explainer-flint__head { font-size: 12px; color: var(--amber); letter-spacing: 0.06em; margin-bottom: 6px; }
+.explainer-flint__head b { color: var(--phosphor-hi); }
+.explainer-flint__card p { font-size: 11px; line-height: 1.5; margin: 0; }
+.explainer-deep {
+  margin-top: 10px; border: 1px dashed var(--border-hi); padding: 6px 10px;
+}
+.explainer-deep summary {
+  cursor: pointer; color: var(--cyan); font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.explainer-deep summary:hover { color: var(--phosphor-hi); }
+.explainer-deep p { margin: 8px 0 4px; font-size: 11px; line-height: 1.5; }
+
+/* ── Stack diagram ───────────────────────────────────────────────── */
+.explainer-stack {
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.35;
+  color: var(--phosphor); margin: 0; overflow-x: auto;
+  padding: 8px; background: var(--void); border: 1px solid var(--border);
+}
+
+/* ── Agent role cards ────────────────────────────────────────────── */
+.explainer-intro { font-size: 12px; max-width: 80ch; margin-bottom: 10px; }
+.explainer-agents {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.agent-card {
+  border: 1px solid var(--border); padding: 8px 12px; background: var(--panel-hi);
+  border-radius: 0;
+}
+.agent-card[open] { border-color: var(--border-hi); }
+.agent-card summary {
+  cursor: pointer; list-style: none; font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.agent-card summary::-webkit-details-marker { display: none; }
+.agent-card summary::before { content: "▸ "; color: var(--ghost); }
+.agent-card[open] summary::before { content: "▾ "; color: var(--cyan); }
+.agent-card__role[data-role="researcher"] { color: var(--role-researcher); }
+.agent-card__role[data-role="qsd"]        { color: var(--role-qsd); }
+.agent-card__role[data-role="tech"]       { color: var(--role-tech); }
+.agent-card__role[data-role="qt"]         { color: var(--role-qt); }
+.agent-card__role[data-role="auto"]       { color: var(--role-auto); }
+.agent-card__role[data-role="human"]      { color: var(--role-human); }
+.agent-card__lead { font-size: 12px; margin: 8px 0 4px; line-height: 1.5; }
+.agent-card__bullets { font-size: 11px; line-height: 1.6; margin: 4px 0 0; padding-left: 14px; color: var(--ghost); }
+.agent-card__bullets li::marker { color: var(--phosphor-xlo); }
+
+.explainer-roster { margin-top: 14px; padding-top: 10px; border-top: 1px dotted var(--border); }
+.explainer-roster__list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.explainer-roster__chip {
+  font-size: 11px; padding: 2px 8px; border: 1px solid var(--border);
+  background: var(--panel); font-family: var(--font-mono);
+}
+.explainer-roster__chip[data-role="researcher"] { color: var(--role-researcher); }
+.explainer-roster__chip[data-role="qsd"]        { color: var(--role-qsd); }
+.explainer-roster__chip[data-role="tech"]       { color: var(--role-tech); }
+.explainer-roster__chip[data-role="qt"]         { color: var(--role-qt); }
+
+/* ── Pipeline funnel paragraph ───────────────────────────────────── */
+.explainer-funnel { font-size: 12px; line-height: 1.7; margin-top: 8px; }
+.explainer-funnel b { color: var(--phosphor-hi); font-variant-numeric: tabular-nums; }
+.explainer-funnel span { color: var(--amber); margin: 0 2px; }
+
+/* ── Glossary ────────────────────────────────────────────────────── */
+.explainer-glossary {
+  display: grid; grid-template-columns: 180px 1fr; gap: 6px 16px;
+  font-size: 12px; margin: 0;
+}
+.explainer-glossary dt {
+  color: var(--cyan); font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+.explainer-glossary dd { margin: 0; line-height: 1.5; color: var(--terminal); }
+.explainer-glossary dd code { color: var(--amber); }
+@media (max-width: 700px) {
+  .explainer-glossary { grid-template-columns: 1fr; }
+  .explainer-glossary dt { margin-top: 8px; }
+}
+
+/* ── Safety list ─────────────────────────────────────────────────── */
+.explainer-safety {
+  list-style: none; padding: 0; margin: 0; font-size: 12px; line-height: 1.6;
+}
+.explainer-safety li { padding: 6px 0; border-bottom: 1px dotted var(--border); }
+.explainer-safety li:last-child { border-bottom: none; }
+.explainer-safety b { color: var(--phosphor-hi); }
+[data-role="researcher"] b { color: var(--role-researcher); }
+[data-role="qsd"]        b { color: var(--role-qsd); }
+[data-role="tech"]       b { color: var(--role-tech); }
+[data-role="qt"]         b { color: var(--role-qt); }
+[data-role="auto"]       b { color: var(--role-auto); }
+[data-role="human"]      b { color: var(--role-human); }
+
+/* ── SQL block ───────────────────────────────────────────────────── */
+.explainer-sql {
+  background: var(--void); border: 1px solid var(--border); padding: 10px;
+  font-size: 11px; color: var(--phosphor); line-height: 1.5;
+  overflow-x: auto; margin: 8px 0 0;
+}
+.explainer-sql .muted { color: var(--ghost); }
+
+/* ── Story mode (existing, kept intact) ──────────────────────────── */
 .story-mode { font-family: var(--font-mono); padding: 4px 0; }
 .story-mode__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
 .story-mode__meta { display: flex; gap: 24px; font-size: 11px; }

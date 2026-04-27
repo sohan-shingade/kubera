@@ -1,8 +1,10 @@
 jsonschema>=4.0
 flask>=3.0
+libsql-experimental>=0.0.55
 # flint is installed separately as an editable package in the same venv:
 #   pip install -e ../flint
 # Used by orchestrator/flint_bridge.py for backtests + paper trading.
+# Not required on Vercel — KUBERA_NO_FLINT=1 short-circuits all Flint paths.
 
 # Dev only — not imported by runtime code. Used for e2e browser tests.
 # Install browser binaries separately: python -m playwright install chromium

@@ -449,13 +449,24 @@ def _flint_paper_state():
     Falls back to a sensible empty shape when Flint is unreachable so the
     rest of the dashboard still renders.
     """
-    sessions_resp = _flint_get("/api/v1/paper/sessions")
-    portfolio_resp = _flint_get("/api/v1/paper/portfolio")
-    if not sessions_resp or not portfolio_resp:
+    import os as _os
+    no_flint = bool(_os.environ.get("KUBERA_NO_FLINT", "").strip())
+    if no_flint:
+        # Cloud / read-only deploy: skip the Flint HTTP probe (Flint is
+        # not reachable from Vercel) but still synthesize the trading-book
+        # zone from the kubera ledger's `strategies` table — every paper
+        # strat that has a venue_paper_id is shown as "stopped" with its
+        # last-known PnL/Sharpe/days. Better than an empty page.
+        sessions_resp = None
+        portfolio_resp = None
+    else:
+        sessions_resp = _flint_get("/api/v1/paper/sessions")
+        portfolio_resp = _flint_get("/api/v1/paper/portfolio")
+    if (sessions_resp is None or portfolio_resp is None) and not no_flint:
         return {"active": 0, "equity": 0.0, "pnl": 0.0, "pnl_pct": 0.0}, []
 
     by_venue = _kubera_strategies_by_venue()
-    sessions = sessions_resp.get("sessions", []) or []
+    sessions = (sessions_resp or {}).get("sessions", []) or []
     seen_venues: set = set()
     merged = []
     for s in sessions:
@@ -505,13 +516,26 @@ def _flint_paper_state():
                 "paper_days_completed": k["paper_days_completed"] or 0,
                 "started_at":   None,
             })
-    portfolio = {
-        "active":   int(portfolio_resp.get("active_sessions", 0)),
-        "equity":   float(portfolio_resp.get("total_equity", 0)),
-        "pnl":      float(portfolio_resp.get("total_pnl", 0)),
-        "pnl_pct":  float(portfolio_resp.get("total_pnl_pct", 0)),
-        "_initial": float(portfolio_resp.get("total_initial_capital", 0)),
-    }
+    if portfolio_resp:
+        portfolio = {
+            "active":   int(portfolio_resp.get("active_sessions", 0)),
+            "equity":   float(portfolio_resp.get("total_equity", 0)),
+            "pnl":      float(portfolio_resp.get("total_pnl", 0)),
+            "pnl_pct":  float(portfolio_resp.get("total_pnl_pct", 0)),
+            "_initial": float(portfolio_resp.get("total_initial_capital", 0)),
+        }
+    else:
+        # No Flint — recompute portfolio from the merged ledger rows.
+        n_active = sum(1 for r in merged if r["stage"] == "paper_trading")
+        initial = sum(float(r.get("initial_capital_usd") or 0) for r in merged)
+        pnl = sum(float(r.get("paper_pnl_usd") or 0) for r in merged)
+        portfolio = {
+            "active":   n_active,
+            "equity":   initial + pnl,
+            "pnl":      pnl,
+            "pnl_pct":  (pnl / initial * 100.0) if initial else 0.0,
+            "_initial": initial,
+        }
     if portfolio.get("_initial") and not portfolio["pnl_pct"]:
         portfolio["pnl_pct"] = (portfolio["pnl"] / portfolio["_initial"]) * 100.0
     return portfolio, merged
@@ -599,6 +623,12 @@ def _flint_aggregate_equity_curve():
     sessions are still on the book — their last equity must continue
     contributing to the total until the operator removes them.
     """
+    import os as _os
+    if _os.environ.get("KUBERA_NO_FLINT", "").strip():
+        # No Flint reachable — equity curve is per-session via Flint HTTP,
+        # not derivable from kubera ledger alone. Return empty so the
+        # chart panel renders as flat instead of erroring.
+        return []
     _, sessions = _flint_paper_state()
     # Per-session: list of (ts, equity), sorted.
     histories: list[list[tuple[int, float]]] = []

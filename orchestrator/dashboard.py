@@ -8,12 +8,22 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 
-from flask import Flask
+from flask import Flask, jsonify, request
 
 from orchestrator.routes import register_blueprints
 
 log = logging.getLogger(__name__)
+
+
+def _is_read_only() -> bool:
+    """True when KUBERA_READ_ONLY env flag is set. In read-only mode every
+    POST is rejected and templates hide action buttons. Used for public
+    deploys where anonymous viewers must not be able to halt the firm,
+    sign strategies live, or kill sessions.
+    """
+    return os.environ.get("KUBERA_READ_ONLY", "").strip().lower() in ("1", "true", "yes")
 
 
 def _register_events_log_subscriber() -> None:
@@ -49,6 +59,26 @@ def create_app(*, testing: bool = False) -> Flask:
         static_folder="static",
     )
     app.config["TESTING"] = testing
+    read_only = _is_read_only()
+    app.config["READ_ONLY"] = read_only
+
+    @app.before_request
+    def _block_writes_in_read_only():
+        if not read_only:
+            return None
+        # Allow GETs and HEADs; block POST/PUT/DELETE/PATCH.
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return None
+        return jsonify(
+            ok=False,
+            error="dashboard is in read-only mode",
+        ), 403
+
+    @app.context_processor
+    def _inject_read_only():
+        # Templates can read `read_only` to hide action buttons.
+        return {"read_only": read_only}
+
     register_blueprints(app)
     _register_events_log_subscriber()
     return app

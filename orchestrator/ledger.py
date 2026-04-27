@@ -345,14 +345,22 @@ def ledger(path: Path | None = None):
     if path is None:
         import sys as _sys
         path = _sys.modules[__name__].LEDGER_PATH
-    conn = sqlite3.connect(path)
-    conn.execute("PRAGMA foreign_keys = ON")
+    from orchestrator import db as _db
+    conn = _db.connect(path)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+    except Exception:
+        # libSQL may not support PRAGMA foreign_keys; non-fatal for reads.
+        pass
     conn.row_factory = sqlite3.Row
     try:
         yield conn
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise
     finally:
         conn.close()

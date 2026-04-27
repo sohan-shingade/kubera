@@ -11,9 +11,11 @@
     {{ m.stat('live PnL', ('+$' if total_pnl >= 0 else '-$') ~ '{:,.0f}'.format(total_pnl | abs),
               tone='gain' if total_pnl>0 else ('loss' if total_pnl<0 else 'neutral')) }}
     {{ m.stat('strategies', live_real|length, tone='phosphor') }}
+    {% if not read_only %}
     <div class="live-kill">
       <a class="btn btn--kill" href="/signoff/kill-all">KILL ALL</a>
     </div>
+    {% endif %}
   </div>
 {% endcall %}
 

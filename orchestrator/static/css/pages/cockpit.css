@@ -23,6 +23,17 @@
   position: absolute; top: 0; right: 0;
   font-size: 10px; color: var(--ghost); letter-spacing: var(--track-label);
 }
+.cockpit-hero__tagline {
+  font-size: 11px; line-height: 1.5; margin: 6px 0 0;
+  max-width: 90%;
+}
+.cockpit-hero__tagline b { color: var(--phosphor-hi); }
+.cockpit-hero__top {
+  font-size: 12px; margin: 8px 0 0;
+  border-left: 2px solid var(--phosphor-lo); padding-left: 8px;
+}
+.cockpit-hero__top a { color: var(--phosphor); text-decoration: none; }
+.cockpit-hero__top a:hover { text-shadow: 0 0 4px var(--phosphor-d); }
 .cockpit-hero__grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -54,12 +65,31 @@
 .cockpit-spine__slot:hover { cursor: pointer; border-color: var(--phosphor-lo); }
 .cockpit-spine__label { font-size: 9px; color: var(--ghost); letter-spacing: var(--track-label); text-transform: uppercase; }
 .cockpit-spine__count { font-size: 16px; color: var(--phosphor); font-variant-numeric: tabular-nums; }
+.cockpit-spine__actor { font-size: 9px; letter-spacing: 0.04em; margin-top: 2px; }
+.cockpit-spine__slot[data-stage="submit"]               .cockpit-spine__actor { color: var(--role-researcher); }
+.cockpit-spine__slot[data-stage="review"]               .cockpit-spine__actor,
+.cockpit-spine__slot[data-stage="approved"]             .cockpit-spine__actor { color: var(--role-qsd); }
+.cockpit-spine__slot[data-stage="backtested"]           .cockpit-spine__actor { color: var(--role-tech); }
+.cockpit-spine__slot[data-stage="paper_trading"]        .cockpit-spine__actor,
+.cockpit-spine__slot[data-stage="live_simulated"]       .cockpit-spine__actor { color: var(--role-auto); }
+.cockpit-spine__slot[data-stage="live_pending_signoff"] .cockpit-spine__actor { color: var(--role-human); }
+.cockpit-spine__slot[data-stage="live_real"]            .cockpit-spine__actor { color: var(--phosphor-hi); }
 .cockpit-spine__arrow { color: var(--ghost); font-size: 14px; }
 .cockpit-spine__last { margin-top: 6px; font-size: 11px; }
 .cockpit-spine__last-id { color: var(--phosphor); }
+.cockpit-spine__funnel { margin-top: 8px; font-size: 11px; line-height: 1.7; }
+.cockpit-spine__funnel b { color: var(--phosphor-hi); font-variant-numeric: tabular-nums; }
+.cockpit-spine__funnel span { color: var(--amber); margin: 0 2px; }
 
 /* Trading book --------------------------------------------------------- */
 .cockpit-tb__head { font-size: 12px; }
+
+/* Agents live --------------------------------------------------------- */
+.agents-live__roledesc { color: var(--ghost); font-size: 10px; }
+[data-role="researcher"] { color: var(--role-researcher); }
+[data-role="qsd"]        { color: var(--role-qsd); }
+[data-role="tech"]       { color: var(--role-tech); }
+[data-role="qt"]         { color: var(--role-qt); }
 
 /* Now playing --------------------------------------------------------- */
 .cockpit-now__head { font-size: 13px; }

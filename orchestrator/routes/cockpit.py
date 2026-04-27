@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import sqlite3
+from orchestrator import db
 import sys
 from pathlib import Path
 
@@ -50,7 +51,7 @@ def derive_cycle_state(ledger_path: str) -> str:
     if (FIRM_ROOT / "HALT").exists():
         return "HALTED"
 
-    con = sqlite3.connect(ledger_path)
+    con = db.connect(ledger_path)
     try:
         # Pending signoff overrides any activity below.
         n_pending = con.execute(
@@ -96,7 +97,7 @@ TOKEN_COST_USD = 0.000003
 def token_cost_summary(ledger_path: str) -> dict:
     """{today,week,inception}_{tokens,cost_usd} + per-accepted-signal +
     per-promoted-strat USD ratios."""
-    con = sqlite3.connect(ledger_path)
+    con = db.connect(ledger_path)
     try:
         def sum_tokens(window_hours: int | None) -> int:
             if window_hours is None:
@@ -160,7 +161,7 @@ def _hero_context(ledger_path):
     paper_equity = float(portfolio.get("equity", 0.0))
     paper_pnl_pct = float(portfolio.get("pnl_pct", 0.0))
 
-    con = sqlite3.connect(ledger_path)
+    con = db.connect(ledger_path)
     try:
         n_signals_24h = con.execute(
             "SELECT COUNT(*) FROM signals "
@@ -186,6 +187,24 @@ def _hero_context(ledger_path):
     halted = cycle == "HALTED"
     pending_state = n_pending > 0
 
+    # Top performer in paper book — used as hero callout for the
+    # first-time viewer. Pull from the same Flint-backed source so PnL
+    # matches what TRADING BOOK shows.
+    top_strategy = None
+    try:
+        _, sessions = _flint_paper_state()
+        if sessions:
+            top = max(sessions, key=lambda s: float(s.get("paper_pnl_usd") or 0))
+            if float(top.get("paper_pnl_usd") or 0) > 0:
+                top_strategy = {
+                    "strategy_id": top.get("strategy_id"),
+                    "strategy_name": top.get("strategy_name") or "—",
+                    "paper_pnl_usd": float(top.get("paper_pnl_usd") or 0),
+                    "market": top.get("market"),
+                }
+    except Exception:
+        pass
+
     return {
         "cycle": cycle,
         "now_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
@@ -200,6 +219,7 @@ def _hero_context(ledger_path):
         "n_pending": n_pending,
         "halted": halted,
         "pending_state": pending_state,
+        "top_strategy": top_strategy,
     }
 
 
@@ -210,32 +230,54 @@ def hero_partial():
 
 
 def pipeline_counts_full(ledger_path) -> dict:
-    """Counts for all 8 spine stages (3 signal + 5 strategy)."""
-    con = sqlite3.connect(ledger_path)
+    """Cumulative counts: each stage = total entities that EVER reached
+    this stage (still here OR moved past it). Reads left→right as a
+    funnel narrowing — matches the funnel summary directly below.
+    Excludes rejected/archived dropouts."""
+    con = db.connect(ledger_path)
     try:
-        sig_counts = dict(con.execute(
-            "SELECT status, COUNT(*) FROM signals GROUP BY status"
-        ).fetchall())
-        strat_counts = dict(con.execute(
-            "SELECT stage, COUNT(*) FROM strategies GROUP BY stage"
-        ).fetchall())
-        return {
-            "submit":               sig_counts.get("submitted", 0),
-            "review":               sig_counts.get("under_review", 0),
-            "approved":             sig_counts.get("approved", 0),
-            "backtested":           strat_counts.get("backtested", 0),
-            "paper_trading":        strat_counts.get("paper_trading", 0),
-            "live_simulated":       strat_counts.get("live_simulated", 0),
-            "live_pending_signoff": strat_counts.get("live_pending_signoff", 0),
-            "live_real":            strat_counts.get("live_real", 0),
-        }
+        sig_total = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+        sig_passed_qsd = con.execute(
+            "SELECT COUNT(*) FROM signals WHERE status IN "
+            "('approved','in_implementation','live','archived')"
+        ).fetchone()[0]
+        # under_review = ever entered review (anything not still 'submitted')
+        sig_reviewed = con.execute(
+            "SELECT COUNT(*) FROM signals WHERE status != 'submitted'"
+        ).fetchone()[0]
+        n_strats = con.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
+        n_paper = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage IN "
+            "('paper_trading','live_simulated','live_pending_signoff','live_real')"
+        ).fetchone()[0]
+        n_livesim = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage IN "
+            "('live_simulated','live_pending_signoff','live_real')"
+        ).fetchone()[0]
+        n_pending = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage IN "
+            "('live_pending_signoff','live_real')"
+        ).fetchone()[0]
+        n_real = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage='live_real'"
+        ).fetchone()[0]
     finally:
         con.close()
+    return {
+        "submit":               sig_total,
+        "review":               sig_reviewed,
+        "approved":             sig_passed_qsd,
+        "backtested":           n_strats,
+        "paper_trading":        n_paper,
+        "live_simulated":       n_livesim,
+        "live_pending_signoff": n_pending,
+        "live_real":            n_real,
+    }
 
 
 def _last_transition(ledger_path):
     """Newest transition row, or None."""
-    con = sqlite3.connect(ledger_path)
+    con = db.connect(ledger_path)
     try:
         r = con.execute(
             "SELECT entity_id, to_status, actor, occurred_at "
@@ -249,12 +291,64 @@ def _last_transition(ledger_path):
         con.close()
 
 
+def _funnel_conversions(ledger_path) -> dict:
+    """Cumulative + step-by-step conversion rates for the firm's funnel.
+
+    Quant first-time viewer reads this and immediately grasps where the
+    pipeline narrows. e.g. "27 submitted → 12 approved (44%) → 12
+    backtested (100%) → 9 paper (75%) → 0 livesim (0%)".
+    """
+    import sqlite3
+    con = db.connect(ledger_path)
+    try:
+        sig_total = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+        sig_rejected = con.execute(
+            "SELECT COUNT(*) FROM signals WHERE status='rejected'"
+        ).fetchone()[0]
+        # Approved-or-past (anything that cleared QSD).
+        sig_passed = con.execute(
+            "SELECT COUNT(*) FROM signals WHERE status IN "
+            "('approved','in_implementation','live','archived')"
+        ).fetchone()[0]
+        n_strats = con.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
+        n_paper = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage IN "
+            "('paper_trading','live_simulated','live_pending_signoff','live_real')"
+        ).fetchone()[0]
+        n_livesim = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage IN "
+            "('live_simulated','live_pending_signoff','live_real')"
+        ).fetchone()[0]
+        n_real = con.execute(
+            "SELECT COUNT(*) FROM strategies WHERE stage='live_real'"
+        ).fetchone()[0]
+    finally:
+        con.close()
+    def pct(num, denom):
+        return round(100.0 * num / denom, 1) if denom else None
+    return {
+        "submitted":     sig_total,
+        "passed_qsd":    sig_passed,
+        "rejected":      sig_rejected,
+        "strategies":    n_strats,
+        "paper":         n_paper,
+        "livesim":       n_livesim,
+        "live_real":     n_real,
+        "qsd_pass_rate":     pct(sig_passed, sig_total),
+        "tech_yield":        pct(n_strats, sig_passed),
+        "paper_promote":     pct(n_paper, n_strats),
+        "livesim_promote":   pct(n_livesim, n_paper),
+        "real_promote":      pct(n_real, n_livesim),
+    }
+
+
 @bp.route("/partials/cockpit/pipeline_spine")
 def pipeline_spine_partial():
     counts = pipeline_counts_full(L.LEDGER_PATH)
     last = _last_transition(L.LEDGER_PATH)
+    funnel = _funnel_conversions(L.LEDGER_PATH)
     return render_template("partials/cockpit/pipeline_spine.html",
-                           counts=counts, last=last)
+                           counts=counts, last=last, funnel=funnel)
 
 
 def _format_elapsed(started_at: str) -> str:
@@ -276,7 +370,7 @@ def _format_elapsed(started_at: str) -> str:
 
 def _now_playing_context(ledger_path):
     """Most recent in-flight session, or last completed if none in flight."""
-    con = sqlite3.connect(ledger_path)
+    con = db.connect(ledger_path)
     try:
         in_flight = con.execute(
             "SELECT session_id, role, agent_id, started_at "
@@ -306,7 +400,7 @@ def _now_playing_context(ledger_path):
 
 def _agents_live_context(ledger_path):
     """List of {agent_id, role, state} — one per agent."""
-    con = sqlite3.connect(ledger_path)
+    con = db.connect(ledger_path)
     try:
         agents = con.execute(
             "SELECT agent_id, role FROM agents WHERE active=1 "
@@ -339,7 +433,7 @@ def agents_live_partial():
 
 
 def _live_strategies(ledger_path):
-    con = sqlite3.connect(ledger_path)
+    con = db.connect(ledger_path)
     try:
         rows = [dict(zip(["strategy_id","strategy_name","stage",
                            "live_capital_usd","live_pnl_usd","live_sharpe",
@@ -384,7 +478,7 @@ STRATEGY_STAGES = ["all", "backtested", "paper_trading", "live_simulated",
 @bp.route("/partials/cockpit/signals_all")
 def signals_all_partial():
     status = request.args.get("status") or None
-    con = sqlite3.connect(L.LEDGER_PATH)
+    con = db.connect(L.LEDGER_PATH)
     try:
         if status and status != "all":
             rows = [dict(zip(["signal_id","researcher_id","status","created_at"], r))
@@ -407,7 +501,7 @@ def signals_all_partial():
 def strategies_all_partial():
     stage = request.args.get("stage") or None
     from orchestrator.routes.partials import _flint_paper_state
-    con = sqlite3.connect(L.LEDGER_PATH)
+    con = db.connect(L.LEDGER_PATH)
     try:
         if stage and stage != "all":
             rows = [dict(zip(["strategy_id","strategy_name","stage",
@@ -457,7 +551,7 @@ def recent_activity_partial():
     Distinct from `_audit_recent` (which reads `events_log`); the cockpit
     surfaces transitions because that's where the firm's pipeline-progression
     signal lives."""
-    con = sqlite3.connect(L.LEDGER_PATH)
+    con = db.connect(L.LEDGER_PATH)
     try:
         events = [dict(zip(
             ["entity_id", "to_status", "actor", "occurred_at", "from_status"], r))

@@ -3,6 +3,19 @@
 <div class="cockpit-hero">
   <div class="cockpit-hero__clock">{{ now_utc }}</div>
 
+  <p class="cockpit-hero__tagline muted">
+    multi-agent quant firm · researchers generate hypotheses · qsd filters · tech implements · auto-promoter advances paper → livesim → signoff · only <b>live_real</b> needs a human
+  </p>
+
+  {% if top_strategy %}
+  <p class="cockpit-hero__top">
+    <span class="label">top strat</span>
+    <a hx-get="/partials/strategy/{{ top_strategy.strategy_id }}" hx-target="#drawer" hx-trigger="click" style="cursor:pointer">{{ top_strategy.strategy_name or top_strategy.strategy_id }}</a>
+    <span class="num--pos">{{ '{:+,.0f}'.format(top_strategy.paper_pnl_usd) if top_strategy.paper_pnl_usd is not none else '—' }}</span>
+    <span class="muted">· {{ top_strategy.market or '—' }}</span>
+  </p>
+  {% endif %}
+
   <div class="cockpit-hero__grid">
     <div class="cockpit-hero__row">
       <span class="label">paper book</span>
@@ -44,6 +57,7 @@
     </div>
   </div>
 
+  {% if not read_only %}
   <div class="cockpit-hero__buttons">
     <button class="cockpit-btn" id="btn-force-tick" {% if halted %}disabled{% endif %} data-key="f">[ FORCE TICK ]</button>
     <button class="cockpit-btn" id="btn-halt-toggle" data-key="h">{% if halted %}[ RESUME ]{% else %}[ HALT ]{% endif %}</button>
@@ -51,5 +65,10 @@
       <a class="cockpit-btn cockpit-btn--pending" id="btn-signoff" href="/kiosk" data-key="s">[ SIGNOFF QUEUE → ]</a>
     {% endif %}
   </div>
+  {% else %}
+  <div class="cockpit-hero__buttons">
+    <span class="muted" style="font-size:11px">[ READ-ONLY · public view · actions disabled ]</span>
+  </div>
+  {% endif %}
 </div>
 {% endcall %}
