@@ -11,16 +11,16 @@ bp = Blueprint("paper", __name__)
 def _portfolio():
     """Read paper portfolio from Flint as source of truth.
     Flint's /api/v1/paper/portfolio has a known total_pnl=0 bug; we
-    compute totals ourselves from per_strategy pnl + equity."""
+    compute pnl ourselves by summing per_strategy paper_pnl_usd."""
     from orchestrator.routes.partials import _flint_paper_state
-    p, _ = _flint_paper_state()
+    p, sessions = _flint_paper_state()
     init = p.get("_initial") or 0.0
-    pnl = p.get("pnl", 0.0)
+    pnl = sum(float(s.get("paper_pnl_usd") or 0) for s in sessions)
     return {
         "active":  p.get("active", 0),
         "init":    init,
         "pnl":     pnl,
-        "equity":  p.get("equity", 0.0),
+        "equity":  init + pnl if init else p.get("equity", 0.0),
         "pnl_pct": (pnl / init * 100.0) if init else 0.0,
     }
 

@@ -4,7 +4,9 @@ def test_agents_page_renders_roster_with_sparklines(client, fixture_ledger):
     body = client.get("/agents").get_data(as_text=True)
     assert "AGENTS" in body
     assert 'sparkline-ascii' in body
-    for label in ["budget","quota","submitted","reviewed","rejected"]:
+    # 24h-window labels — 2026-04-26 replaced empty BUDGET bar + hatched
+    # QUOTA bar + hardcoded `—` reviewed/rejected with real counts.
+    for label in ["tokens 24h","submitted 24h","reviewed 24h"]:
         assert label in body
 
 def test_agent_drawer_endpoint(client, fixture_ledger):

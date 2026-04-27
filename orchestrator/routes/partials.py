@@ -558,17 +558,50 @@ def _compute_paper_metrics(equity_curve, trades):
 
 
 def _flint_aggregate_equity_curve():
-    """Sum of equity across all live Flint sessions, time-aligned by ts.
-    Useful for /paper's PAPER PNL (AGGREGATE) chart."""
-    portfolio, sessions = _flint_paper_state()
-    by_ts: dict[int, float] = {}
+    """Sum of equity across all Flint sessions, time-aligned by ts.
+
+    Forward-fills each session's last known equity through subsequent
+    timestamps in the union timeline. Without forward-fill, sessions
+    that stop reporting (risk_stopped, completed) silently drop out of
+    the sum at later ts, producing a spurious cliff in the aggregate
+    PnL chart equal to (sum of stopped-session equities). Stopped
+    sessions are still on the book — their last equity must continue
+    contributing to the total until the operator removes them.
+    """
+    _, sessions = _flint_paper_state()
+    # Per-session: list of (ts, equity), sorted.
+    histories: list[list[tuple[int, float]]] = []
+    all_ts: set[int] = set()
     for s in sessions:
         venue = s.get("venue_paper_id")
+        if not venue: continue
+        pts = []
         for pt in _flint_equity_history(venue):
             ts = pt.get("ts")
             if ts is None: continue
-            by_ts[ts] = by_ts.get(ts, 0.0) + float(pt.get("equity") or 0)
-    return [{"t": ts, "equity": v} for ts, v in sorted(by_ts.items())]
+            pts.append((int(ts), float(pt.get("equity") or 0)))
+        pts.sort()
+        histories.append(pts)
+        all_ts.update(t for t, _ in pts)
+
+    if not all_ts:
+        return []
+
+    timeline = sorted(all_ts)
+    out: list[dict] = []
+    # Pointer per session into its sorted history; carry last known equity.
+    cursors = [0] * len(histories)
+    last_eq = [0.0] * len(histories)
+    for ts in timeline:
+        total = 0.0
+        for i, h in enumerate(histories):
+            # Advance cursor while next point's ts <= current ts.
+            while cursors[i] < len(h) and h[cursors[i]][0] <= ts:
+                last_eq[i] = h[cursors[i]][1]
+                cursors[i] += 1
+            total += last_eq[i]
+        out.append({"t": ts, "equity": total})
+    return out
 
 
 def _live_summary():

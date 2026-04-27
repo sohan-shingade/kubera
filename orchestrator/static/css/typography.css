@@ -14,7 +14,7 @@
   font-weight: 400; font-style: italic; font-display: swap;
 }
 
-html, body { margin: 0; padding: 0; background: var(--void); color: var(--terminal); }
+html, body { margin: 0; padding: 0; background: var(--void); color: var(--terminal); overflow-x: hidden; }
 body {
   font-family: var(--font-mono);
   font-size: 11px; line-height: 1.3;

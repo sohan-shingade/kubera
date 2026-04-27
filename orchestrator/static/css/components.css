@@ -123,7 +123,7 @@ body { text-shadow: 0 0 1px var(--phosphor-d); }
 .topnav__sse[data-state="connecting"] { color: var(--lemon); }
 .topnav__sse[data-state="open"]        { color: var(--gain); }
 .topnav__sse[data-state="reconnecting"]{ color: var(--lemon); }
-.page { max-width: 1400px; margin: 0 auto; padding: 24px 20px 40px; }
+.page { max-width: 1200px; margin: 0 auto; padding: 24px 20px 40px; }
 #ember { position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .6; }
 
 .drawer__header { display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px; }

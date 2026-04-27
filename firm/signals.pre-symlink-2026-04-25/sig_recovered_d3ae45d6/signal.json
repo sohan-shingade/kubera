@@ -1,0 +1,16 @@
+{
+  "signal_id": "sig_recovered_d3ae45d6",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "ETH-PERP on hyperliquid (recovered from Flint)",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ]
+  },
+  "economic_hypothesis": {
+    "mechanism": "Recovered after Kubera ledger wipe; original hypothesis text is on disk in firm/signals/.",
+    "persistence": "\u2014"
+  },
+  "_recovered_from": "flint paper_sessions"
+}

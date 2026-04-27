@@ -1,0 +1,61 @@
+{
+  "grid": [
+    {
+      "variant": {
+        "lookback_h": 72,
+        "z_threshold": 1.5
+      },
+      "result": {
+        "oos_sharpe": -2.674305904293356,
+        "oos_sharpe_gross": 0.0842768909245745,
+        "risk_free_rate_annual": 0.05,
+        "walk_forward_sharpe": null,
+        "max_drawdown_pct": -4.3974209069959755,
+        "turnover_annualized": 1.4693436531887347,
+        "total_return_pct": 0.6281846082076381,
+        "trades_count": 7,
+        "correlation_to_live_book": null,
+        "oos_period": {
+          "start": "2023-11-15",
+          "end": "2026-01-15"
+        },
+        "transaction_costs_bps": 5.0,
+        "slippage_model": "FillPipeline (latency + impact + partial)",
+        "raw_flint_output_path": "/Users/sohan/Documents/kubera_dev/kubera-dashboard/firm/scratch/_residual_variants/raw_lb72_z15/backtest_raw_1777078426.json"
+      },
+      "error": null
+    },
+    {
+      "variant": {
+        "lookback_h": 72,
+        "z_threshold": 2.0
+      },
+      "result": null,
+      "error": "Backtest exceeded 300s time limit (35,600/40,282 candles processed)"
+    },
+    {
+      "variant": {
+        "lookback_h": 168,
+        "z_threshold": 1.5
+      },
+      "result": null,
+      "error": "Backtest exceeded 300s time limit (35,400/40,282 candles processed)"
+    },
+    {
+      "variant": {
+        "lookback_h": 168,
+        "z_threshold": 2.0
+      },
+      "result": null,
+      "error": "Backtest exceeded 300s time limit (33,500/40,282 candles processed)"
+    }
+  ],
+  "best": {
+    "variant": {
+      "lookback_h": 72,
+      "z_threshold": 1.5
+    },
+    "oos_sharpe": -2.674305904293356,
+    "oos_sharpe_gross": 0.0842768909245745
+  }
+}

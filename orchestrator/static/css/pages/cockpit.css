@@ -1,14 +1,21 @@
 /* Cockpit page layout — inherits Theme A/B/C from components.css.
    This file just lays out zone containers. */
 
-.cockpit-zone { margin-bottom: 12px; }
+.cockpit-zone { margin-bottom: 12px; min-width: 0; overflow-x: hidden; }
 
 .cockpit-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
   margin-bottom: 12px;
 }
+.cockpit-row > div { min-width: 0; overflow-x: hidden; }
+
+/* Tables inside zones — wrap or truncate long content. Strategy names like
+   `EthLowVolBreakoutCont(rv=720,rl=4320,p=0.3,w=48,s=1.5,h=12)` would
+   otherwise force the table wider than its zone. */
+.cockpit-zone .table { table-layout: auto; width: 100%; }
+.cockpit-zone .table td { word-break: break-all; }
 
 /* Hero ----------------------------------------------------------------- */
 .cockpit-hero { position: relative; padding: 4px 0; }

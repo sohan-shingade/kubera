@@ -9,22 +9,23 @@
   </div>
 {% endcall %}
 
-{% call m.panel('AGENTS') %}
+{% call m.panel('AGENTS · 24H ACTIVITY') %}
   <table class="table agents-table">
-    {{ m.table_header(['','agent','role','budget','quota','submitted','reviewed','rejected','24h']) }}
+    {{ m.table_header(['','agent','role','tokens 24h','submitted 24h','reviewed 24h','own rej 24h','sessions/h']) }}
     <tbody>
     {% for a in agents %}
       <tr hx-get="/partials/agent/{{ a.agent_id }}" hx-target="#drawer" hx-trigger="click">
         <td>{{ m.status_dot('in_flight' if a.in_flight else ('active' if a.active else 'idle')) }}</td>
         <td>{{ a.agent_id }}</td>
-        <td>{{ a.role }}</td>
-        <td>{{ m.progress_bar(0, a.daily_token_budget or 1, style='ember') }}</td>
-        <td>{{ m.progress_bar(a.submitted_today or 0, a.daily_signal_quota or 1, style='block') }}</td>
-        <td>{{ a.submitted_today }}</td>
-        <td>—</td>
-        <td>—</td>
+        <td class="muted">{{ a.role }}</td>
+        <td class="num">{{ '{:,}'.format(a.tokens_24h or 0) }}</td>
+        <td class="num">{{ a.submitted_24h or 0 }}{% if a.daily_signal_quota %}<span class="muted"> / {{ a.daily_signal_quota }}</span>{% endif %}</td>
+        <td class="num">{{ a.reviewed_24h or 0 }}</td>
+        <td class="num">{{ a.own_rejected_24h or 0 }}</td>
         <td>{{ m.ascii_sparkline(a.sparkline_series, width=24) }}</td>
       </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">— no active agents —</td></tr>
     {% endfor %}
     </tbody>
   </table>
