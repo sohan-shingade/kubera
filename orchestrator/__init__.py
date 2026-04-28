@@ -207,13 +207,16 @@ def submit_signal(
         with open(prelim_backtest_path, "w") as f:
             json.dump(prelim_backtest_result, f, indent=2, default=str)
 
-    # Ledger entry
+    # Ledger entry — payload carries the full submission JSON so the drawer
+    # renders hypothesis/universe/construction even after the on-disk
+    # signal.json gets archived or wiped. direct_code mirrors the strategy.py
+    # for the same reason.
     with ledger() as conn:
         conn.execute(
             """INSERT INTO signals
                (signal_id, researcher_id, created_at, asset_class, artifact_path, status, tokens_used,
-                strategy_py_path, prelim_backtest_path)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                strategy_py_path, prelim_backtest_path, payload, direct_code)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 signal_id,
                 researcher_id,
@@ -224,6 +227,8 @@ def submit_signal(
                 signal.get("cost_budget", {}).get("tokens_used", 0),
                 strategy_py_path,
                 prelim_backtest_path,
+                json.dumps(signal),
+                strategy_py_content,
             ),
         )
         conn.execute(
