@@ -16,6 +16,60 @@ from orchestrator.routes import register_blueprints
 
 log = logging.getLogger(__name__)
 
+# Process-wide guard so create_app() called twice (e.g. in tests) does not
+# stack two ticker threads — that would double pipeline work.
+_TICKER_STARTED = False
+
+
+def _start_embedded_ticker() -> None:
+    """Start a background ticker that runs scheduler.tick() every
+    KUBERA_DASH_TICK_INTERVAL seconds.
+
+    Off by default. Intended for environments without a standalone
+    `python -m orchestrator.scheduler` daemon (cloud deploys, single-process
+    local runs). Locally, leave the env unset and let the standalone
+    scheduler stay authoritative — running both would race.
+
+    Read-only deploys must NOT enable this (they should not spawn
+    researcher/QSD sessions). The function is a no-op in that case.
+    """
+    global _TICKER_STARTED
+    if _TICKER_STARTED:
+        return
+    interval_str = os.environ.get("KUBERA_DASH_TICK_INTERVAL", "").strip()
+    if not interval_str:
+        return
+    if _is_read_only():
+        log.info("Embedded ticker disabled in read-only mode")
+        return
+    try:
+        interval = float(interval_str)
+    except ValueError:
+        log.warning("KUBERA_DASH_TICK_INTERVAL=%r not a number; ticker off", interval_str)
+        return
+    if interval <= 0:
+        return
+
+    import threading
+    import time as _time
+    import sys as _sys
+    import importlib as _importlib
+
+    _importlib.import_module("orchestrator.scheduler")
+    SCH = _sys.modules["orchestrator.scheduler"]
+
+    def _run():
+        log.info("Embedded ticker started: interval=%ss", interval)
+        while True:
+            try:
+                SCH.tick(mock=False)
+            except Exception as e:
+                log.exception("Embedded ticker: tick raised %s", e)
+            _time.sleep(interval)
+
+    threading.Thread(target=_run, daemon=True, name="kubera-embedded-ticker").start()
+    _TICKER_STARTED = True
+
 
 def _is_read_only() -> bool:
     """True when KUBERA_READ_ONLY env flag is set. In read-only mode every
@@ -93,6 +147,7 @@ def create_app(*, testing: bool = False) -> Flask:
 
     register_blueprints(app)
     _register_events_log_subscriber()
+    _start_embedded_ticker()
     return app
 
 

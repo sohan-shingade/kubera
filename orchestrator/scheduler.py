@@ -1284,6 +1284,25 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
     return summary
 
 
+def force_tick(mock: bool = False) -> None:
+    """Run a single tick in a background daemon thread; return immediately.
+
+    Used by /api/command action=force-tick and as the unit driver for the
+    embedded dashboard ticker. Errors inside the tick are swallowed (and
+    already logged inside tick()) so a one-off failure cannot crash whatever
+    process called us.
+    """
+    import threading
+
+    def _run():
+        try:
+            tick(mock=mock)
+        except Exception as e:
+            log(f"force_tick: tick raised: {type(e).__name__}: {e}")
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
 def loop(interval: int, mock: bool, max_ticks: Optional[int] = None, simulated_days_per_tick: int = 1):
     """Main daemon loop. Ctrl-C or creating firm/HALT stops it."""
     log(f"Scheduler starting. mock={mock} interval={interval}s")
