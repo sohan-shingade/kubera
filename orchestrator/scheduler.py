@@ -1147,38 +1147,6 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     (n_to_dispatch,),
                 ).fetchall()
             if researcher_rows:
-                # Build prompt template once; substitute agent_id per researcher.
-                # Prompt heavy-lifts: theme rotation (read agenda + ledger
-                # rejections; don't pile on funding variants), direct-code
-                # mandate, prelim reproducibility, fee-aware metrics.
-                prompt_template = (
-                    "Act as {agent_id} following .claude/agents/researcher_flint.md "
-                    "and firm/research_agenda.md. Generate exactly ONE submission.\n\n"
-                    "YOUR OUTPUT IS THREE FILES under firm/signals/<sig_id>/:\n"
-                    "  1. signal.json          — hypothesis + preliminary stats\n"
-                    "  2. strategy.py          — a Flint Strategy class (real code, not pseudocode)\n"
-                    "  3. prelim_backtest.json — what the bridge produces when YOU run it on strategy.py\n\n"
-                    "REQUIRED steps (per researcher_flint.md):\n"
-                    "1. Read firm/research_agenda.md + query recent ledger rejections. Pick a theme "
-                    "   not covered by the last 5 submissions. DIVERSIFY away from funding-carry if "
-                    "   it dominates the recent queue.\n"
-                    "2. Pre-register your variant count and OOS window BEFORE touching data.\n"
-                    "3. Write strategy.py — a real Flint Strategy subclass. Only whitelisted imports "
-                    "   (flint, numpy, math, statistics, collections, dataclasses, typing, enum, abc, "
-                    "   functools, itertools, operator).\n"
-                    "4. Sanity-check by running YOUR strategy.py through "
-                    "   `orchestrator.flint_bridge.run_backtest(...)`. Save the full result dict to "
-                    "   prelim_backtest.json. That IS your preliminary stats — populate signal.json "
-                    "   from these numbers. If bridge reports 0 trades or OOS < 0.3 net-of-fees, "
-                    "   DON'T SUBMIT — go rethink.\n"
-                    "5. Submit via `kub signal submit --signal-json ... --strategy-py ... --prelim-backtest ...`.\n\n"
-                    "THE REPRODUCIBILITY GATE: reviewer will re-run strategy.py via the same bridge. "
-                    "If their result differs from yours by > 0.3 Sharpe, you are auto-rejected "
-                    "(category: prelim_not_reproducible). Do the sanity-check in step 4.\n\n"
-                    "Honest mediocrity > dishonest brilliance. A submission claiming OOS 0.7 that "
-                    "reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0."
-                )
-
                 # Phase A throughput (2026-04-22): fan out N researchers in
                 # parallel via _spawn_claude_headless (Popen, not blocking).
                 # Each gets its own session row immediately so the dashboard
@@ -1186,7 +1154,7 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                 # in fire order — total tick time = max(per-session time).
                 in_flight: list[tuple[int, str, subprocess.Popen]] = []
                 for researcher in researcher_rows:
-                    prompt = prompt_template.format(agent_id=researcher["agent_id"])
+                    prompt = _build_researcher_prompt(researcher["agent_id"])
                     sid = start_session("researcher", prompt, agent_id=researcher["agent_id"])
                     proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
                     in_flight.append((sid, researcher["agent_id"], proc))
@@ -1282,6 +1250,74 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                 log(f"Real tech session crashed: {type(e).__name__}: {e}")
 
     return summary
+
+
+# Researcher prompt construction. Module-level so tests can reach it
+# without standing up a full tick.
+_BASE_RESEARCHER_PROMPT_TEMPLATE = (
+    "Act as {agent_id} following .claude/agents/researcher_flint.md "
+    "and firm/research_agenda.md. Generate exactly ONE submission.\n\n"
+    "YOUR OUTPUT IS THREE FILES under firm/signals/<sig_id>/:\n"
+    "  1. signal.json          — hypothesis + preliminary stats\n"
+    "  2. strategy.py          — a Flint Strategy class (real code, not pseudocode)\n"
+    "  3. prelim_backtest.json — what the bridge produces when YOU run it on strategy.py\n\n"
+    "REQUIRED steps (per researcher_flint.md):\n"
+    "1. Read firm/research_agenda.md + query recent ledger rejections. Pick a theme "
+    "   not covered by the last 5 submissions. DIVERSIFY away from funding-carry if "
+    "   it dominates the recent queue.\n"
+    "2. Pre-register your variant count and OOS window BEFORE touching data.\n"
+    "3. Write strategy.py — a real Flint Strategy subclass. Only whitelisted imports "
+    "   (flint, numpy, math, statistics, collections, dataclasses, typing, enum, abc, "
+    "   functools, itertools, operator).\n"
+    "4. Sanity-check by running YOUR strategy.py through "
+    "   `orchestrator.flint_bridge.run_backtest(...)`. Save the full result dict to "
+    "   prelim_backtest.json. That IS your preliminary stats — populate signal.json "
+    "   from these numbers. If bridge reports 0 trades or OOS < 0.3 net-of-fees, "
+    "   DON'T SUBMIT — go rethink.\n"
+    "5. Submit via `kub signal submit --signal-json ... --strategy-py ... --prelim-backtest ...`.\n\n"
+    "THE REPRODUCIBILITY GATE: reviewer will re-run strategy.py via the same bridge. "
+    "If their result differs from yours by > 0.3 Sharpe, you are auto-rejected "
+    "(category: prelim_not_reproducible). Do the sanity-check in step 4.\n\n"
+    "Honest mediocrity > dishonest brilliance. A submission claiming OOS 0.7 that "
+    "reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0."
+)
+
+# Agents in this set get the high-frequency mandate appended to their prompt.
+# Paper book is dominated by weekly/event-gated strats; without a dedicated
+# HF specialist the dashboard sits idle for days at a time.
+HIGH_FREQUENCY_SPECIALISTS = {"researcher_r_b0"}
+
+_HIGH_FREQUENCY_SPECIALTY = (
+    "\n\n*** YOUR SPECIALTY: HIGH-FREQUENCY STRATEGIES ***\n"
+    "You exclusively propose strategies that fire >= 1 trade/day on average "
+    "(>= 365 trades/year). REJECT any theme producing < 1 trade/day in your prelim "
+    "backtest — go pick a different theme.\n\n"
+    "BANNED themes for you:\n"
+    "  - Weekly/monthly time gates (Mon-00-UTC, Wed-00-UTC, weekend-only, etc.)\n"
+    "  - Single-day-of-week triggers\n"
+    "  - Regime indicators with > 1 week persistence\n"
+    "  - Multi-day holding periods that imply < 100 trades/year deployment density\n\n"
+    "FAVORED themes for you:\n"
+    "  - 1h-4h mean reversion on perp basis / funding gradient\n"
+    "  - Intraday breakout continuation (2h-6h hold)\n"
+    "  - Session-boundary momentum (Asia open / London open / NY open / NY close)\n"
+    "  - Funding-rate carry rebalanced every 8h funding tick\n"
+    "  - Short-window vol surface trades (< 24h)\n"
+    "  - Liquidation cascade fades with bounded hold (< 12h)\n\n"
+    "QUALITY BARS UNCHANGED: min_oos_sharpe=0.80, min_walk_forward=0.40 still apply. "
+    "Your job is to find HONEST high-frequency edges, not to hit cadence by "
+    "submitting noise. If you can't honestly meet >= 1 trade/day AND the quality "
+    "bars on the same strat, submit ZERO this tick — quota burn is fine."
+)
+
+
+def _build_researcher_prompt(agent_id: str) -> str:
+    """Construct the researcher prompt for one agent. Specialists get an
+    addendum on top of the base template."""
+    prompt = _BASE_RESEARCHER_PROMPT_TEMPLATE.format(agent_id=agent_id)
+    if agent_id in HIGH_FREQUENCY_SPECIALISTS:
+        prompt += _HIGH_FREQUENCY_SPECIALTY
+    return prompt
 
 
 def force_tick(mock: bool = False) -> None:
