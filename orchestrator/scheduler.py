@@ -154,7 +154,7 @@ def run_claude_headless(prompt: str, allowed_tools: str, max_turns: int = 30, cw
 # of independent hypothesis attempts. At 3-parallel × ~6 ticks/hr = 18
 # researcher dispatches/hr peak when the queue is below the gate. Each
 # subprocess uses Anthropic's Max-plan quota; rate-limit headroom is fine.
-MAX_PARALLEL_RESEARCHERS = 3
+MAX_PARALLEL_RESEARCHERS = 2
 
 
 def _spawn_claude_headless(prompt: str, allowed_tools: str, max_turns: int = 30,
@@ -750,9 +750,41 @@ def real_run_tech(
         # where invalid code rejects; nothing in real_run_tech can raise
         # UnsupportedSignalError anymore.
         except Exception as e:
-            log(f"real_run_tech: ERROR {sig_id}: {type(e).__name__}: {e}")
-            failed.append({"signal_id": sig_id, "reason": f"{type(e).__name__}: {e}"})
-            # Leave signal in 'approved' so a future tick can retry; surface for QT review.
+            err_msg = f"{type(e).__name__}: {e}"
+            log(f"real_run_tech: ERROR {sig_id}: {err_msg}")
+            failed.append({"signal_id": sig_id, "reason": err_msg})
+            # Increment tech_fail_count. After 3 failures, auto-reject — the
+            # signal would otherwise burn 5min/tick forever on the same error
+            # (e.g. Rust adapter missing get_funding_rates → Python timeout).
+            with ledger() as conn:
+                conn.execute(
+                    "UPDATE signals SET tech_fail_count = COALESCE(tech_fail_count,0) + 1 "
+                    "WHERE signal_id = ?",
+                    (sig_id,),
+                )
+                fail_row = conn.execute(
+                    "SELECT COALESCE(tech_fail_count,0) AS c FROM signals WHERE signal_id = ?",
+                    (sig_id,),
+                ).fetchone()
+            fail_count = fail_row["c"] if fail_row else 0
+            if fail_count >= 3:
+                from orchestrator import reject_signal
+                try:
+                    reject_signal(
+                        signal_id=sig_id,
+                        rejected_by="orchestrator_tech",
+                        stage="real_run_tech",
+                        category="tech_unprocessable",
+                        reasoning=(
+                            f"Tech bridge failed {fail_count} consecutive times. "
+                            f"Last error: {err_msg}. Resubmit with a strategy.py that "
+                            f"completes the bridge backtest within the time limit."
+                        ),
+                        resubmission_allowed=True,
+                    )
+                    log(f"real_run_tech: AUTO-REJECT {sig_id} after {fail_count} failures")
+                except Exception as re:
+                    log(f"real_run_tech: auto-reject of {sig_id} failed: {re}")
 
     return {"produced": produced, "failed": failed}
 
@@ -1156,7 +1188,11 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                 for researcher in researcher_rows:
                     prompt = _build_researcher_prompt(researcher["agent_id"])
                     sid = start_session("researcher", prompt, agent_id=researcher["agent_id"])
-                    proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
+                    # Cap at 40 turns. Sessions hitting max_turns burn ~200k
+                    # tokens producing nothing (terminal_reason=max_turns); the
+                    # prompt now demands submission by turn 30 so anything past
+                    # 40 is wasted polish, not productive iteration.
+                    proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=40)
                     in_flight.append((sid, researcher["agent_id"], proc))
                     log(f"Researcher {researcher['agent_id']} dispatched (sid={sid}, pid={proc.pid})")
 
@@ -1212,7 +1248,9 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     f"functioning as reviewer_flint per A-3)."
                 )
                 sid = start_session("qsd", prompt, agent_id=qsd["agent_id"])
-                rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=30)
+                # QSD review needs less iteration than research; capped at 20
+                # turns. Most reviews finish in 8-12 turns.
+                rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=20)
                 tokens = _parse_claude_tokens(out)
                 end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
                 from orchestrator import record_token_usage
@@ -1279,7 +1317,13 @@ _BASE_RESEARCHER_PROMPT_TEMPLATE = (
     "If their result differs from yours by > 0.3 Sharpe, you are auto-rejected "
     "(category: prelim_not_reproducible). Do the sanity-check in step 4.\n\n"
     "Honest mediocrity > dishonest brilliance. A submission claiming OOS 0.7 that "
-    "reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0."
+    "reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0.\n\n"
+    "*** HARD DEADLINE: SUBMIT BY TURN 30 ***\n"
+    "You have a max-turn budget of 40. By TURN 30 you MUST have called "
+    "`kub signal submit ...`. Stop iterating on strategy.py — first acceptable "
+    "draft that passes step 4 (bridge sanity-check) gets submitted. Polish kills "
+    "the budget and produces nothing. If you reach turn 30 without a submitted "
+    "signal, the session FAILS regardless of how good your draft is. Submit early."
 )
 
 # Agents in this set get the high-frequency mandate appended to their prompt.

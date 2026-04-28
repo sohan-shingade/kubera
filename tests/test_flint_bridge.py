@@ -1298,19 +1298,21 @@ def test_tick_dispatches_multiple_researchers_in_parallel(tmp_path: Path, monkey
     from orchestrator.scheduler import tick
     tick(mock=False)
 
-    # Assertion: 3 spawn_claude_headless calls (one per parallel researcher)
-    assert len(spawn_calls) == 3, (
-        f"expected 3 parallel researcher spawns per tick (MAX_PARALLEL_RESEARCHERS=3); "
-        f"got {len(spawn_calls)}. Check scheduler.py researcher dispatch loop."
+    # Assertion: MAX_PARALLEL_RESEARCHERS spawn_claude_headless calls per tick
+    from orchestrator.scheduler import MAX_PARALLEL_RESEARCHERS as _N
+    assert len(spawn_calls) == _N, (
+        f"expected {_N} parallel researcher spawns per tick "
+        f"(MAX_PARALLEL_RESEARCHERS={_N}); got {len(spawn_calls)}. "
+        f"Check scheduler.py researcher dispatch loop."
     )
 
-    # All 3 sessions logged in ledger
+    # All sessions logged in ledger
     conn = sqlite3.connect(ledger_path)
     rows = conn.execute(
         "SELECT COUNT(*) FROM sessions WHERE role='researcher'"
     ).fetchone()
     conn.close()
-    assert rows[0] == 3, f"expected 3 researcher sessions in ledger, got {rows[0]}"
+    assert rows[0] == _N, f"expected {_N} researcher sessions in ledger, got {rows[0]}"
 
 
 def test_tick_warns_when_role_unstaffed(tmp_path: Path, monkeypatch, capsys) -> None:

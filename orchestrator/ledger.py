@@ -361,6 +361,27 @@ def apply_phase_a1_migration(path: Path) -> None:
         conn.close()
 
 
+def apply_tech_fail_count_migration(path: Path) -> None:
+    """Adds signals.tech_fail_count INTEGER DEFAULT 0.
+
+    Tracks how many times real_run_tech has failed on a signal so we can
+    auto-reject after a threshold and stop infinite retries that block
+    the approved queue (e.g. sig_978d7e015c24 with the Rust funding bug).
+
+    Idempotent.
+    """
+    conn = sqlite3.connect(path)
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(signals)")}
+        if "tech_fail_count" not in cols:
+            conn.execute(
+                "ALTER TABLE signals ADD COLUMN tech_fail_count INTEGER DEFAULT 0"
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
@@ -385,6 +406,7 @@ def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
     apply_strategy_name_migration(path)
     apply_session_agent_id_migration(path)
     apply_paper_lifetime_migration(path)
+    apply_tech_fail_count_migration(path)
 
 
 @contextmanager
