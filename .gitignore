@@ -76,6 +76,16 @@ credentials.json
 *.swo
 *~
 
+# Staging signal workspaces (researcher WIP, not committed)
+firm/signals/_staging*/
+firm/signals/_so_staging*/
+
+# Galea (separate project, do not commit here)
+galea/
+
 # Tmp
 /tmp/
 *.tmp
+
+# Symlink to flint data (local dev only)
+data

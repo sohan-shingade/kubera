@@ -1877,6 +1877,83 @@ def test_poll_paper_fills_includes_replay_trades(tmp_path: Path) -> None:
     assert pnls == [10.0, 50.0]
 
 
+def test_poll_paper_fills_uses_http_when_api_base_set(tmp_path: Path) -> None:
+    """Bug-loop regression: when `flint serve` holds the DuckDB exclusive lock,
+    opening flint.duckdb from the scheduler process throws
+
+        IO Error: Could not set lock on file "...flint.duckdb":
+        Conflicting lock is held in ... (PID NNNN)
+
+    so every paper fill poll fails and no strategy ever ingests trades.
+    Fix: when an `api_base` is supplied, poll_paper_fills must call Flint's
+    HTTP API (`GET /api/v1/paper/trades/{session_id}`) instead of opening
+    DuckDB directly. This test pins that behavior by passing a non-existent
+    store_path — if the implementation still touches DuckDB the test errors.
+    """
+    from unittest import mock
+
+    nonexistent_db = tmp_path / "definitely_not_here.duckdb"
+    sid = "live-sess-001"
+    fake_trades = [
+        {"trade_id": "t1", "market": "SOL-PERP", "side": "long",
+         "size": 1.0, "entry_price": 100.0, "exit_price": 105.0,
+         "entry_ts": 1_700_000_000, "exit_ts": 1_700_001_000,
+         "pnl": 5.0, "fees": 0.0, "is_replay": True},
+        {"trade_id": "t2", "market": "SOL-PERP", "side": "short",
+         "size": 2.0, "entry_price": 110.0, "exit_price": 108.0,
+         "entry_ts": 1_700_002_000, "exit_ts": 1_700_003_000,
+         "pnl": 4.0, "fees": 0.0, "is_replay": False},
+    ]
+
+    with mock.patch(
+        "orchestrator.flint_bridge._http_get_json",
+        return_value={"trades": fake_trades},
+    ) as m:
+        fills = poll_paper_fills(
+            sid,
+            datetime.fromtimestamp(0, tz=timezone.utc),
+            api_base="http://127.0.0.1:8000",
+            store_path=str(nonexistent_db),
+        )
+
+    m.assert_called_once_with("http://127.0.0.1:8000/api/v1/paper/trades/live-sess-001")
+    assert not nonexistent_db.exists(), "HTTP path must not touch DuckDB"
+    assert len(fills) == 2
+    pnls = sorted(f["pnl_contribution_usd"] for f in fills)
+    assert pnls == [4.0, 5.0]
+    f = fills[0]
+    assert set(f.keys()) == {"instrument", "side", "size", "fill_price", "filled_at", "pnl_contribution_usd"}
+
+
+def test_poll_paper_fills_http_filters_by_since(tmp_path: Path) -> None:
+    """HTTP path must apply the same `since` filter as the DB path: only
+    trades whose exit_ts is strictly greater than `since` are returned.
+    """
+    from unittest import mock
+
+    fake_trades = [
+        {"trade_id": "t1", "market": "SOL-PERP", "side": "long",
+         "size": 1.0, "entry_price": 100.0, "exit_price": 105.0,
+         "entry_ts": 1_700_000_000, "exit_ts": 1_700_001_000,
+         "pnl": 5.0, "fees": 0.0, "is_replay": False},
+        {"trade_id": "t2", "market": "SOL-PERP", "side": "short",
+         "size": 2.0, "entry_price": 110.0, "exit_price": 108.0,
+         "entry_ts": 1_700_002_000, "exit_ts": 1_700_003_000,
+         "pnl": 4.0, "fees": 0.0, "is_replay": False},
+    ]
+    since = datetime.fromtimestamp(1_700_001_000, tz=timezone.utc)
+    with mock.patch(
+        "orchestrator.flint_bridge._http_get_json",
+        return_value={"trades": fake_trades},
+    ):
+        fills = poll_paper_fills(
+            "sid", since, api_base="http://127.0.0.1:8000",
+            store_path=str(tmp_path / "x.duckdb"),
+        )
+    assert len(fills) == 1
+    assert fills[0]["pnl_contribution_usd"] == 4.0
+
+
 def _seed_live_fills(db_path: Path, session_id: str, fills: list[dict]) -> None:
     """Insert directly into Flint's live_fills table."""
     from flint.store import FlintStore
@@ -2120,6 +2197,9 @@ def test_tick_paper_trading_real_polls_new_fills(tmp_path: Path, monkeypatch) ->
     ledger_mod = importlib.import_module("orchestrator.ledger")
     monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
     monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    # Force the direct-DB read path for this test (no `flint serve` running).
+    # Scheduler defaults to HTTP; empty FLINT_API_BASE flips it back to DB.
+    monkeypatch.setenv("FLINT_API_BASE", "")
 
     from orchestrator.ledger import init_ledger
     init_ledger(ledger_path)

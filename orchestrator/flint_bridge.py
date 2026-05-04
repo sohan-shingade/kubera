@@ -687,12 +687,28 @@ def stop_flint_paper(session_id: str, api_base: str = _DEFAULT_FLINT_API_BASE, k
 _DEFAULT_FLINT_STORE_PATH = "./data/flint.duckdb"
 
 
-def poll_paper_fills(venue_paper_id: str, since: datetime, store_path: str = _DEFAULT_FLINT_STORE_PATH) -> list[dict]:
+def poll_paper_fills(
+    venue_paper_id: str,
+    since: datetime,
+    *,
+    api_base: Optional[str] = None,
+    store_path: str = _DEFAULT_FLINT_STORE_PATH,
+) -> list[dict]:
     """Return Kubera-shaped fills closed strictly after `since`.
 
-    Reads Flint's paper_trades table directly via PaperSessionStore. Each row
-    represents a closed round-trip; we map the closing fill (exit_price, exit_ts)
-    into a Kubera paper_fills row.
+    Two paths:
+      - HTTP (preferred when `api_base` is set): GET /api/v1/paper/trades/{sid}.
+        This is the only safe path when `flint serve` is running, because
+        Flint holds an exclusive DuckDB write lock on flint.duckdb and
+        opening it from a second process throws
+        `IO Error: Could not set lock on file ...`. The lock-conflict bug
+        silently broke every paper-fill poll until this argument existed.
+      - Direct DB read (fallback when `api_base is None`): opens the store
+        via FlintStore. Used by unit tests with a fresh tmp_path DB. Only
+        safe when no other process holds the file.
+
+    Each Flint trade row represents a closed round-trip; we map the closing
+    fill (exit_price, exit_ts) into a Kubera paper_fills row.
 
     Includes ALL closed trades. Flint v1.5.x routes paper trades through
     replay-forward execution (`PaperTradingEngine.deploy_session`) so every
@@ -705,29 +721,29 @@ def poll_paper_fills(venue_paper_id: str, since: datetime, store_path: str = _DE
     "last polled" cursor. Using `datetime.now()` as the next `since` will lose
     fills that arrived between the previous poll and now.
     """
-    from flint.store import FlintStore
-    from flint.paper.session_store import PaperSessionStore
-
     if since.tzinfo is None:
         # Defensive: Kubera stores ISO timestamps with 'Z'; fromisoformat may
         # return naive. Treat naive as UTC.
         since = since.replace(tzinfo=timezone.utc)
     since_ts = int(since.timestamp())
 
-    store = FlintStore(store_path)
-    try:
-        ss = PaperSessionStore(store)
-        all_trades = ss.get_trades(venue_paper_id)
-    finally:
-        store.close()
+    if api_base is not None:
+        url = f"{api_base.rstrip('/')}/api/v1/paper/trades/{venue_paper_id}"
+        response = _http_get_json(url)
+        all_trades = response.get("trades", []) or []
+    else:
+        from flint.store import FlintStore
+        from flint.paper.session_store import PaperSessionStore
+
+        store = FlintStore(store_path)
+        try:
+            ss = PaperSessionStore(store)
+            all_trades = ss.get_trades(venue_paper_id)
+        finally:
+            store.close()
 
     out: list[dict] = []
     for t in all_trades:
-        # v1.4-and-earlier semantic: is_replay=True meant "7-day pre-live
-        # backtest, not a real fill" — skip. v1.5.x routes ALL paper trades
-        # through replay-forward execution, so every trade arrives with
-        # is_replay=True. Skipping them broke paper-PnL sync. Accept all
-        # closed trades as paper fills regardless of is_replay.
         exit_ts = int(t.get("exit_ts") or 0)
         if exit_ts <= since_ts:
             continue

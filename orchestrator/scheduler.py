@@ -48,6 +48,7 @@ sys.path.insert(0, str(ROOT))
 from orchestrator.ledger import ledger, init_ledger
 from orchestrator import _now, _gen_id, _transition_signal
 from orchestrator import strategy_config as _sc
+from orchestrator import galea_bridge as _galea
 
 FIRM_ROOT = ROOT / "firm"
 HALT_FILE = FIRM_ROOT / "HALT"
@@ -1179,14 +1180,21 @@ def tick_paper_trading(mock_mode: bool = True) -> int:
 def _real_tick_paper_trading(store_path: str = "./data/flint.duckdb") -> int:
     """Real-mode: for each strategy with venue_paper_id, poll Flint for new fills.
 
+    Polls via Flint's HTTP API (FLINT_API_BASE env, default http://127.0.0.1:8000)
+    rather than opening flint.duckdb directly. `flint serve` holds an exclusive
+    DuckDB write lock, so the previous direct-read path threw "Could not set
+    lock on file" on every tick and silently dropped every fill.
+
     Brief §"Failure modes": cursor is the max exit_ts of returned fills, never
     the wall-clock time of the poll. Otherwise fills arriving between polls
     can be missed.
     """
+    import os
     from datetime import datetime, timezone
     from . import flint_bridge
     import importlib
     _ledger_module = importlib.import_module("orchestrator.ledger")
+    api_base = os.environ.get("FLINT_API_BASE", "http://127.0.0.1:8000") or None
     updated = 0
     with ledger(_ledger_module.LEDGER_PATH) as conn:
         rows = conn.execute(
@@ -1204,7 +1212,10 @@ def _real_tick_paper_trading(store_path: str = "./data/flint.duckdb") -> int:
                 since = datetime.fromtimestamp(0, tz=timezone.utc)
 
             try:
-                fills = flint_bridge.poll_paper_fills(s["venue_paper_id"], since, store_path=store_path)
+                fills = flint_bridge.poll_paper_fills(
+                    s["venue_paper_id"], since,
+                    api_base=api_base, store_path=store_path,
+                )
             except Exception as e:
                 log(f"poll_paper_fills failed for {s['strategy_id']} ({s['venue_paper_id']}): {e}")
                 continue
@@ -1321,7 +1332,8 @@ def force_tick() -> dict:
     return tick(mock=False)
 
 
-def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
+def tick(mock: bool = False, simulated_days_per_tick: int = 1,
+         _galea_tick=None) -> dict:
     """One scheduler iteration. Returns a summary of what happened."""
     # Resolve HALT file path dynamically so monkeypatched FIRM_ROOT is honored
     # in tests. (Same call-time-resolution pattern as ledger.ledger() for LEDGER_PATH.)
@@ -1339,6 +1351,9 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
     if promotions:
         summary["actions"].append({"type": "auto_promote", "count": len(promotions), "details": promotions})
         log(f"Auto-promoted {len(promotions)} strategies")
+        for p in promotions:
+            _galea.promotion(_galea_tick, p["strategy_id"],
+                             p["from"], p["to"], p["rule"])
 
     # 2. Advance paper/live-sim strategies
     paper_updated = 0
@@ -1390,14 +1405,23 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                 from orchestrator import BudgetExceeded
                 sid = start_session("researcher", f"Generate 1 signal (mock) as {researcher['agent_id']}",
                                      agent_id=researcher["agent_id"])
+                _g_run = _galea.session_started(_galea_tick, "researcher",
+                                                researcher["agent_id"], sid)
                 try:
                     result = mock_run_researcher(researcher["agent_id"])
                     end_session(sid, 0, tokens_used=random.randint(15000, 30000),
                                artifacts=[result["signal_id"]], notes=result["theme"])
+                    if _g_run:
+                        _galea.session_completed(_g_run, "researcher",
+                                                 researcher["agent_id"], 0,
+                                                 artifacts=[result["signal_id"]])
                     summary["actions"].append({"type": "researcher_session", "result": result})
                     log(f"Researcher session: signal {result['signal_id']} accepted={result['accepted']}")
                 except BudgetExceeded as e:
                     end_session(sid, 1, notes=f"quota exhausted: {e}")
+                    if _g_run:
+                        _galea.session_completed(_g_run, "researcher",
+                                                 researcher["agent_id"], 1, notes=str(e))
                     summary["actions"].append({"type": "researcher_skipped", "reason": str(e)})
                     log(f"Researcher skipped (quota): {e}")
 
@@ -1409,9 +1433,22 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
             if qsd:
                 sid = start_session("qsd", f"Review {under_review_count} signals (mock)",
                                      agent_id=qsd["agent_id"])
+                _g_run = _galea.session_started(_galea_tick, "qsd",
+                                                qsd["agent_id"], sid)
                 result = mock_run_qsd(qsd["agent_id"])
                 end_session(sid, 0, tokens_used=random.randint(8000, 20000),
                            artifacts=[r["signal_id"] for r in result["reviewed"]])
+                if _g_run:
+                    _galea.session_completed(_g_run, "qsd",
+                                             qsd["agent_id"], 0,
+                                             artifacts=[r["signal_id"] for r in result["reviewed"]])
+                    for r in result["reviewed"]:
+                        if r["action"] == "rejected":
+                            _galea.signal_rejected(_g_run, r["signal_id"],
+                                                   r.get("category", ""), "", qsd["agent_id"])
+                        else:
+                            _galea.signal_approved(_g_run, r["signal_id"],
+                                                   qsd["agent_id"])
                 summary["actions"].append({"type": "qsd_session", "reviewed": len(result["reviewed"])})
                 log(f"QSD session: reviewed {len(result['reviewed'])} signals")
             else:
@@ -1432,8 +1469,14 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
             tech_agent_id = tech_row["agent_id"] if tech_row else None
             sid = start_session("tech", f"Implement {approved_count} approved signals (mock)",
                                  agent_id=tech_agent_id)
+            _g_run = _galea.session_started(_galea_tick, "tech",
+                                            tech_agent_id or "tech_so", sid)
             result = mock_run_tech()
             end_session(sid, 0, tokens_used=random.randint(10000, 25000), artifacts=result["produced"])
+            if _g_run:
+                _galea.session_completed(_g_run, "tech",
+                                         tech_agent_id or "tech_so", 0,
+                                         artifacts=result["produced"])
             summary["actions"].append({"type": "tech_session", "produced": len(result["produced"])})
             log(f"Tech session: produced {len(result['produced'])} strategies")
 
@@ -1513,18 +1556,20 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                 # Each gets its own session row immediately so the dashboard
                 # shows in-flight work. After all spawn, we collect outputs
                 # in fire order — total tick time = max(per-session time).
-                in_flight: list[tuple[int, str, subprocess.Popen]] = []
+                in_flight = []
                 for researcher in researcher_rows:
                     prompt = prompt_template.format(agent_id=researcher["agent_id"])
                     sid = start_session("researcher", prompt, agent_id=researcher["agent_id"])
+                    _g_run = _galea.session_started(_galea_tick or "", "researcher",
+                                                    researcher["agent_id"], sid) if _galea_tick else None
                     proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
-                    in_flight.append((sid, researcher["agent_id"], proc))
+                    in_flight.append((sid, researcher["agent_id"], proc, _g_run))
                     log(f"Researcher {researcher['agent_id']} dispatched (sid={sid}, pid={proc.pid})")
 
                 # Collect each in dispatch order. Per-process 30-min timeout
                 # mirrors the original blocking call.
                 from orchestrator import record_token_usage
-                for sid, agent_id, proc in in_flight:
+                for sid, agent_id, proc, _g_run in in_flight:
                     try:
                         stdout, _stderr = proc.communicate(timeout=60 * 30)
                         rc = proc.returncode
@@ -1540,6 +1585,12 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     tokens = _parse_claude_tokens(out)
                     end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
                     record_token_usage(agent_id, tokens)
+                    if _g_run:
+                        _galea.session_completed(_g_run, "researcher",
+                                                 agent_id, rc, tokens_used=tokens,
+                                                 notes=out[-500:])
+                        if rc == 0:
+                            _galea.researcher_output(_g_run, agent_id)
                     log(f"Researcher session sid={sid} ({agent_id}) exit={rc} tokens={tokens:,}")
 
         if under_review_count > 0:
@@ -1573,14 +1624,21 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     f"functioning as reviewer_flint per A-3)."
                 )
                 sid = start_session("qsd", prompt, agent_id=qsd["agent_id"])
+                _g_run = _galea.session_started(_galea_tick, "qsd",
+                                                qsd["agent_id"], sid)
                 rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=30)
                 tokens = _parse_claude_tokens(out)
                 end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
                 from orchestrator import record_token_usage
                 record_token_usage(qsd["agent_id"], tokens)
+                if _g_run:
+                    _galea.session_completed(_g_run, "qsd",
+                                             qsd["agent_id"], rc, tokens_used=tokens,
+                                             notes=out[-500:])
+                    if rc == 0:
+                        _galea.reviewer_output(_g_run, qsd["agent_id"])
                 log(f"QSD session exit={rc} tokens={tokens:,}")
             else:
-                # See mock-mode branch above for the bug context.
                 log(f"WARNING: {under_review_count} signal(s) in under_review but no active qsd agent — "
                     f"queue is stuck. Fix: `kub agent register <name> qsd`.")
                 summary["actions"].append({"type": "qsd_skipped",
@@ -1595,6 +1653,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
             tech_agent_id = tech_row["agent_id"] if tech_row else None
             sid = start_session("tech", "Real-mode tech: bridge-driven backtest + paper start",
                                  agent_id=tech_agent_id)
+            _g_run = _galea.session_started(_galea_tick, "tech",
+                                            tech_agent_id or "tech_so", sid)
             try:
                 result = real_run_tech()
                 end_session(
@@ -1602,12 +1662,22 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1) -> dict:
                     artifacts=result["produced"],
                     notes=f"produced={len(result['produced'])} failed={len(result['failed'])}",
                 )
+                if _g_run:
+                    _galea.session_completed(_g_run, "tech",
+                                             tech_agent_id or "tech_so", 0,
+                                             artifacts=result["produced"],
+                                             notes=f"produced={len(result['produced'])} failed={len(result['failed'])}")
+                    _galea.tech_output(_g_run, result["produced"], result["failed"])
                 summary["actions"].append({"type": "tech_session_real",
                                            "produced": len(result["produced"]),
                                            "failed": len(result["failed"])})
                 log(f"Real tech session: produced {len(result['produced'])}, failed {len(result['failed'])}")
             except Exception as e:
                 end_session(sid, 1, notes=f"crashed: {type(e).__name__}: {e}")
+                if _g_run:
+                    _galea.session_completed(_g_run, "tech",
+                                             tech_agent_id or "tech_so", 1,
+                                             notes=f"{type(e).__name__}: {e}")
                 log(f"Real tech session crashed: {type(e).__name__}: {e}")
 
     return summary
@@ -1626,8 +1696,11 @@ def loop(interval: int, mock: bool, max_ticks: Optional[int] = None, simulated_d
     signal.signal(signal.SIGTERM, handler)
 
     while True:
+        galea_trace = _galea.tick_started(tick_count, mock)
         try:
-            summary = tick(mock=mock, simulated_days_per_tick=simulated_days_per_tick)
+            summary = tick(mock=mock, simulated_days_per_tick=simulated_days_per_tick,
+                           _galea_tick=galea_trace)
+            _galea.tick_completed(galea_trace, summary)
             tick_count += 1
             if max_ticks and tick_count >= max_ticks:
                 log(f"Hit max_ticks={max_ticks}, exiting")
@@ -1648,6 +1721,14 @@ def main():
     args = p.parse_args()
 
     init_ledger()
+    try:
+        if _galea.ensure_project():
+            _galea.ensure_priorities()
+            log("Galea observability connected")
+        else:
+            log("Galea observability unavailable (scheduler continues without it)")
+    except Exception as e:
+        log(f"Galea init failed (non-fatal): {e}")
     # Crash recovery runs in BOTH mock and real mode — if we were force-killed
     # mid-tick last time, the ledger has sessions with ended_at=NULL regardless
     # of mode. Non-fatal failures: log and continue.
