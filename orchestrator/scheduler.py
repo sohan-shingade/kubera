@@ -187,6 +187,21 @@ def _parse_claude_tokens(stdout: str) -> int:
         return 0
 
 
+def _parse_claude_session_meta(stdout: str) -> dict:
+    """Extract rich session metadata from claude -p --output-format json stdout."""
+    try:
+        data = json.loads(stdout)
+        return {
+            "cost_usd": float(data.get("total_cost_usd") or data.get("costUSD") or 0),
+            "duration_ms": int(data.get("duration_ms") or 0),
+            "num_turns": int(data.get("num_turns") or 0),
+            "stop_reason": str(data.get("stop_reason") or data.get("terminal_reason") or ""),
+            "model_usage": data.get("modelUsage") or data.get("usage") or {},
+        }
+    except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
+        return {}
+
+
 # ---------- Mock dispatch (for POC testing without burning Max quota) ----------
 def mock_run_researcher(researcher_id: str) -> dict:
     """Pretend a researcher session happened. Submit a plausible signal directly."""
@@ -1406,7 +1421,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                 sid = start_session("researcher", f"Generate 1 signal (mock) as {researcher['agent_id']}",
                                      agent_id=researcher["agent_id"])
                 _g_run = _galea.session_started(_galea_tick, "researcher",
-                                                researcher["agent_id"], sid)
+                                                researcher["agent_id"], sid,
+                                                reason="generate signal — mock mode")
                 try:
                     result = mock_run_researcher(researcher["agent_id"])
                     end_session(sid, 0, tokens_used=random.randint(15000, 30000),
@@ -1434,7 +1450,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                 sid = start_session("qsd", f"Review {under_review_count} signals (mock)",
                                      agent_id=qsd["agent_id"])
                 _g_run = _galea.session_started(_galea_tick, "qsd",
-                                                qsd["agent_id"], sid)
+                                                qsd["agent_id"], sid,
+                                                reason=f"{under_review_count} signal(s) in under_review — mock review")
                 result = mock_run_qsd(qsd["agent_id"])
                 end_session(sid, 0, tokens_used=random.randint(8000, 20000),
                            artifacts=[r["signal_id"] for r in result["reviewed"]])
@@ -1470,7 +1487,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
             sid = start_session("tech", f"Implement {approved_count} approved signals (mock)",
                                  agent_id=tech_agent_id)
             _g_run = _galea.session_started(_galea_tick, "tech",
-                                            tech_agent_id or "tech_so", sid)
+                                            tech_agent_id or "tech_so", sid,
+                                            reason=f"{approved_count} approved signal(s) — mock backtest")
             result = mock_run_tech()
             end_session(sid, 0, tokens_used=random.randint(10000, 25000), artifacts=result["produced"])
             if _g_run:
@@ -1561,7 +1579,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                     prompt = prompt_template.format(agent_id=researcher["agent_id"])
                     sid = start_session("researcher", prompt, agent_id=researcher["agent_id"])
                     _g_run = _galea.session_started(_galea_tick or "", "researcher",
-                                                    researcher["agent_id"], sid) if _galea_tick else None
+                                                    researcher["agent_id"], sid,
+                                                    reason=f"generate signal — research_agenda diversification") if _galea_tick else None
                     proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
                     in_flight.append((sid, researcher["agent_id"], proc, _g_run))
                     log(f"Researcher {researcher['agent_id']} dispatched (sid={sid}, pid={proc.pid})")
@@ -1583,12 +1602,13 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                         rc = 124
                         out = "claude -p timed out after 30 minutes"
                     tokens = _parse_claude_tokens(out)
+                    smeta = _parse_claude_session_meta(out)
                     end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
                     record_token_usage(agent_id, tokens)
                     if _g_run:
                         _galea.session_completed(_g_run, "researcher",
                                                  agent_id, rc, tokens_used=tokens,
-                                                 notes=out[-500:])
+                                                 notes=out[-500:], **smeta)
                         if rc == 0:
                             _galea.researcher_output(_g_run, agent_id)
                     log(f"Researcher session sid={sid} ({agent_id}) exit={rc} tokens={tokens:,}")
@@ -1625,16 +1645,18 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                 )
                 sid = start_session("qsd", prompt, agent_id=qsd["agent_id"])
                 _g_run = _galea.session_started(_galea_tick, "qsd",
-                                                qsd["agent_id"], sid)
+                                                qsd["agent_id"], sid,
+                                                reason=f"{under_review_count} signal(s) in under_review — apply 4-gate filter")
                 rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=30)
                 tokens = _parse_claude_tokens(out)
+                smeta = _parse_claude_session_meta(out)
                 end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
                 from orchestrator import record_token_usage
                 record_token_usage(qsd["agent_id"], tokens)
                 if _g_run:
                     _galea.session_completed(_g_run, "qsd",
                                              qsd["agent_id"], rc, tokens_used=tokens,
-                                             notes=out[-500:])
+                                             notes=out[-500:], **smeta)
                     if rc == 0:
                         _galea.reviewer_output(_g_run, qsd["agent_id"])
                 log(f"QSD session exit={rc} tokens={tokens:,}")
@@ -1654,7 +1676,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
             sid = start_session("tech", "Real-mode tech: bridge-driven backtest + paper start",
                                  agent_id=tech_agent_id)
             _g_run = _galea.session_started(_galea_tick, "tech",
-                                            tech_agent_id or "tech_so", sid)
+                                            tech_agent_id or "tech_so", sid,
+                                            reason=f"{approved_count} approved signal(s) — run backtest + paper start via Flint bridge")
             try:
                 result = real_run_tech()
                 end_session(
