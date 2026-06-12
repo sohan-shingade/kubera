@@ -208,7 +208,7 @@ def test_fresh_db_records_all_migrations(fresh_db, migrations_mod):
     versions = [r[0] for r in rows]
     expected = [m[0] for m in migrations_mod.MIGRATIONS]
     assert versions == expected, f"recorded {versions}, expected {expected}"
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8], "expected migrations 001-008"
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9], "expected migrations 001-009"
     for v, applied_at, desc in rows:
         assert applied_at, f"version {v} missing applied_at"
         assert desc, f"version {v} missing description"
@@ -246,7 +246,7 @@ def test_runner_is_idempotent_second_run_noops(fresh_db, migrations_mod, ledger_
     finally:
         con.close()
     assert applied == [], f"expected no-op, runner re-applied {applied}"
-    assert before == after == 8
+    assert before == after == 9
 
 
 def test_prod_like_db_with_columns_but_no_schema_version_is_baselined(
@@ -302,8 +302,8 @@ def test_prod_like_db_with_columns_but_no_schema_version_is_baselined(
         con.close()
 
     versions = [r[0] for r in rows]
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8], (
-        f"prod-like db must baseline to 1..8, got {versions}"
+    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9], (
+        f"prod-like db must baseline to 1..9, got {versions}"
     )
     # No column should have been dropped/changed by the baseline run.
     assert strat_after == strat_before, "runner mutated strategies columns"
@@ -417,7 +417,7 @@ def test_pre_6_db_upgrades_to_sdk_columns(tmp_path, migrations_mod, ledger_mod):
     finally:
         con.close()
 
-    assert applied == [6, 7, 8], f"expected migrations 6, 7, and 8 to apply, got {applied}"
+    assert applied == [6, 7, 8, 9], f"expected migrations 6, 7, 8, and 9 to apply, got {applied}"
     assert {"cost_usd", "session_sdk_id", "model"} <= post_cols
 
 

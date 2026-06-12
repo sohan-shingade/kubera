@@ -102,7 +102,11 @@ CREATE TABLE IF NOT EXISTS strategies (
     live_capital_usd REAL DEFAULT 0,
     live_venue TEXT,
     live_positions_json TEXT,
-    live_drawdown_pct REAL DEFAULT 0
+    live_drawdown_pct REAL DEFAULT 0,
+    -- D-6 (KUBERA_V2_IMPL_PLAN.md): authoring model knowledge cutoff, e.g.
+    -- '2025-03-01'.  OOS windows are weighted to post-cutoff data; nullable
+    -- because v1 strategies predate this field.
+    model_cutoff TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_strategies_stage ON strategies(stage);
 
@@ -288,6 +292,128 @@ CREATE TABLE IF NOT EXISTS schema_version (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL,
     description TEXT
+);
+
+-- Gauntlet scorecard (Phase 1 / migration 9; KUBERA_V2_DESIGN.md §3b Fix 2).
+-- Per-test value+pass+margin columns plus aggregate roll-up and classification.
+-- PK (strategy_id, run_id) — re-runs allowed for recalibration/data refresh.
+CREATE TABLE IF NOT EXISTS gauntlet_results (
+    strategy_id         TEXT NOT NULL,
+    run_id              TEXT NOT NULL,
+    -- mandatory tier: OOS Sharpe (threshold 0.8 net/fold)
+    oos_sharpe          REAL,
+    oos_sharpe_pass     BOOLEAN,
+    oos_sharpe_margin   REAL,
+    -- mandatory tier: Monte Carlo permutation p-value (<0.05)
+    monte_carlo_p       REAL,
+    monte_carlo_pass    BOOLEAN,
+    -- mandatory tier: max drawdown (<20%)
+    max_drawdown        REAL,
+    max_dd_pass         BOOLEAN,
+    -- mandatory tier: cost sensitivity Sharpe at 3x costs
+    cost_sens_sharpe    REAL,
+    cost_sens_pass      BOOLEAN,
+    -- mandatory tier: Deflated Sharpe Ratio p-value (<0.05)
+    deflated_sharpe_p   REAL,
+    dsr_pass            BOOLEAN,
+    -- pre-gate: book correlation (>0.4 hard reject before tier tests)
+    book_corr           REAL,
+    book_corr_pass      BOOLEAN,
+    -- quality tier: profit factor (>1.5)
+    profit_factor       REAL,
+    pf_pass             BOOLEAN,
+    -- quality tier: regime score (fraction of vol-tercile regimes profitable)
+    regime_score        REAL,
+    regime_pass         BOOLEAN,
+    -- quality tier: stationarity (ADF+KPSS pair)
+    stationarity_p      REAL,
+    stationarity_pass   BOOLEAN,
+    -- bonus tier: complexity (AST node count)
+    complexity          INTEGER,
+    complexity_pass     BOOLEAN,
+    -- first-class cost drag (fee+spread at declared execution_style, annualised)
+    annualized_cost_drag REAL,
+    -- aggregate roll-up
+    mandatory_passed    INTEGER,
+    quality_passed      INTEGER,
+    tests_passed        INTEGER,
+    overall_pass        BOOLEAN,
+    nearest_miss        TEXT,
+    nearest_margin      REAL,
+    classification      TEXT,
+    created_at          TEXT,
+    PRIMARY KEY (strategy_id, run_id)
+);
+
+-- Firm-wide trial log for Deflated Sharpe N (Phase 1 / migration 9).
+-- Every backtest/gauntlet/variation run ever is logged here; DSR uses the
+-- cumulative count as N to correct for multiple-testing inflation.
+CREATE TABLE IF NOT EXISTS gauntlet_trials (
+    trial_id    TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL,
+    run_id      TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK(kind IN ('gauntlet', 'backtest', 'variation')),
+    sharpe      REAL,
+    created_at  TEXT NOT NULL
+);
+
+-- Risk snapshots (Phase 1 / migration 9; KUBERA_V2_DESIGN.md §2 Risk Schema).
+-- Written by risk/monitors.py every 5 minutes; breaches is a JSON array.
+CREATE TABLE IF NOT EXISTS risk_snapshots (
+    snapshot_id    TEXT PRIMARY KEY,
+    timestamp      TEXT,
+    portfolio_cvar REAL,
+    gross_exposure REAL,
+    net_exposure   REAL,
+    total_funding  REAL,
+    margin_util    REAL,
+    strategy_count INTEGER,
+    usdc_peg       REAL,
+    breaches       TEXT
+);
+
+-- Per-strategy drawdown tracker (Phase 1 / migration 9; KUBERA_V2_DESIGN.md §2).
+-- HWM and current drawdown maintained by risk/monitors.py.
+CREATE TABLE IF NOT EXISTS drawdown_tracker (
+    strategy_id TEXT,
+    hwm         REAL,
+    current_dd  REAL,
+    max_dd      REAL,
+    dd_start    TEXT,
+    updated_at  TEXT
+);
+
+-- Circuit breaker log (Phase 1 / migration 9; KUBERA_V2_DESIGN.md §2).
+-- Written by risk/breakers.py on each breaker fire/resolution.
+CREATE TABLE IF NOT EXISTS circuit_breaker_log (
+    event_id      TEXT PRIMARY KEY,
+    trigger_type  TEXT,
+    trigger_value REAL,
+    action_taken  TEXT,
+    triggered_at  TEXT,
+    resolved_at   TEXT,
+    resolution    TEXT
+);
+
+-- Capital allocation (Phase 1 / migration 9; KUBERA_V2_DESIGN.md §4).
+-- One row per live/deferred/paper/paused strategy; the allocator enforces
+-- Σ target_pct <= 100% and projected margin_util < 60% as invariants.
+-- status CHECK mirrors the allocator's deferred queue design.
+CREATE TABLE IF NOT EXISTS capital_allocation (
+    strategy_id     TEXT PRIMARY KEY,
+    stage           TEXT,     -- 'paper'|'live'|'paused'|'deferred'
+    status          TEXT CHECK(status IN ('live', 'deferred', 'paper', 'paused')),
+    target_pct      REAL,     -- allocator target % of portfolio
+    current_pct     REAL,     -- actual % (inverse-ramp output)
+    allocated_usd   REAL,     -- USD allocated at current target
+    min_capital_usd REAL,     -- funding floor: max(this, $1,500 venue floor)
+    kelly_fraction  REAL,     -- 0.25 until 100 live trades
+    sub_account     TEXT,     -- HL sub-account (isolated margin)
+    promoted_at     TEXT,
+    signoff_by      TEXT,     -- human who signed the live promotion
+    trade_count     INTEGER,
+    live_hwm        REAL,     -- all-time live HWM for inverse ramp
+    updated_at      TEXT
 );
 """
 

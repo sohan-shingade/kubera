@@ -122,6 +122,150 @@ def _m007_spans(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans(trace_id)")
 
 
+def _m009_phase1_tables(conn: sqlite3.Connection) -> None:
+    """Phase 1 schema tables (migration 9, KUBERA_V2_DESIGN.md §3b/§2/§4).
+
+    Adds:
+      - gauntlet_results: per-test scorecard, §3b Fix 2 column set, PK (strategy_id, run_id).
+      - gauntlet_trials: firm-wide trial log for Deflated Sharpe N.
+      - risk_snapshots: portfolio risk monitor output (§2 Risk Schema).
+      - drawdown_tracker: per-strategy HWM + drawdown (§2 Risk Schema).
+      - circuit_breaker_log: breaker fire/resolution log (§2 Risk Schema).
+      - capital_allocation: allocator table supporting Σ target_pct <= 100% invariant.
+      - strategies.model_cutoff TEXT (nullable) — D-6 authoring-model knowledge cutoff.
+
+    All idempotent via CREATE TABLE IF NOT EXISTS and column-existence checks.
+    """
+    # gauntlet_results
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS gauntlet_results (
+            strategy_id         TEXT NOT NULL,
+            run_id              TEXT NOT NULL,
+            oos_sharpe          REAL,
+            oos_sharpe_pass     BOOLEAN,
+            oos_sharpe_margin   REAL,
+            monte_carlo_p       REAL,
+            monte_carlo_pass    BOOLEAN,
+            max_drawdown        REAL,
+            max_dd_pass         BOOLEAN,
+            cost_sens_sharpe    REAL,
+            cost_sens_pass      BOOLEAN,
+            deflated_sharpe_p   REAL,
+            dsr_pass            BOOLEAN,
+            book_corr           REAL,
+            book_corr_pass      BOOLEAN,
+            profit_factor       REAL,
+            pf_pass             BOOLEAN,
+            regime_score        REAL,
+            regime_pass         BOOLEAN,
+            stationarity_p      REAL,
+            stationarity_pass   BOOLEAN,
+            complexity          INTEGER,
+            complexity_pass     BOOLEAN,
+            annualized_cost_drag REAL,
+            mandatory_passed    INTEGER,
+            quality_passed      INTEGER,
+            tests_passed        INTEGER,
+            overall_pass        BOOLEAN,
+            nearest_miss        TEXT,
+            nearest_margin      REAL,
+            classification      TEXT,
+            created_at          TEXT,
+            PRIMARY KEY (strategy_id, run_id)
+        )
+        """
+    )
+
+    # gauntlet_trials
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS gauntlet_trials (
+            trial_id    TEXT PRIMARY KEY,
+            strategy_id TEXT NOT NULL,
+            run_id      TEXT NOT NULL,
+            kind        TEXT NOT NULL CHECK(kind IN ('gauntlet', 'backtest', 'variation')),
+            sharpe      REAL,
+            created_at  TEXT NOT NULL
+        )
+        """
+    )
+
+    # risk_snapshots
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS risk_snapshots (
+            snapshot_id    TEXT PRIMARY KEY,
+            timestamp      TEXT,
+            portfolio_cvar REAL,
+            gross_exposure REAL,
+            net_exposure   REAL,
+            total_funding  REAL,
+            margin_util    REAL,
+            strategy_count INTEGER,
+            usdc_peg       REAL,
+            breaches       TEXT
+        )
+        """
+    )
+
+    # drawdown_tracker
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS drawdown_tracker (
+            strategy_id TEXT,
+            hwm         REAL,
+            current_dd  REAL,
+            max_dd      REAL,
+            dd_start    TEXT,
+            updated_at  TEXT
+        )
+        """
+    )
+
+    # circuit_breaker_log
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS circuit_breaker_log (
+            event_id      TEXT PRIMARY KEY,
+            trigger_type  TEXT,
+            trigger_value REAL,
+            action_taken  TEXT,
+            triggered_at  TEXT,
+            resolved_at   TEXT,
+            resolution    TEXT
+        )
+        """
+    )
+
+    # capital_allocation
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS capital_allocation (
+            strategy_id     TEXT PRIMARY KEY,
+            stage           TEXT,
+            status          TEXT CHECK(status IN ('live', 'deferred', 'paper', 'paused')),
+            target_pct      REAL,
+            current_pct     REAL,
+            allocated_usd   REAL,
+            min_capital_usd REAL,
+            kelly_fraction  REAL,
+            sub_account     TEXT,
+            promoted_at     TEXT,
+            signoff_by      TEXT,
+            trade_count     INTEGER,
+            live_hwm        REAL,
+            updated_at      TEXT
+        )
+        """
+    )
+
+    # strategies.model_cutoff (D-6: authoring model knowledge cutoff)
+    strat_cols = _table_columns(conn, "strategies")
+    if "model_cutoff" not in strat_cols:
+        conn.execute("ALTER TABLE strategies ADD COLUMN model_cutoff TEXT")
+
+
 def _m008_fee_schedule_and_risk_limits(conn: sqlite3.Connection) -> None:
     """fee_schedule + risk_limits tables (P0.8, KUBERA_V2_DESIGN.md §4 + §2).
 
@@ -197,6 +341,10 @@ MIGRATIONS: list[tuple[int, str, object]] = [
         _m007_spans),
     (8, "P0.8: fee_schedule + risk_limits tables (KUBERA_V2_DESIGN.md §4/§2)",
         _m008_fee_schedule_and_risk_limits),
+    (9, "Phase 1: gauntlet_results, gauntlet_trials, risk_snapshots, "
+        "drawdown_tracker, circuit_breaker_log, capital_allocation, "
+        "strategies.model_cutoff (KUBERA_V2_DESIGN.md §3b/§2/§4, D-6)",
+        _m009_phase1_tables),
 ]
 
 
