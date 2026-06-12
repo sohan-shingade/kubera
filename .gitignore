@@ -89,3 +89,5 @@ galea/
 
 # Symlink to flint data (local dev only)
 data
+firm/secrets.env
+firm/market_data.db*
