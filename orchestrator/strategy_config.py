@@ -85,3 +85,53 @@ def hourly_throttle_seconds() -> int:
 
 def daily_signal_quota() -> int:
     return int(load_config().get("research", {}).get("daily_signal_quota", 50))
+
+
+def coordination_backend() -> str:
+    """Coordination backbone selector: 'honker' or 'polling'.
+
+    Default 'polling' preserves v1 behavior — nothing in the system changes
+    behavior until this is flipped to 'honker'. See KUBERA_V2_DESIGN.md §0
+    decision (2026-06-10): the v1 polling scheduler is the tested fallback.
+    """
+    backend = str(load_config().get("coordination", {}).get("backend", "polling"))
+    if backend not in ("honker", "polling"):
+        raise ValueError(
+            f"strategy_config: coordination.backend must be 'honker' or 'polling', got {backend!r}"
+        )
+    return backend
+
+
+def spend_breaker_limits() -> tuple[float, int]:
+    """Hard-spend-breaker limits (KUBERA_V2_DESIGN.md §7, audit H5).
+
+    Returns (max_spend_today_usd, max_sessions_today). Reads from the optional
+    `spend_breaker` block of strategy_config.yaml with the design defaults
+    (15 USD, 25 sessions) so a config without the block keeps the spec values.
+    """
+    sb = load_config().get("spend_breaker") or {}
+    max_spend = float(sb.get("max_spend_today_usd", 15))
+    max_sessions = int(sb.get("max_sessions_today", 25))
+    return max_spend, max_sessions
+
+
+def queue_depth_cap() -> int:
+    """Max pending items per queue (KUBERA_V2_DESIGN.md §7). Default 20."""
+    sb = load_config().get("spend_breaker") or {}
+    return int(sb.get("queue_depth_cap", 20))
+
+
+def agent_backend() -> str:
+    """Real-mode agent dispatch backend: 'subprocess' or 'sdk'.
+
+    Default 'subprocess' preserves v1 behavior — the legacy `claude -p`
+    Popen/run path stays the tested fallback. Flip to 'sdk' to route real-mode
+    dispatch through orchestrator.agent_runtime (Claude Agent SDK, P0.6). Mock
+    mode is unaffected. See KUBERA_V2_DESIGN.md §0b.
+    """
+    backend = str(load_config().get("agents", {}).get("backend", "subprocess"))
+    if backend not in ("subprocess", "sdk"):
+        raise ValueError(
+            f"strategy_config: agents.backend must be 'subprocess' or 'sdk', got {backend!r}"
+        )
+    return backend

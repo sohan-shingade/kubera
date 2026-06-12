@@ -49,6 +49,7 @@ from orchestrator.ledger import ledger, init_ledger
 from orchestrator import _now, _gen_id, _transition_signal
 from orchestrator import strategy_config as _sc
 from orchestrator import galea_bridge as _galea
+from orchestrator import deadman as _deadman
 
 FIRM_ROOT = ROOT / "firm"
 HALT_FILE = FIRM_ROOT / "HALT"
@@ -56,6 +57,113 @@ HALT_FILE = FIRM_ROOT / "HALT"
 
 def log(msg: str) -> None:
     print(f"[{datetime.utcnow().isoformat()}Z] {msg}", flush=True)
+
+
+# ---------- Coordination backbone (Honker) — P0.5b wake-latency wiring ----------
+# This is a THIN seam, not a rewrite. The tick loop stays the executor in BOTH
+# modes; honker mode only shortens wake latency. Default flag 'polling' →
+# behavior is byte-for-byte unchanged: every call below is gated on
+# `_sc.coordination_backend() == 'honker'` and honker is imported lazily inside
+# orchestrator.coordination, which is itself only imported inside the branch, so
+# polling mode never even imports honker.
+#
+# Seam chosen (per task scope's "KEEP IT SIMPLE" fallback): honker has no clean
+# *synchronous* blocking-wake primitive — claim_one() is non-blocking and the
+# blocking iterator is async-only, which would force the sync loop() to spin up
+# an event loop. So honker mode is implemented as:
+#   * a `wake` queue: enqueued whenever a tick produces new work (researcher
+#     output), drained+acked at the start of the next tick;
+#   * loop() sleeps min(interval, _HONKER_WAKE_POLL_S) instead of the full
+#     interval, so new work is picked up within ~5s instead of one full interval;
+#   * a per-tick summary published to the durable `events` stream (observability;
+#     tx-less publish is fine — not money).
+# register_cron() runs once at startup (idempotent: name is the task PK, so a
+# second startup re-adds the same 3 tasks without error or duplication).
+_WAKE_QUEUE = "wake"
+_HONKER_WAKE_POLL_S = 5
+
+
+def _honker_enabled() -> bool:
+    return _sc.coordination_backend() == "honker"
+
+
+def _get_coordination():
+    """Open a fresh Coordination over the (call-time-resolved) ledger path.
+
+    Lazy import keeps honker out of the polling-mode import graph entirely.
+    Returns None on any failure so coordination can never break a tick — the
+    polling executor still runs regardless.
+    """
+    try:
+        import importlib
+        _ledger_module = importlib.import_module("orchestrator.ledger")
+        from orchestrator.coordination import Coordination
+        return Coordination(_ledger_module.LEDGER_PATH)
+    except Exception as e:
+        log(f"coordination: failed to open (non-fatal, polling executor unaffected): "
+            f"{type(e).__name__}: {e}")
+        return None
+
+
+def _honker_startup() -> None:
+    """Scheduler-startup hook: when honker is enabled, register the design's
+    recurring cron tasks (idempotent). No-op under polling."""
+    if not _honker_enabled():
+        return
+    coord = _get_coordination()
+    if coord is None:
+        return
+    try:
+        coord.register_cron()
+        log("coordination(honker): cron tasks registered (idempotent)")
+    except Exception as e:
+        log(f"coordination(honker): register_cron failed (non-fatal): "
+            f"{type(e).__name__}: {e}")
+    finally:
+        coord.close()
+
+
+def _honker_drain_wake(coord) -> int:
+    """Claim+ack every pending wake job (the tick is the executor; the wake job
+    is only a latency nudge, so it carries no payload to process). Returns the
+    count drained. Best-effort — never raises into the tick."""
+    drained = 0
+    try:
+        wq = coord.db.queue(_WAKE_QUEUE, visibility_timeout_s=2700, max_attempts=3)
+        while True:
+            job = wq.claim_one("scheduler")
+            if job is None:
+                break
+            job.ack()
+            drained += 1
+    except Exception as e:
+        log(f"coordination(honker): wake drain failed (non-fatal): "
+            f"{type(e).__name__}: {e}")
+    return drained
+
+
+def _honker_enqueue_wake(coord, reason: str) -> None:
+    """Enqueue a wake job so the next tick fires sooner. Best-effort."""
+    try:
+        wq = coord.db.queue(_WAKE_QUEUE, visibility_timeout_s=2700, max_attempts=3)
+        wq.enqueue({"reason": reason})
+    except Exception as e:
+        log(f"coordination(honker): wake enqueue failed (non-fatal): "
+            f"{type(e).__name__}: {e}")
+
+
+def _honker_publish_tick(coord, summary: dict) -> None:
+    """Publish a per-tick summary to the durable events stream. Best-effort."""
+    try:
+        coord.events.publish({
+            "type": "tick",
+            "timestamp": summary.get("timestamp"),
+            "n_actions": len(summary.get("actions", [])),
+            "action_types": [a.get("type") for a in summary.get("actions", [])],
+        })
+    except Exception as e:
+        log(f"coordination(honker): tick publish failed (non-fatal): "
+            f"{type(e).__name__}: {e}")
 
 
 # ---------- Session bookkeeping ----------
@@ -80,13 +188,22 @@ def end_session(
     tokens_used: int = 0,
     artifacts: Optional[list] = None,
     notes: str = "",
+    cost_usd: Optional[float] = None,
+    session_sdk_id: Optional[str] = None,
+    model: Optional[str] = None,
 ) -> None:
+    # cost_usd / session_sdk_id / model (P0.6, migration 6) are populated only
+    # by the SDK dispatch path; the subprocess path leaves them NULL.
     with ledger() as conn:
         conn.execute(
             """UPDATE sessions
-               SET ended_at = ?, exit_code = ?, tokens_used = ?, artifacts_produced = ?, notes = ?
+               SET ended_at = ?, exit_code = ?, tokens_used = ?, artifacts_produced = ?, notes = ?,
+                   cost_usd = COALESCE(?, cost_usd),
+                   session_sdk_id = COALESCE(?, session_sdk_id),
+                   model = COALESCE(?, model)
                WHERE session_id = ?""",
-            (_now(), exit_code, tokens_used, json.dumps(artifacts or []), notes, session_id),
+            (_now(), exit_code, tokens_used, json.dumps(artifacts or []), notes,
+             cost_usd, session_sdk_id, model, session_id),
         )
 
 
@@ -121,6 +238,54 @@ def run_claude_headless(prompt: str, allowed_tools: str, max_turns: int = 30, cw
         return 127, "claude binary not found on PATH"
     except subprocess.TimeoutExpired:
         return 124, "claude -p timed out after 30 minutes"
+
+
+def run_claude_headless_sdk(
+    role: str,
+    prompt: str,
+    allowed_tools: str,
+    max_turns: int = 30,
+    cwd: Path = ROOT,
+    mcp_servers: Optional[dict] = None,
+    max_budget_usd: float = 5.0,
+) -> tuple[int, str, "object"]:
+    """SDK-backed replacement for run_claude_headless (P0.6, agent_backend='sdk').
+
+    Routes a single agent session through orchestrator.agent_runtime (the one
+    SDK boundary). Returns (exit_code, stdout_json, SessionResult) where
+    stdout_json mirrors the `claude -p --output-format json` shape so the
+    existing _parse_claude_tokens / _parse_claude_session_meta helpers keep
+    working unchanged. The SessionResult is returned too so callers can persist
+    cost_usd / session_sdk_id / model on the sessions row.
+
+    exit_code: 0 on a clean session, 1 on an errored session — matching the
+    subprocess path's convention enough for the existing bookkeeping.
+    """
+    from orchestrator import agent_runtime
+    from orchestrator.agent_runtime import MODELS
+
+    model = MODELS.get(role, "sonnet")
+    tools = tuple(t.strip() for t in allowed_tools.split(",") if t.strip())
+    res = agent_runtime.run_agent_session(
+        role, prompt,
+        model=model,
+        allowed_tools=tools,
+        mcp_servers=mcp_servers,
+        max_turns=max_turns,
+        max_budget_usd=max_budget_usd,
+        cwd=cwd,
+    )
+    # Shape stdout like claude -p JSON so existing parsers see cost/turns. We
+    # don't have raw token counts from the SDK ResultMessage usage in a stable
+    # cross-model form here, so usage is passed through verbatim when present.
+    stdout = json.dumps({
+        "total_cost_usd": res.cost_usd,
+        "num_turns": res.num_turns,
+        "stop_reason": res.stop_reason or "",
+        "result": res.result_text or "",
+        "usage": {},
+    })
+    return (1 if res.is_error else 0), stdout, res
 
 
 # Parallel-researcher cap + global hourly rate gate.
@@ -1361,6 +1526,55 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
 
     summary = {"timestamp": _now(), "actions": []}
 
+    # P0.5b: coordination backbone. Honker mode only — opens a Coordination over
+    # the ledger, drains the wake queue (latency nudges from the prior tick), and
+    # at tick end publishes a summary event + closes. Polling mode: _coord stays
+    # None and every honker call below is skipped, so behavior is unchanged and
+    # honker is never even imported.
+    _coord = _get_coordination() if _honker_enabled() else None
+    if _coord is not None:
+        _honker_drain_wake(_coord)
+
+    # P0.7: open one trace per tick (KUBERA_V2_DESIGN.md §8). Real-mode agent
+    # dispatches below open child spans recording cost from the SessionResult.
+    # Mock mode opens the trace too (cheap) so the trace tree is uniform.
+    from orchestrator import spans as _spans
+    try:
+        _trace_id = _spans.start_trace("tick", metadata={"mock": mock})
+    except Exception as e:  # non-fatal: tracing must never break a tick
+        log(f"tick: span trace init failed (non-fatal): {type(e).__name__}: {e}")
+        _trace_id = None
+
+    # Span/breaker helpers — non-fatal wrappers so observability never breaks a
+    # tick. _open_span returns a span_id (or None); _close_span records cost;
+    # _post_session_breaker re-checks the spend breaker after a real session's
+    # cost lands on the sessions row (trips → HALT, stops the next tick).
+    def _open_span(trace_id, operation, session_id=None):
+        if trace_id is None:
+            return None
+        try:
+            return _spans.start_span(trace_id, operation, session_id=session_id)
+        except Exception as e:
+            log(f"tick: open_span failed (non-fatal): {type(e).__name__}: {e}")
+            return None
+
+    def _close_span(span_id, status, cost_usd=None):
+        if span_id is None:
+            return
+        try:
+            _spans.end_span(span_id, status=status, cost_usd=cost_usd)
+        except Exception as e:
+            log(f"tick: close_span failed (non-fatal): {type(e).__name__}: {e}")
+
+    def _post_session_breaker(cost_usd):
+        try:
+            from orchestrator import spend_breaker as _b
+            if _b.check_and_record(cost_usd or 0.0):
+                log("Spend breaker tripped after session — firm/HALT touched; "
+                    "dispatch halts on next tick")
+        except Exception as e:
+            log(f"tick: spend breaker check failed (non-fatal): {type(e).__name__}: {e}")
+
     # 1. Auto-promote any strategies that meet thresholds
     promotions = auto_promote()
     if promotions:
@@ -1433,6 +1647,10 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                                                  artifacts=[result["signal_id"]])
                     summary["actions"].append({"type": "researcher_session", "result": result})
                     log(f"Researcher session: signal {result['signal_id']} accepted={result['accepted']}")
+                    if _coord is not None:
+                        # New signal submitted → wake next tick to dispatch
+                        # review/backtest without waiting a full interval.
+                        _honker_enqueue_wake(_coord, "researcher_signal_submitted")
                 except BudgetExceeded as e:
                     end_session(sid, 1, notes=f"quota exhausted: {e}")
                     if _g_run:
@@ -1499,7 +1717,22 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
             log(f"Tech session: produced {len(result['produced'])} strategies")
 
     else:
-        # Real mode: spawn actual claude -p processes
+        # Real mode: spawn actual claude -p processes.
+        # P0.7 hard spend breaker (KUBERA_V2_DESIGN.md §7, audit H5): a
+        # deterministic, pre-enqueue gate. If today's spend/session aggregates
+        # are already over the limits the breaker trips (touches firm/HALT +
+        # critical alert) and we refuse ALL real dispatch this tick. The HALT
+        # it writes pauses every subsequent tick at the top-of-tick check.
+        from orchestrator import spend_breaker as _breaker
+        if _breaker.should_block_dispatch():
+            log("Spend breaker / HALT active — refusing all real-mode dispatch this tick")
+            summary["actions"].append({"type": "dispatch_blocked",
+                                        "reason": "spend_breaker_or_halt"})
+            if _coord is not None:
+                _honker_publish_tick(_coord, summary)
+                _coord.close()
+            return summary
+
         if researcher_needed:
             # Hourly throttle (2026-04-24): even if the queue has capacity,
             # skip the dispatch if a researcher session started within the
@@ -1574,6 +1807,11 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                 # Each gets its own session row immediately so the dashboard
                 # shows in-flight work. After all spawn, we collect outputs
                 # in fire order — total tick time = max(per-session time).
+                # P0.6: 'sdk' backend runs researchers synchronously through
+                # agent_runtime (one SDK boundary); 'subprocess' keeps the
+                # parallel Popen fan-out. We don't refactor the loop — the SDK
+                # branch just leaves proc=None and is run during collection.
+                _use_sdk = _sc.agent_backend() == "sdk"
                 in_flight = []
                 for researcher in researcher_rows:
                     prompt = prompt_template.format(agent_id=researcher["agent_id"])
@@ -1581,29 +1819,56 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                     _g_run = _galea.session_started(_galea_tick or "", "researcher",
                                                     researcher["agent_id"], sid,
                                                     reason=f"generate signal — research_agenda diversification") if _galea_tick else None
-                    proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
-                    in_flight.append((sid, researcher["agent_id"], proc, _g_run))
-                    log(f"Researcher {researcher['agent_id']} dispatched (sid={sid}, pid={proc.pid})")
+                    if _use_sdk:
+                        proc = None
+                        log(f"Researcher {researcher['agent_id']} queued for SDK dispatch (sid={sid})")
+                    else:
+                        proc = _spawn_claude_headless(prompt, "Bash,Read,Write,Glob,Grep", max_turns=60)
+                        log(f"Researcher {researcher['agent_id']} dispatched (sid={sid}, pid={proc.pid})")
+                    in_flight.append((sid, researcher["agent_id"], proc, _g_run, prompt))
 
                 # Collect each in dispatch order. Per-process 30-min timeout
                 # mirrors the original blocking call.
                 from orchestrator import record_token_usage
-                for sid, agent_id, proc, _g_run in in_flight:
-                    try:
-                        stdout, _stderr = proc.communicate(timeout=60 * 30)
-                        rc = proc.returncode
-                        out = stdout
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
+                for sid, agent_id, proc, _g_run, prompt in in_flight:
+                    _sdk_res = None
+                    # P0.7: one span per real-mode agent session.
+                    _span_id = _open_span(_trace_id, "researcher", session_id=sid)
+                    if _use_sdk:
+                        from orchestrator.agent_tools import build_researcher_mcp_server
+                        _server = build_researcher_mcp_server()
+                        rc, out, _sdk_res = run_claude_headless_sdk(
+                            "researcher", prompt,
+                            "Bash,Read,Write,Glob,Grep,mcp__kubera_researcher__submit_signal",
+                            max_turns=60,
+                            mcp_servers={"kubera_researcher": _server},
+                        )
+                    else:
                         try:
-                            proc.communicate(timeout=5)
-                        except Exception:
-                            pass
-                        rc = 124
-                        out = "claude -p timed out after 30 minutes"
+                            stdout, _stderr = proc.communicate(timeout=60 * 30)
+                            rc = proc.returncode
+                            out = stdout
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            try:
+                                proc.communicate(timeout=5)
+                            except Exception:
+                                pass
+                            rc = 124
+                            out = "claude -p timed out after 30 minutes"
                     tokens = _parse_claude_tokens(out)
                     smeta = _parse_claude_session_meta(out)
-                    end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
+                    _cost = (_sdk_res.cost_usd if _sdk_res else None)
+                    end_session(
+                        sid, rc, tokens_used=tokens, notes=out[-2000:],
+                        cost_usd=_cost,
+                        session_sdk_id=(_sdk_res.session_sdk_id if _sdk_res else None),
+                        model=(_sdk_res.model if _sdk_res else None),
+                    )
+                    # Close the span (cost from SessionResult) and let the spend
+                    # breaker re-check now that this session's cost is on record.
+                    _close_span(_span_id, "error" if rc else "ok", cost_usd=_cost)
+                    _post_session_breaker(_cost)
                     record_token_usage(agent_id, tokens)
                     if _g_run:
                         _galea.session_completed(_g_run, "researcher",
@@ -1611,6 +1876,8 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                                                  notes=out[-500:], **smeta)
                         if rc == 0:
                             _galea.researcher_output(_g_run, agent_id)
+                    if _coord is not None and rc == 0:
+                        _honker_enqueue_wake(_coord, "researcher_signal_submitted")
                     log(f"Researcher session sid={sid} ({agent_id}) exit={rc} tokens={tokens:,}")
 
         if under_review_count > 0:
@@ -1647,10 +1914,26 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                 _g_run = _galea.session_started(_galea_tick, "qsd",
                                                 qsd["agent_id"], sid,
                                                 reason=f"{under_review_count} signal(s) in under_review — apply 4-gate filter")
-                rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=30)
+                # P0.6: route through the SDK when agent_backend == 'sdk';
+                # otherwise the legacy claude -p path (default fallback).
+                _sdk_res = None
+                _span_id = _open_span(_trace_id, "qsd", session_id=sid)
+                if _sc.agent_backend() == "sdk":
+                    rc, out, _sdk_res = run_claude_headless_sdk(
+                        "qsd", prompt, "Bash,Read,Glob,Grep", max_turns=30)
+                else:
+                    rc, out = run_claude_headless(prompt, "Bash,Read,Glob,Grep", max_turns=30)
                 tokens = _parse_claude_tokens(out)
                 smeta = _parse_claude_session_meta(out)
-                end_session(sid, rc, tokens_used=tokens, notes=out[-2000:])
+                _cost = (_sdk_res.cost_usd if _sdk_res else None)
+                end_session(
+                    sid, rc, tokens_used=tokens, notes=out[-2000:],
+                    cost_usd=_cost,
+                    session_sdk_id=(_sdk_res.session_sdk_id if _sdk_res else None),
+                    model=(_sdk_res.model if _sdk_res else None),
+                )
+                _close_span(_span_id, "error" if rc else "ok", cost_usd=_cost)
+                _post_session_breaker(_cost)
                 from orchestrator import record_token_usage
                 record_token_usage(qsd["agent_id"], tokens)
                 if _g_run:
@@ -1678,6 +1961,7 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
             _g_run = _galea.session_started(_galea_tick, "tech",
                                             tech_agent_id or "tech_so", sid,
                                             reason=f"{approved_count} approved signal(s) — run backtest + paper start via Flint bridge")
+            _span_id = _open_span(_trace_id, "tech", session_id=sid)
             try:
                 result = real_run_tech()
                 end_session(
@@ -1685,6 +1969,7 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                     artifacts=result["produced"],
                     notes=f"produced={len(result['produced'])} failed={len(result['failed'])}",
                 )
+                _close_span(_span_id, "ok")
                 if _g_run:
                     _galea.session_completed(_g_run, "tech",
                                              tech_agent_id or "tech_so", 0,
@@ -1696,6 +1981,7 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                                            "failed": len(result["failed"])})
                 log(f"Real tech session: produced {len(result['produced'])}, failed {len(result['failed'])}")
             except Exception as e:
+                _close_span(_span_id, "error")
                 end_session(sid, 1, notes=f"crashed: {type(e).__name__}: {e}")
                 if _g_run:
                     _galea.session_completed(_g_run, "tech",
@@ -1703,6 +1989,9 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                                              notes=f"{type(e).__name__}: {e}")
                 log(f"Real tech session crashed: {type(e).__name__}: {e}")
 
+    if _coord is not None:
+        _honker_publish_tick(_coord, summary)
+        _coord.close()
     return summary
 
 
@@ -1724,6 +2013,7 @@ def loop(interval: int, mock: bool, max_ticks: Optional[int] = None, simulated_d
             summary = tick(mock=mock, simulated_days_per_tick=simulated_days_per_tick,
                            _galea_tick=galea_trace)
             _galea.tick_completed(galea_trace, summary)
+            _deadman.ping()
             tick_count += 1
             if max_ticks and tick_count >= max_ticks:
                 log(f"Hit max_ticks={max_ticks}, exiting")
@@ -1731,7 +2021,11 @@ def loop(interval: int, mock: bool, max_ticks: Optional[int] = None, simulated_d
         except Exception as e:
             log(f"Tick failed: {type(e).__name__}: {e}")
 
-        time.sleep(interval)
+        # P0.5b: honker mode shortens wake latency by polling the wake queue
+        # more often than the full interval (the wake job is drained at tick
+        # start). Polling mode sleeps the full interval — unchanged behavior.
+        sleep_s = min(interval, _HONKER_WAKE_POLL_S) if _honker_enabled() else interval
+        time.sleep(sleep_s)
 
 
 def main():
@@ -1768,6 +2062,12 @@ def main():
                 log(f"Startup orphan reconciliation: killed {killed} sessions")
         except Exception as e:
             log(f"Startup orphan reconciliation failed (non-fatal): {e}")
+    # P0.5b: register honker cron tasks once at startup (idempotent; no-op under
+    # polling). Non-fatal — the polling executor runs regardless.
+    try:
+        _honker_startup()
+    except Exception as e:
+        log(f"Coordination startup failed (non-fatal): {e}")
     loop(interval=args.interval, mock=args.mock, max_ticks=args.max_ticks,
          simulated_days_per_tick=args.simulated_days_per_tick)
 
