@@ -7,10 +7,18 @@ Scenario:
 3. Submit a vague-hypothesis signal -> should be auto-rejected
 4. Submit a well-specified signal -> should advance to under_review
 5. Verify ledger state
+
+SAFE BY DEFAULT. Running `python smoke_test.py` bare creates and uses a
+throwaway temp-dir ledger; it never touches the production firm/ledger.db.
+Set KUBERA_SMOKE_LEDGER=/path/to/ledger.db to run against a specific path.
+There is NO env-var path that lets this script wipe the production ledger —
+see tests/test_smoke_test_safety.py and the 2026-06-05 incident.
 """
 import os
 import sqlite3
 import sys
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Make the orchestrator package importable
@@ -22,8 +30,47 @@ from orchestrator import (
     submit_signal,
     pending_qsd_review,
 )
-from orchestrator.ledger import init_ledger, ledger, LEDGER_PATH
+# NOTE: import the MODULE, not the LEDGER_PATH value. A
+# `from orchestrator.ledger import LEDGER_PATH` would bind the prod path at
+# import time, so a caller that monkeypatches orchestrator.ledger.LEDGER_PATH
+# (e.g. a test, or an agent trying to redirect to a temp ledger) would NOT
+# move this script's copy. That def-time binding is exactly what wiped prod on
+# 2026-06-05. We resolve the prod path at call time via _prod_ledger_path().
+import orchestrator.ledger  # ensure the submodule is registered in sys.modules
+from orchestrator.ledger import init_ledger, ledger
 import shutil
+
+# `from .ledger import ledger` in orchestrator/__init__.py shadows the
+# `ledger` submodule attribute on the package, so `orchestrator.ledger`
+# resolves to the function. Reach the real module object via sys.modules so
+# monkeypatching orchestrator.ledger.LEDGER_PATH (which patches THIS object)
+# is observed here at call time.
+_ledger_mod = sys.modules["orchestrator.ledger"]
+
+
+def _prod_ledger_path() -> Path:
+    """The production ledger default, resolved at CALL TIME from the module
+    attribute so a monkeypatched orchestrator.ledger.LEDGER_PATH is honored."""
+    return _ledger_mod.LEDGER_PATH
+
+
+def _resolve_smoke_ledger() -> Path:
+    """Pick the ledger this smoke run operates on.
+
+    - KUBERA_SMOKE_LEDGER set -> that path (may be populated; guarded later).
+    - unset (the common/bare case) -> a fresh throwaway temp-dir ledger, so
+      `python smoke_test.py` is SAFE and useful by default.
+    """
+    env = os.environ.get("KUBERA_SMOKE_LEDGER")
+    if env:
+        return Path(env)
+    tmp = Path(tempfile.mkdtemp(prefix="kubera_smoke_"))
+    return tmp / "ledger.db"
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """realpath equality (follows symlinks), tolerant of non-existent paths."""
+    return os.path.realpath(str(a)) == os.path.realpath(str(b))
 
 
 def _ledger_looks_real(path: Path) -> bool:
@@ -53,35 +100,82 @@ def _ledger_looks_real(path: Path) -> bool:
         con.close()
 
 
-def _reset_for_test():
-    """Destructive: wipe ledger and artifact dirs. Only call from __main__.
+def _backup_ledger(path: Path) -> Path:
+    """Write a timestamped backup next to `path` via the sqlite3 backup API.
+    Returns the backup path. Used before wiping a populated (non-prod) ledger."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    dst = path.parent / f".pre_smoke_{ts}.bak"
+    src_con = sqlite3.connect(str(path))
+    dst_con = sqlite3.connect(str(dst))
+    try:
+        src_con.backup(dst_con)
+    finally:
+        dst_con.close()
+        src_con.close()
+    return dst
 
-    Refuses to run against a populated production-like ledger unless the
-    operator opts in via KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST=1. (See
-    tests/test_smoke_test_safety.py — incident on 2026-04-24.)
+
+def _reset_for_test(ledger_path: Path):
+    """Destructive: wipe `ledger_path` and its sibling artifact dirs.
+
+    HARD RULE: never destroys the production ledger. If `ledger_path` resolves
+    (realpath, following symlinks) to the production LEDGER_PATH default, this
+    REFUSES and exits nonzero — regardless of KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST.
+    There is no override path to prod (see 2026-06-05 incident).
+
+    For a populated NON-prod ledger, the operator must confirm via
+    KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST=1, and a timestamped backup is written
+    first. An empty/missing ledger is always safe to (re)create.
     """
-    if _ledger_looks_real(LEDGER_PATH) and not os.environ.get(
-        "KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST"
-    ):
+    ledger_path = Path(ledger_path)
+    prod = _prod_ledger_path()
+
+    # 1. Absolute refusal: never the production ledger, no override.
+    if _same_file(ledger_path, prod):
         raise SystemExit(
-            f"refusing to wipe populated ledger at {LEDGER_PATH} — set "
-            "KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST=1 to override (destructive). "
-            "Prefer running smoke_test against a throwaway ledger path."
+            f"refusing to run smoke_test against the production ledger "
+            f"({prod}). smoke_test must NEVER destroy firm/ledger.db. "
+            "Unset KUBERA_SMOKE_LEDGER (bare run uses a safe temp ledger) or "
+            "point it at a throwaway path. There is no override for prod."
         )
-    if LEDGER_PATH.exists():
-        LEDGER_PATH.unlink()
+
+    # 2. Populated non-prod ledger: require explicit confirmation + back up.
+    if _ledger_looks_real(ledger_path):
+        if not os.environ.get("KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST"):
+            raise SystemExit(
+                f"refusing to wipe populated ledger at {ledger_path} — set "
+                "KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST=1 to confirm (operator "
+                "only; never against firm/ledger.db, which is refused outright)."
+            )
+        backup = _backup_ledger(ledger_path)
+        print(f"backed up populated ledger to {backup} before wipe")
+
+    if ledger_path.exists():
+        ledger_path.unlink()
     # Scope the artifact-dir wipe to the ledger's own firm dir, not a
-    # hardcoded ROOT/firm — otherwise tests that monkeypatch LEDGER_PATH
-    # to a tmp dir still nuke the production firm/signals tree.
-    firm_dir = LEDGER_PATH.parent
+    # hardcoded ROOT/firm — otherwise running against a tmp ledger still nukes
+    # the production firm/signals tree.
+    firm_dir = ledger_path.parent
     for sub in ["signals", "archive"]:
         d = firm_dir / sub
         if d.exists():
             shutil.rmtree(d)
             d.mkdir(parents=True)
 
-def main():
-    init_ledger()
+def main(ledger_path: Path):
+    ledger_path = Path(ledger_path)
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Repoint the whole orchestrator at this ledger for the duration of the
+    # run. register_agent/submit_signal/pending_qsd_review resolve the ledger
+    # via the module attribute at call time, and orchestrator.FIRM_ROOT is the
+    # artifact dir; pointing both at the temp ledger's parent keeps the run
+    # fully isolated from the production firm/ tree.
+    import orchestrator as _orch
+    _ledger_mod.LEDGER_PATH = ledger_path
+    _orch.FIRM_ROOT = ledger_path.parent / "firm"
+
+    init_ledger(path=ledger_path)
     register_agent("researcher_alice", role="researcher", daily_signal_quota=10)
 
     # ---- Case 1: deliberately vague hypothesis. Should be rejected mechanically.
@@ -234,5 +328,9 @@ def main():
 
 
 if __name__ == "__main__":
-    _reset_for_test()
-    main()
+    # Resolve the target ledger BEFORE any repointing so the guard in
+    # _reset_for_test compares against the true production default.
+    _smoke_ledger = _resolve_smoke_ledger()
+    print(f"smoke_test ledger: {_smoke_ledger}")
+    _reset_for_test(_smoke_ledger)
+    main(_smoke_ledger)

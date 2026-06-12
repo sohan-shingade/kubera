@@ -69,6 +69,22 @@ touch firm/HALT     # scheduler skips ticks
 rm firm/HALT        # resume
 ```
 
+## Core Rules (Karpathy's 4)
+
+### 1. Think Before Coding
+State assumptions explicitly. If uncertain, ask. If multiple interpretations exist, present them — don't pick silently. If a simpler approach exists, say so. Push back when warranted.
+
+### 2. Simplicity First
+Minimum code that solves the problem. No features beyond what was asked. No abstractions for single-use code. No speculative "flexibility" or "configurability." If 200 lines could be 50, rewrite.
+
+### 3. Surgical Changes
+Touch only what you must. Don't "improve" adjacent code, comments, or formatting. Match existing style. Remove only imports/variables/functions that YOUR changes made unused. Pre-existing dead code: mention it, don't delete it.
+
+### 4. Goal-Driven Execution
+Transform tasks into verifiable goals. "Fix the bug" → "Write a test that reproduces it, then make it pass." For multi-step tasks, state a plan with verification at each step. Loop until verified.
+
+**Tradeoff:** These rules bias toward caution over speed. For trivial tasks, use judgment.
+
 ## The bug loop (mandatory discipline for any bug fix)
 
 **Every bug fix in this repo follows this loop. No exceptions.** Violating the letter violates the spirit.
@@ -93,3 +109,7 @@ rm firm/HALT        # resume
 **The "revert and verify" trick.** If you're fixing a bug that already has code in place (e.g. you're tightening an existing value), the discipline is: write the test, temporarily revert the fix (`sed` is fine), run the test, confirm it fails, re-apply, confirm it passes. See `git log` for examples; the last three §9 fixes in `RUNBOOK.md` were verified this way.
 
 **When NOT to use the loop:** throwaway prototypes, generated code, config files. If unsure, use the loop.
+
+### smoke_test.py is safe-by-default
+
+`python smoke_test.py` now runs against a throwaway temp ledger and NEVER touches `firm/ledger.db` (it refuses outright if `KUBERA_SMOKE_LEDGER` resolves to prod, with no override). `KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST` is operator-only confirmation for wiping some *other* populated ledger — it must NEVER be set by an automated agent, and never targets `firm/ledger.db`. See `tests/test_smoke_test_safety.py` and the 2026-06-05 incident (def-time binding of `LEDGER_PATH` routed a wipe to prod).

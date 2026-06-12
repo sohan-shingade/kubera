@@ -22,8 +22,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from orchestrator.ledger import init_ledger, ledger, LEDGER_PATH
+import orchestrator.ledger  # register submodule in sys.modules
+from orchestrator.ledger import init_ledger, ledger
 from orchestrator import register_agent, submit_signal
+
+# Resolve LEDGER_PATH at CALL TIME via the module attribute, not a def-time
+# `from ... import LEDGER_PATH` value binding. The from-import would capture the
+# prod path at import time, so a caller monkeypatching
+# orchestrator.ledger.LEDGER_PATH (a test, or an agent redirecting to a temp
+# ledger) would NOT move this script's copy — the same def-time-binding bug
+# that wiped prod via smoke_test.py on 2026-06-05.
+_ledger_mod = sys.modules["orchestrator.ledger"]
 
 
 SIGNAL = {
@@ -57,8 +66,9 @@ SIGNAL = {
 
 
 def _reset() -> None:
-    if LEDGER_PATH.exists():
-        LEDGER_PATH.unlink()
+    ledger_path = _ledger_mod.LEDGER_PATH
+    if ledger_path.exists():
+        ledger_path.unlink()
     for sub in ["signals", "strategies", "archive"]:
         d = ROOT / "firm" / sub
         if d.exists():
