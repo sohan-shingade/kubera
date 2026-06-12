@@ -120,6 +120,19 @@ _RISK_DEFAULTS = [
         "recovery": "funding turns positive or operator manual resume",
         "enabled": 1,
     },
+    # §2 Layer 2 table: "Rolling Sharpe ... 30d/60d/90d windows ...
+    # Auto-pause if < 0"
+    # Recovery per §3 strategy states ('paused'): "entered on auto-pause
+    # triggers (rolling Sharpe < 0, ...); exit requires human signoff"
+    {
+        "limit_id": "rolling_sharpe_pause",
+        "scope": "strategy",
+        "metric": "rolling_sharpe_30_60_90d",
+        "threshold": 0.0,
+        "action": "pause",
+        "recovery": "human signoff to re-enable",
+        "enabled": 1,
+    },
     # §2 Layer 2 table: "Liquidation distance ... Reduce 50% if < 3x 24h ATR"
     # Also §2 Margin Model: "distance-to-liquidation > 3 × 24h ATR"
     # Also §2 Crypto-Perp: "Liquidation proximity < 3x 24h ATR → Reduce 50%"

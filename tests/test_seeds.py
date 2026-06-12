@@ -96,7 +96,8 @@ def test_fresh_db_has_risk_limits_table(fresh_db):
 
 
 def test_migration_8_fresh_db_records_version(fresh_db):
-    """schema_version must include version 8 after init_ledger."""
+    """schema_version must include version 8 after init_ledger (later
+    migrations, e.g. Phase 1's 9, may follow — the list stays contiguous)."""
     con = sqlite3.connect(fresh_db)
     try:
         versions = [r[0] for r in con.execute(
@@ -105,7 +106,9 @@ def test_migration_8_fresh_db_records_version(fresh_db):
     finally:
         con.close()
     assert 8 in versions, f"schema_version missing 8; has {versions}"
-    assert versions == list(range(1, 9)), f"expected 1-8, got {versions}"
+    assert versions == list(range(1, max(versions) + 1)), (
+        f"expected contiguous 1..{max(versions)}, got {versions}"
+    )
 
 
 def test_migration_8_upgrade_from_v7(tmp_path, migrations_mod, ledger_mod):
@@ -550,6 +553,34 @@ def test_risk_limit_usdc_depeg_alert(fresh_db):
     assert row[2] == "alert", f"action: expected 'alert', got {row[2]!r}"
 
 
+def test_risk_limit_rolling_sharpe_pause(fresh_db):
+    """Rolling Sharpe auto-pause threshold seeded — never a code constant.
+
+    Design spec citations:
+    - §2 Layer 2 table: 'Rolling Sharpe | 30d/60d/90d windows |
+      Auto-pause if < 0' → threshold 0.0, action pause
+    - §3 strategy states ('paused'): 'entered on auto-pause triggers
+      (rolling Sharpe < 0, ...); exit requires human signoff'
+    """
+    con = sqlite3.connect(fresh_db)
+    try:
+        row = con.execute(
+            "SELECT scope, threshold, action, recovery, enabled FROM risk_limits "
+            "WHERE limit_id='rolling_sharpe_pause'"
+        ).fetchone()
+    finally:
+        con.close()
+
+    assert row is not None, "rolling_sharpe_pause row missing from risk_limits"
+    assert row[0] == "strategy", f"scope: expected 'strategy', got {row[0]!r}"
+    assert row[1] == 0.0, f"threshold: expected 0.0 (Sharpe), got {row[1]}"
+    assert row[2] == "pause", f"action: expected 'pause', got {row[2]!r}"
+    assert "human" in row[3].lower(), (
+        f"recovery should require human signoff, got {row[3]!r}"
+    )
+    assert row[4] == 1, f"enabled: expected 1, got {row[4]}"
+
+
 def test_risk_limit_liquidation_proximity(fresh_db):
     """Distance to liquidation < 3x 24h ATR triggers reduce 50%.
 
@@ -611,11 +642,14 @@ def test_risk_limit_max_notional_usd(fresh_db):
 
 
 # ---------------------------------------------------------------------------
-# Migration count — bumped from 7 to 8
+# Migration count — at least 8 (P0.8), contiguous (later epics append)
 # ---------------------------------------------------------------------------
 
 def test_migration_count_is_8(migrations_mod):
-    """MIGRATIONS list must now contain exactly 8 entries (1-8)."""
+    """MIGRATIONS must contain versions 1..8 (P0.8) and stay contiguous;
+    later epics (e.g. Phase 1 migration 9) append, never renumber."""
     versions = [m[0] for m in migrations_mod.MIGRATIONS]
-    assert len(versions) == 8, f"expected 8 migrations, got {len(versions)}: {versions}"
-    assert versions == list(range(1, 9)), f"expected [1..8], got {versions}"
+    assert len(versions) >= 8, f"expected >= 8 migrations, got {len(versions)}: {versions}"
+    assert versions == list(range(1, len(versions) + 1)), (
+        f"expected contiguous [1..{len(versions)}], got {versions}"
+    )
