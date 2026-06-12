@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 Ledger: audit trail of the firm.
 
@@ -13,6 +14,29 @@ from pathlib import Path
 from contextlib import contextmanager
 
 LEDGER_PATH = Path(__file__).parent.parent / "firm" / "ledger.db"
+
+
+def _connect(path: Path | str) -> sqlite3.Connection:
+    """Open a ledger connection with the standard pragmas (P0.3).
+
+    Every connection in the system goes through here so the invariants hold
+    uniformly:
+      - journal_mode=WAL: concurrent readers don't block on a writer (the
+        scheduler writes while the dashboard reads). WAL is a DB-file property
+        that persists across reconnects; the PRAGMA is a no-op once set but is
+        issued every time so a fresh file gets it.
+      - busy_timeout=5000: per-connection; absorbs brief lock contention
+        (e.g. WAL checkpoint) instead of raising 'database is locked'.
+      - foreign_keys=ON: per-connection; SQLite defaults it OFF.
+      - row_factory=sqlite3.Row: name-based column access for callers.
+    """
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.row_factory = sqlite3.Row
+    return conn
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
@@ -150,7 +174,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     exit_code INTEGER,
     tokens_used INTEGER DEFAULT 0,
     artifacts_produced TEXT,
-    notes TEXT
+    notes TEXT,
+    -- Agent SDK bookkeeping (P0.6 / migration 6). cost_usd = ResultMessage
+    -- total_cost_usd; session_sdk_id = SDK session_id; model = alias used.
+    cost_usd REAL,
+    session_sdk_id TEXT,
+    model TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_role ON sessions(role);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
@@ -206,6 +235,59 @@ CREATE INDEX IF NOT EXISTS idx_strategy_equity_history_strategy ON strategy_equi
 CREATE TABLE IF NOT EXISTS paper_pnl_aggregate (
     t TEXT,
     pnl REAL
+);
+
+-- Trace/span hierarchy (P0.7, migration 7; KUBERA_V2_DESIGN.md §8). One trace
+-- per research cycle, one span per agent session, child spans per tool call.
+-- cost_usd/tokens are per-call ground truth the spend breaker (§7) keys off.
+CREATE TABLE IF NOT EXISTS spans (
+    span_id        TEXT PRIMARY KEY,
+    trace_id       TEXT NOT NULL,
+    parent_span_id TEXT,
+    operation      TEXT NOT NULL,
+    started_at     TEXT NOT NULL,
+    ended_at       TEXT,
+    status         TEXT,
+    cost_usd       REAL,
+    tokens_in      INTEGER,
+    tokens_out     INTEGER,
+    session_id     INTEGER,
+    metadata_json  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans(trace_id);
+
+-- Fee schedule (P0.8, migration 8; KUBERA_V2_DESIGN.md §4 fill model).
+-- Versioned fee rows per venue/tier pair so fee changes are data, not code.
+-- PK: (venue, tier, effective_from). Seeded by orchestrator/seeds.py.
+CREATE TABLE IF NOT EXISTS fee_schedule (
+    venue           TEXT NOT NULL,
+    tier            TEXT NOT NULL,
+    taker_bps       REAL NOT NULL,
+    maker_bps       REAL NOT NULL,
+    effective_from  TEXT NOT NULL,
+    PRIMARY KEY (venue, tier, effective_from)
+);
+
+-- Risk limits (P0.8, migration 8; KUBERA_V2_DESIGN.md §2 Risk Schema).
+-- Every L1/L2/L3 threshold from §2 as an operator-editable row.
+-- Seeded by orchestrator/seeds.py with conservative defaults.
+CREATE TABLE IF NOT EXISTS risk_limits (
+    limit_id   TEXT PRIMARY KEY,
+    scope      TEXT,
+    metric     TEXT,
+    threshold  REAL,
+    action     TEXT,
+    recovery   TEXT,
+    enabled    BOOLEAN DEFAULT 1
+);
+
+-- Numbered migration ledger (P0.4). One row per applied migration; the
+-- runner in orchestrator/migrations.py records (version, applied_at,
+-- description). Created canonically so a fresh DB has it before the runner.
+CREATE TABLE IF NOT EXISTS schema_version (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL,
+    description TEXT
 );
 """
 
@@ -381,10 +463,17 @@ def apply_phase_a1_migration(path: Path) -> None:
         conn.close()
 
 
-def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
+def init_ledger(path: Path | None = None, seed_rules: bool = True) -> None:
+    # Resolve LEDGER_PATH at CALL TIME (not def time) so that a monkeypatched
+    # `orchestrator.ledger.LEDGER_PATH` actually redirects init. The old
+    # `path: Path = LEDGER_PATH` default bound the prod path at def time, so a
+    # caller that reassigned LEDGER_PATH and called init_ledger() with no arg
+    # silently wrote to the real production ledger. Mirrors ledger().
+    if path is None:
+        import sys as _sys
+        path = _sys.modules[__name__].LEDGER_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
-    conn.execute("PRAGMA foreign_keys = ON")
+    conn = _connect(path)
     conn.executescript(SCHEMA)
     if seed_rules:
         for rule in DEFAULT_PROMOTION_RULES:
@@ -395,16 +484,23 @@ def init_ledger(path: Path = LEDGER_PATH, seed_rules: bool = True) -> None:
                 tuple(rule.values()),
             )
     conn.commit()
-    conn.close()
 
-    # Idempotent post-schema migrations. Order matters within each migration;
-    # between migrations, order is independent.
-    from .flint_bridge import apply_flint_migrations
-    apply_flint_migrations(path)
-    apply_phase_a1_migration(path)
-    apply_strategy_name_migration(path)
-    apply_session_agent_id_migration(path)
-    apply_killed_sessions_migration(path)
+    # Numbered migration runner (P0.4). Applies versions > current max, each in
+    # its own transaction, recording a schema_version row per migration. Each
+    # migration body is idempotent, so a pre-existing production DB (columns
+    # already present, schema_version empty) is baselined cleanly with no
+    # destructive ALTERs.
+    from . import migrations as _migrations
+    _migrations.run_migrations(conn)
+
+    # Seed fee_schedule + risk_limits defaults (P0.8). INSERT OR IGNORE, so
+    # operator edits survive re-init. Must run after migrations so the tables
+    # exist.
+    from . import seeds as _seeds
+    _seeds.seed_defaults(conn)
+    conn.commit()
+
+    conn.close()
 
 
 @contextmanager
@@ -416,9 +512,7 @@ def ledger(path: Path | None = None):
     if path is None:
         import sys as _sys
         path = _sys.modules[__name__].LEDGER_PATH
-    conn = sqlite3.connect(path)
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.row_factory = sqlite3.Row
+    conn = _connect(path)
     try:
         yield conn
         conn.commit()
