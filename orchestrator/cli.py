@@ -160,6 +160,174 @@ def cmd_strategy_show(args):
     with open(row["artifact_path"]) as f: print(f.read())
 
 
+# ---- operator: strategy lifecycle overrides ----
+
+def _log_operator_event(conn, type_: str, target: str, payload: dict) -> None:
+    """Write an events_log row with actor='operator'."""
+    import json as _json
+    conn.execute(
+        "INSERT INTO events_log (at, actor, type, target, payload) VALUES (?, ?, ?, ?, ?)",
+        (_now(), "operator", type_, target, _json.dumps(payload)),
+    )
+
+
+def cmd_strategy_pause(args):
+    with ledger() as conn:
+        row = conn.execute(
+            "SELECT stage FROM strategies WHERE strategy_id = ?", (args.strategy_id,)
+        ).fetchone()
+        if not row:
+            _err(f"Strategy {args.strategy_id} not found")
+        conn.execute(
+            "UPDATE strategies SET stage = 'paused' WHERE strategy_id = ?",
+            (args.strategy_id,),
+        )
+        _log_operator_event(conn, "strategy_paused", args.strategy_id,
+                            {"from_stage": row["stage"]})
+    _ok(f"Strategy {args.strategy_id} paused (was {row['stage']})")
+
+
+def cmd_strategy_reduce(args):
+    with ledger() as conn:
+        row = conn.execute(
+            "SELECT stage FROM strategies WHERE strategy_id = ?", (args.strategy_id,)
+        ).fetchone()
+        if not row:
+            _err(f"Strategy {args.strategy_id} not found")
+        _log_operator_event(conn, "strategy_reduce_50", args.strategy_id,
+                            {"from_stage": row["stage"], "action": "reduce_50"})
+    _ok(f"Strategy {args.strategy_id}: reduce_50 action logged (stage unchanged, execution deferred to risk engine)")
+
+
+def cmd_strategy_retire(args):
+    with ledger() as conn:
+        row = conn.execute(
+            "SELECT stage FROM strategies WHERE strategy_id = ?", (args.strategy_id,)
+        ).fetchone()
+        if not row:
+            _err(f"Strategy {args.strategy_id} not found")
+        conn.execute(
+            "UPDATE strategies SET stage = 'killed' WHERE strategy_id = ?",
+            (args.strategy_id,),
+        )
+        _log_operator_event(conn, "strategy_retired", args.strategy_id,
+                            {"from_stage": row["stage"]})
+    _ok(f"Strategy {args.strategy_id} retired/killed (was {row['stage']})")
+
+
+# ---- operator: allocation adjust ----
+
+def cmd_allocation_adjust(args):
+    new_pct = args.pct
+    if new_pct < 0 or new_pct > 100:
+        _err(f"pct must be in [0, 100], got {new_pct}")
+
+    with ledger() as conn:
+        existing = conn.execute(
+            "SELECT target_pct FROM capital_allocation WHERE strategy_id = ?",
+            (args.strategy_id,),
+        ).fetchone()
+        if not existing:
+            _err(f"No capital_allocation row for strategy {args.strategy_id}")
+
+        old_pct = float(existing["target_pct"])
+
+        # Σ invariant: sum of all live target_pcts, minus old for this strategy,
+        # plus new must not exceed 100%.
+        others_sum = conn.execute(
+            "SELECT COALESCE(SUM(target_pct), 0.0) FROM capital_allocation "
+            "WHERE strategy_id != ?",
+            (args.strategy_id,),
+        ).fetchone()[0]
+        if others_sum + new_pct > 100.0 + 1e-9:
+            _err(
+                f"Σ target_pct would be {others_sum + new_pct:.2f}% > 100% — rejected",
+                code=1,
+            )
+
+        conn.execute(
+            "UPDATE capital_allocation SET target_pct = ?, updated_at = ? "
+            "WHERE strategy_id = ?",
+            (new_pct, _now(), args.strategy_id),
+        )
+        _log_operator_event(conn, "allocation_adjusted", args.strategy_id,
+                            {"old_pct": old_pct, "new_pct": new_pct})
+    _ok(f"Allocation for {args.strategy_id}: {old_pct:.2f}% → {new_pct:.2f}%")
+
+
+# ---- operator: gauntlet threshold override ----
+# Friendly-name -> canonical limit_id mapping (single source: gates.py canonical ids).
+# Gates.py reads these exact limit_ids from risk_limits; writing any other id is a no-op.
+# correlation_gate and strategy_max_drawdown are seeded by orchestrator.seeds (not
+# gauntlet-owned), but operator-tunable via the same mechanism.
+_GAUNTLET_FRIENDLY_TO_CANONICAL = {
+    "oos_sharpe":     "gauntlet_oos_sharpe_min",
+    "mc_p":           "gauntlet_mc_p_max",
+    "cost_multiplier":"gauntlet_cost_multiplier",
+    "dsr_p":          "gauntlet_dsr_p_max",
+    "profit_factor":  "gauntlet_pf_min",
+    "regime":         "gauntlet_regime_min_frac",
+    "stationarity_p": "gauntlet_stationarity_p_max",
+    "complexity":     "gauntlet_complexity_max_nodes",
+    "correlation":    "correlation_gate",
+    "max_drawdown":   "strategy_max_drawdown",
+}
+
+
+def cmd_gauntlet_threshold(args):
+    try:
+        value = float(args.value)
+    except ValueError:
+        _err(f"value must be numeric, got {args.value!r}")
+
+    if args.test not in _GAUNTLET_FRIENDLY_TO_CANONICAL:
+        valid = ", ".join(sorted(_GAUNTLET_FRIENDLY_TO_CANONICAL))
+        _err(
+            f"Unknown test name {args.test!r}. "
+            f"Valid names: {valid}",
+            code=2,
+        )
+
+    limit_id = _GAUNTLET_FRIENDLY_TO_CANONICAL[args.test]
+    with ledger() as conn:
+        conn.execute(
+            """
+            INSERT INTO risk_limits (limit_id, scope, metric, threshold, action, recovery, enabled)
+            VALUES (?, 'gauntlet', ?, ?, 'operator_override', 'operator_revert', 1)
+            ON CONFLICT(limit_id) DO UPDATE SET
+                threshold = excluded.threshold,
+                scope = 'gauntlet',
+                enabled = 1
+            """,
+            (limit_id, args.test, value),
+        )
+        _log_operator_event(conn, "gauntlet_threshold_override", limit_id,
+                            {"test": args.test, "value": value})
+    _ok(f"Gauntlet threshold {args.test} = {value} (risk_limits.{limit_id})")
+
+
+# ---- operator: halt / resume ----
+
+def cmd_halt(args):
+    halt_file = FIRM_ROOT / "HALT"
+    halt_file.parent.mkdir(parents=True, exist_ok=True)
+    halt_file.touch()
+    with ledger() as conn:
+        _log_operator_event(conn, "operator_halt", "system",
+                            {"halt_file": str(halt_file)})
+    _ok(f"HALT file created at {halt_file}")
+
+
+def cmd_resume(args):
+    halt_file = FIRM_ROOT / "HALT"
+    if halt_file.exists():
+        halt_file.unlink()
+    with ledger() as conn:
+        _log_operator_event(conn, "operator_resume", "system",
+                            {"halt_file": str(halt_file)})
+    _ok(f"HALT file removed ({halt_file}) — scheduler will resume on next tick")
+
+
 # ---- human signoff (the one gate agents cannot pass) ----
 def cmd_human_approve_live(args):
     """Promote live_pending_signoff -> live_real. Human-only."""
@@ -254,6 +422,33 @@ def build_parser():
     psts = pst.add_subparsers(dest="subcmd", required=True)
     pstl = psts.add_parser("list"); pstl.add_argument("--stage"); pstl.set_defaults(func=cmd_strategy_list)
     pstsh = psts.add_parser("show"); pstsh.add_argument("strategy_id"); pstsh.set_defaults(func=cmd_strategy_show)
+    # operator overrides
+    pstpause = psts.add_parser("pause"); pstpause.add_argument("strategy_id")
+    pstpause.set_defaults(func=cmd_strategy_pause)
+    pstreduce = psts.add_parser("reduce"); pstreduce.add_argument("strategy_id")
+    pstreduce.set_defaults(func=cmd_strategy_reduce)
+    pstretire = psts.add_parser("retire"); pstretire.add_argument("strategy_id")
+    pstretire.set_defaults(func=cmd_strategy_retire)
+
+    # allocation adjust
+    palloc = sub.add_parser("allocation")
+    pallocs = palloc.add_subparsers(dest="subcmd", required=True)
+    padj = pallocs.add_parser("adjust")
+    padj.add_argument("strategy_id")
+    padj.add_argument("pct", type=float)
+    padj.set_defaults(func=cmd_allocation_adjust)
+
+    # gauntlet threshold
+    pgaunt = sub.add_parser("gauntlet")
+    pgaunts = pgaunt.add_subparsers(dest="subcmd", required=True)
+    pthr = pgaunts.add_parser("threshold")
+    pthr.add_argument("test")
+    pthr.add_argument("value")
+    pthr.set_defaults(func=cmd_gauntlet_threshold)
+
+    # halt / resume
+    sub.add_parser("halt").set_defaults(func=cmd_halt)
+    sub.add_parser("resume").set_defaults(func=cmd_resume)
 
     phal = sub.add_parser("human-approve-live")
     phal.add_argument("strategy_id"); phal.add_argument("--name", required=True)
