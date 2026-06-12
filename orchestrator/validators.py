@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 Mechanical validators: structural checks that run BEFORE any LLM reasoning.
 
