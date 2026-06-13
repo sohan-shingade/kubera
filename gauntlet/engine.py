@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -78,6 +78,12 @@ class BacktestResult:
     annualized_cost_drag: float
     max_drawdown: float
     sharpe: float
+    # Per-bar signed funding PnL (fraction of NAV), indexed by held-hour bar.
+    # sum == total_funding. Surfaced so downstream consumers (e.g. the paper
+    # L2 funding-bleed monitor) can read the REAL funding cash flows separately
+    # from total equity deltas (price PnL + funding - costs). Defaulted so
+    # existing keyword constructions stay valid.
+    funding_returns: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
 
 
 def run_backtest(
@@ -197,6 +203,7 @@ def run_backtest(
         annualized_cost_drag=float(cost.mean()) * HOURS_PER_YEAR,
         max_drawdown=max_drawdown,
         sharpe=sharpe,
+        funding_returns=funding_pnl,
     )
 
 

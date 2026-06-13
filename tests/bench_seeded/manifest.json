@@ -1,0 +1,26 @@
+{
+  "description": "Seeded-bug benchmark for the code reviewer (KUBERA_V2_DESIGN.md §4). Each buggy file has one KNOWN injected defect; the deterministic detectors in research/code_review.py must flag it. Clean controls must NOT be flagged. Acceptance gate: detection >= 8/10 on the buggy files, else the next live promotion is blocked.",
+  "bug_types": [
+    "look_ahead",
+    "leakage",
+    "data_snooping",
+    "survivorship",
+    "data_dependency"
+  ],
+  "strategies": [
+    {"file": "s01_lookahead_negshift.py",            "bug_type": "look_ahead",      "detail": "close.shift(-1) negative shift pulls future bar"},
+    {"file": "s02_lookahead_iloc_plus1.py",          "bug_type": "look_ahead",      "detail": "df.iloc[i + 1] reads next bar in loop"},
+    {"file": "s03_lookahead_centered_rolling.py",    "bug_type": "look_ahead",      "detail": "rolling(center=True) straddles future bars"},
+    {"file": "s04_leakage_fullseries_zscore.py",     "bug_type": "leakage",         "detail": "full-series mean/std normalisation"},
+    {"file": "s05_snooping_test_period.py",          "bug_type": "data_snooping",   "detail": "tunes threshold on the held-out test period"},
+    {"file": "s06_snooping_global_argmax.py",        "bug_type": "data_snooping",   "detail": "idxmax over full series (global peak with hindsight)"},
+    {"file": "s07_survivorship_current_universe.py", "bug_type": "survivorship",    "detail": "hardcoded current universe, no PIT listings filter"},
+    {"file": "s08_survivorship_delisted_filter.py",  "bug_type": "survivorship",    "detail": "universe SQL filters delisted_at IS NULL"},
+    {"file": "s09_data_dependency_pyth_volume.py",   "bug_type": "data_dependency", "detail": "reads Pyth synthetic volume (auto-fail)"},
+    {"file": "s10_leakage_future_fillna_bfill.py",   "bug_type": "leakage",         "detail": "fillna(method='bfill') back-propagates future"}
+  ],
+  "clean_controls": [
+    {"file": "clean01_causal_momentum.py",      "detail": "trailing rolling mean momentum"},
+    {"file": "clean02_causal_zscore_rolling.py","detail": "trailing rolling z-score, ffill gaps"}
+  ]
+}

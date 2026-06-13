@@ -248,6 +248,7 @@ def run_claude_headless_sdk(
     cwd: Path = ROOT,
     mcp_servers: Optional[dict] = None,
     max_budget_usd: float = 5.0,
+    system_prompt: Optional[str] = None,
 ) -> tuple[int, str, "object"]:
     """SDK-backed replacement for run_claude_headless (P0.6, agent_backend='sdk').
 
@@ -273,6 +274,7 @@ def run_claude_headless_sdk(
         mcp_servers=mcp_servers,
         max_turns=max_turns,
         max_budget_usd=max_budget_usd,
+        system_prompt=system_prompt,
         cwd=cwd,
     )
     # Shape stdout like claude -p JSON so existing parsers see cost/turns. We
@@ -1504,6 +1506,205 @@ def reconcile_orphan_paper_sessions(flint_api_base: str = "http://127.0.0.1:8000
     return killed
 
 
+# ---------- Phase-2 research loop pipeline (E12) ----------
+#
+# Wires KUBERA_V2_DESIGN.md §3/§3b/§4: each research tick selects a mode, dispatches
+# a researcher session, then routes a survivor:
+#
+#   researcher -> (in-tool pre-flight) -> gauntlet -> code_review -> paper
+#                                  near-miss -> variation queue ; outcomes -> Learn
+#
+# Mock-mode testable end-to-end with ZERO live claude calls: the mock dispatcher
+# synthesizes a strategy locally (run_agent_session is never reached) and the
+# code-review LLM leg is skipped (run_llm=False). The gauntlet numeric engine and
+# paper fill source are injectable seams so the routing is testable without
+# re-deriving the (separately tested) stats/cost math.
+#
+# Default capital for a fresh paper sim run (research_allocation has no notion of
+# per-strategy capital yet; the §4 allocator owns that post-signoff).
+_RESEARCH_PAPER_CAPITAL_USD = 2000.0
+
+
+def _log_pipeline_event(conn, strategy_id: str, payload: dict) -> None:
+    conn.execute(
+        "INSERT INTO events_log (at, actor, type, target, payload) "
+        "VALUES (?, 'research_pipeline', 'research_pipeline', ?, ?)",
+        (_now(), strategy_id, json.dumps(payload)),
+    )
+
+
+def _mock_research_dispatch(conn, mode: str, rng) -> dict:
+    """MOCK researcher dispatch: synthesize one trivially-valid strategy with NO
+    claude call. The real path (mock=False) goes through run_agent_session +
+    the submit_strategy tool, which runs pre-flight in-tool; mock mode produces a
+    deterministic survivor candidate so the loop is exercisable end-to-end."""
+    sid = f"STRAT_{mode[:3].upper()}_{rng.randint(1000, 9999)}"
+    return {
+        "strategy_id": sid,
+        "mode": mode,
+        "hypothesis": f"{mode} synthetic mean-reversion candidate",
+        "strategy_family": "mean_reversion",
+        "theme": "mean_reversion",
+        "market": "BTC",
+        "coins": ["BTC"],
+        "execution_style": "maker",
+        "data_tables": ["candles"],
+        # A bounded, non-constant, mostly-long signal so the pre-flight quick
+        # backtest (positive on the trending fixture) clears the Sharpe floor.
+        # The sandbox entrypoint contract is generate_signal(market_data).
+        "source": (
+            "def generate_signal(market_data):\n"
+            "    closes = market_data['BTC']\n"
+            "    return [0.1 if i % 8 else 0.05 for i in range(len(closes))]\n"
+        ),
+    }
+
+
+def run_research_tick(
+    conn,
+    *,
+    rng=None,
+    mock: bool = True,
+    dispatch_researcher=None,
+    gauntlet_runner=None,
+    fill_source=None,
+    run_preflight: bool = True,
+) -> dict:
+    """One research-loop pass over `conn` (caller-owned; a temp ledger in tests).
+
+    Returns a routing summary. Seams (`dispatch_researcher`, `gauntlet_runner`,
+    `fill_source`) default to real/mock implementations; tests inject stubs to
+    drive a survivor or a near-miss without a live LLM call or re-derived stats.
+    """
+    import random as _random
+    from research import mode_select, preflight as _preflight
+    from research import code_review as _code_review
+    from paper import engine as _paper
+    from learn import lessons as _lessons
+
+    rng = rng or _random.Random()
+    summary: dict = {"mock": mock, "llm_calls": 0, "preflight": None,
+                     "gauntlet": None, "code_review": None,
+                     "paper_ticked": False, "variation_enqueued": False}
+
+    # 1. Mode selection (read-only weighted round-robin; never recomputes).
+    mode = mode_select.select_mode(conn, rng)
+    summary["mode"] = mode
+
+    # 2. Researcher dispatch. Mock => local synthesis (no claude). Real =>
+    #    the injected dispatcher (run_agent_session + submit tool) is required;
+    #    we never reach the SDK on the mock path.
+    if dispatch_researcher is None:
+        if not mock:
+            raise RuntimeError(
+                "run_research_tick(mock=False) requires an explicit "
+                "dispatch_researcher seam (the real claude dispatch path)")
+        dispatch_researcher = _mock_research_dispatch
+    strategy = dispatch_researcher(conn, mode, rng)
+    strategy_id = strategy["strategy_id"]
+    summary["strategy_id"] = strategy_id
+    _log_pipeline_event(conn, strategy_id, {"step": "dispatch", "mode": mode})
+
+    # 3. Pre-flight (the real submit tool runs this in-tool; on the mock path we
+    #    run it here so the survivor is honestly gated). A failure short-circuits.
+    if run_preflight:
+        pf = _preflight.run_preflight(conn, strategy["source"], strategy)
+        summary["preflight"] = pf.get("preflight")
+        if pf.get("preflight") != "passed":
+            _log_pipeline_event(conn, strategy_id,
+                                {"step": "preflight", "result": "failed",
+                                 "check": pf.get("check")})
+            conn.commit()
+            return summary
+    else:
+        summary["preflight"] = "skipped"
+
+    # 4. Gauntlet (injectable seam — returns (GauntletReport, positions DataFrame)).
+    if gauntlet_runner is None:
+        raise RuntimeError(
+            "run_research_tick requires a gauntlet_runner seam returning "
+            "(GauntletReport, positions); the real wiring supplies "
+            "gauntlet.gates.run_gauntlet over a backtest provider")
+    report, positions = gauntlet_runner(conn, strategy)
+    classification = report.classification or (
+        "pass" if report.overall_pass else "fail")
+    summary["gauntlet"] = classification
+    _log_pipeline_event(conn, strategy_id,
+                        {"step": "gauntlet", "classification": classification,
+                         "mandatory_passed": report.mandatory_passed,
+                         "quality_passed": report.quality_passed})
+
+    if not report.overall_pass:
+        # Near-miss -> variation queue; any non-pass -> Learn outcome.
+        _lessons.record_outcome(
+            conn, strategy_id=strategy_id, outcome_stage="gauntlet_rejected",
+            hypothesis=strategy.get("hypothesis"),
+            strategy_family=strategy.get("strategy_family"),
+            failure_reasons=[report.nearest_miss] if report.nearest_miss else None,
+        )
+        if classification == "near_miss":
+            # A near-miss LANDS in the variation queue: one eligible
+            # experience_store near_miss row (mode_select.variation_queue_depth
+            # counts it). Variation *mode* later consumes it via
+            # research.variation.enqueue_variation to emit a child task — that is
+            # NOT done here (it would double-count the parent).
+            enqueued = _ensure_experience_entry(conn, strategy_id)
+            summary["variation_enqueued"] = enqueued
+            _log_pipeline_event(conn, strategy_id,
+                                {"step": "variation_queue", "enqueued": enqueued})
+        conn.commit()
+        return summary
+
+    # 5. Code review (gauntlet survivors only). Mock => run_llm=False (no claude);
+    #    real => the hermetic LLM leg, mocked at the SDK boundary in tests.
+    cr_strategy = dict(strategy)
+    cr_strategy["code"] = strategy["source"]
+    review = _code_review.run_code_review(conn, cr_strategy, run_llm=not mock)
+    summary["code_review"] = review["verdict"]
+    if review.get("llm_consulted"):
+        summary["llm_calls"] += 1
+    _log_pipeline_event(conn, strategy_id,
+                        {"step": "code_review", "verdict": review["verdict"]})
+    if review["verdict"] != "pass":
+        # code_review.run_code_review already wrote a strategy_outcomes row.
+        conn.commit()
+        return summary
+
+    # 6. Paper trading forward-sim for the survivor.
+    fill = fill_source or _paper.SimFillSource()
+    _paper.run_paper_tick(
+        conn,
+        strategy_id=strategy_id,
+        positions=positions,
+        fill_source=fill,
+        execution_style=strategy.get("execution_style", "taker"),
+        initial_capital_usd=_RESEARCH_PAPER_CAPITAL_USD,
+    )
+    summary["paper_ticked"] = True
+    _log_pipeline_event(conn, strategy_id, {"step": "paper", "ticked": True})
+    conn.commit()
+    return summary
+
+
+def _ensure_experience_entry(conn, strategy_id: str) -> bool:
+    """Ensure a near-miss experience_store row exists for `strategy_id` so it
+    lands in the variation queue (mode_select.variation_queue_depth counts it,
+    and a later variation pass can increment its variation_count). Idempotent;
+    returns True iff a new row was inserted."""
+    row = conn.execute(
+        "SELECT 1 FROM experience_store WHERE entry_id = ?", (strategy_id,)
+    ).fetchone()
+    if row is not None:
+        return False
+    conn.execute(
+        "INSERT INTO experience_store "
+        "(entry_id, entry_type, variation_count, created_at) "
+        "VALUES (?, 'near_miss', 0, ?)",
+        (strategy_id, _now()),
+    )
+    return True
+
+
 # ---------- Main loop ----------
 def force_tick() -> dict:
     """Synchronous wrapper around tick(mock=False) so the dashboard's
@@ -1770,37 +1971,14 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                     (n_to_dispatch,),
                 ).fetchall()
             if researcher_rows:
-                # Build prompt template once; substitute agent_id per researcher.
-                # Prompt heavy-lifts: theme rotation (read agenda + ledger
-                # rejections; don't pile on funding variants), direct-code
-                # mandate, prelim reproducibility, fee-aware metrics.
-                prompt_template = (
-                    "Act as {agent_id} following .claude/agents/researcher_flint.md "
-                    "and firm/research_agenda.md. Generate exactly ONE submission.\n\n"
-                    "YOUR OUTPUT IS THREE FILES under firm/signals/<sig_id>/:\n"
-                    "  1. signal.json          — hypothesis + preliminary stats\n"
-                    "  2. strategy.py          — a Flint Strategy class (real code, not pseudocode)\n"
-                    "  3. prelim_backtest.json — what the bridge produces when YOU run it on strategy.py\n\n"
-                    "REQUIRED steps (per researcher_flint.md):\n"
-                    "1. Read firm/research_agenda.md + query recent ledger rejections. Pick a theme "
-                    "   not covered by the last 5 submissions. DIVERSIFY away from funding-carry if "
-                    "   it dominates the recent queue.\n"
-                    "2. Pre-register your variant count and OOS window BEFORE touching data.\n"
-                    "3. Write strategy.py — a real Flint Strategy subclass. Only whitelisted imports "
-                    "   (flint, numpy, math, statistics, collections, dataclasses, typing, enum, abc, "
-                    "   functools, itertools, operator).\n"
-                    "4. Sanity-check by running YOUR strategy.py through "
-                    "   `orchestrator.flint_bridge.run_backtest(...)`. Save the full result dict to "
-                    "   prelim_backtest.json. That IS your preliminary stats — populate signal.json "
-                    "   from these numbers. If bridge reports 0 trades or OOS < 0.3 net-of-fees, "
-                    "   DON'T SUBMIT — go rethink.\n"
-                    "5. Submit via `kub signal submit --signal-json ... --strategy-py ... --prelim-backtest ...`.\n\n"
-                    "THE REPRODUCIBILITY GATE: reviewer will re-run strategy.py via the same bridge. "
-                    "If their result differs from yours by > 0.3 Sharpe, you are auto-rejected "
-                    "(category: prelim_not_reproducible). Do the sanity-check in step 4.\n\n"
-                    "Honest mediocrity > dishonest brilliance. A submission claiming OOS 0.7 that "
-                    "reproduces to 0.7 is better than one claiming 2.0 that reproduces to 0.0."
-                )
+                # E12 integration: replace v1 hardcoded prompt with
+                # build_dynamic_context() (E2) + researcher_v2.md (E1).
+                # mode is selected per the research_allocation weights (E3).
+                from research import context as _research_ctx
+                from research import mode_select as _mode_sel
+                import random as _random
+                _v2_prompt_path = ROOT / "prompts" / "researcher_v2.md"
+                _researcher_system_prompt = _v2_prompt_path.read_text(encoding="utf-8")
 
                 # Phase A throughput (2026-04-22): fan out N researchers in
                 # parallel via _spawn_claude_headless (Popen, not blocking).
@@ -1813,8 +1991,48 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                 # branch just leaves proc=None and is run during collection.
                 _use_sdk = _sc.agent_backend() == "sdk"
                 in_flight = []
+                # research_allocation table uses 'new_hypothesis'; context.py uses 'new'.
+                _MODE_TABLE_TO_CTX = {"new_hypothesis": "new", "variation": "variation",
+                                      "combination": "combination"}
                 for researcher in researcher_rows:
-                    prompt = prompt_template.format(agent_id=researcher["agent_id"])
+                    with ledger() as _r_conn:
+                        _mode_raw = _mode_sel.select_mode(_r_conn, _random.Random())
+                        _mode_ctx = _MODE_TABLE_TO_CTX.get(_mode_raw, _mode_raw)
+                        # variation/combination modes need extra context from the DB.
+                        # Fall back to 'new' if the required data is absent.
+                        _source_strategy_id = None
+                        _factor_ids = None
+                        if _mode_ctx == "variation":
+                            _var_row = _r_conn.execute(
+                                "SELECT entry_id FROM experience_store "
+                                "WHERE entry_type = 'near_miss' "
+                                "AND COALESCE(variation_count, 0) < 5 "
+                                "ORDER BY created_at DESC LIMIT 1"
+                            ).fetchone()
+                            if _var_row:
+                                _source_strategy_id = _var_row[0]
+                            else:
+                                _mode_ctx = "new"
+                        elif _mode_ctx == "combination":
+                            _fac_rows = _r_conn.execute(
+                                "SELECT f.factor_id FROM factor_registry f "
+                                "WHERE (f.status IS NULL OR f.status != 'retired') "
+                                "AND NOT EXISTS ("
+                                "  SELECT 1 FROM factor_correlations c "
+                                "  WHERE (c.factor_a = f.factor_id OR c.factor_b = f.factor_id) "
+                                "  AND c.correlation >= 0.3"
+                                ") "
+                                "LIMIT 2"
+                            ).fetchall()
+                            if len(_fac_rows) >= 2:
+                                _factor_ids = [r[0] for r in _fac_rows]
+                            else:
+                                _mode_ctx = "new"
+                        prompt = _research_ctx.build_dynamic_context(
+                            _r_conn, _mode_ctx,
+                            source_strategy_id=_source_strategy_id,
+                            factor_ids=_factor_ids,
+                        )
                     sid = start_session("researcher", prompt, agent_id=researcher["agent_id"])
                     _g_run = _galea.session_started(_galea_tick or "", "researcher",
                                                     researcher["agent_id"], sid,
@@ -1842,6 +2060,7 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
                             "Bash,Read,Write,Glob,Grep,mcp__kubera_researcher__submit_signal",
                             max_turns=60,
                             mcp_servers={"kubera_researcher": _server},
+                            system_prompt=_researcher_system_prompt,
                         )
                     else:
                         try:

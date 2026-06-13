@@ -27,6 +27,13 @@ _SIGNAL_SCHEMA = json.loads(
     (Path(__file__).resolve().parent.parent / "schemas" / "signal.schema.json").read_text()
 )
 
+# The strategy schema is loaded VERBATIM from schemas/strategy.schema.json —
+# one source of truth, surfaced to the model up front by the submit_strategy
+# tool (KUBERA_V2_DESIGN.md §3b Fix 1 / E5).
+_STRATEGY_SCHEMA = json.loads(
+    (Path(__file__).resolve().parent.parent / "schemas" / "strategy.schema.json").read_text()
+)
+
 _SUBMIT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -84,11 +91,116 @@ async def submit_signal_tool(args: dict[str, Any]) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}]}
 
 
+# The submit_strategy tool surface: the model passes the full strategy dict
+# (validated against strategy.schema.json) PLUS the strategy code and declared
+# metadata that pre-flight needs. Pre-flight runs SYNCHRONOUSLY inside this
+# tool turn (§3b Fix 1) — a failure comes back structured so the researcher
+# fixes and resubmits in-session (bounded to MAX_RESUBMITS).
+_SUBMIT_STRATEGY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "strategy": {
+            **_STRATEGY_SCHEMA,
+            "description": (
+                "The full strategy submission dict. Validated against this "
+                "same strategy.schema.json."
+            ),
+        },
+        "strategy_code": {
+            "type": "string",
+            "description": (
+                "Full text of the strategy's generate_signal(market_data) "
+                "implementation. Runs through the AST denylist + empty-env "
+                "sandbox during pre-flight."
+            ),
+        },
+        "declared_meta": {
+            "type": "object",
+            "description": (
+                "Pre-flight metadata: theme, market, coins, execution_style, "
+                "data_tables."
+            ),
+        },
+    },
+    "required": ["strategy", "strategy_code", "declared_meta"],
+}
+
+
+@tool("submit_strategy", "Submit a gauntlet-bound strategy. Runs pre-flight "
+                         "sanity checks SYNCHRONOUSLY (compiles+runs sandboxed, "
+                         "non-constant/finite signal, catalog tables, prelim "
+                         "Sharpe, no forbidden-direction match). On failure "
+                         "returns a structured result so you can fix and "
+                         "resubmit in this session (max 2 resubmits).",
+      _SUBMIT_STRATEGY_SCHEMA)
+async def submit_strategy_tool(args: dict[str, Any]) -> dict[str, Any]:
+    # Lazy imports keep the SDK tool module import-time light and avoid pulling
+    # the full research/gauntlet graph until a strategy is actually submitted.
+    import json as _json
+
+    from orchestrator.ledger import ledger
+    from research.submit import submit_strategy
+
+    strategy_code = args["strategy_code"]
+    declared_meta = args["declared_meta"]
+
+    # Per-session pre-flight state lives on the module so the resubmit budget
+    # persists across this session's tool turns (one SubmitSession per session).
+    session = _get_submit_session()
+
+    with ledger() as conn:
+        result = submit_strategy(conn, strategy_code, declared_meta, session)
+
+    if result.get("preflight") == "passed":
+        text = (
+            "PRE-FLIGHT PASSED: strategy cleared all six sanity checks "
+            f"(prelim Sharpe {result.get('prelim_sharpe', 0):.3f}). It is "
+            "queued for the gauntlet."
+        )
+    else:
+        ended = result.get("session_ended")
+        text = (
+            f"PRE-FLIGHT FAILED [{result.get('check')}]: "
+            f"{result.get('detail')}. "
+            + ("Resubmit budget exhausted — session ending; this failure is "
+               "logged." if ended else
+               "Fix and resubmit in this session.")
+        )
+
+    return {
+        "content": [{"type": "text", "text": text}],
+        "_preflight_result": _json.dumps(result),
+    }
+
+
+# Module-level per-session pre-flight state. The SDK runs one researcher session
+# as one process; a fresh SubmitSession is created on first submit and reused
+# across that session's tool turns so the resubmit budget is enforced.
+_SUBMIT_SESSION = None
+
+
+def _get_submit_session():
+    global _SUBMIT_SESSION
+    if _SUBMIT_SESSION is None:
+        from research.submit import SubmitSession
+        _SUBMIT_SESSION = SubmitSession()
+    return _SUBMIT_SESSION
+
+
+def reset_submit_session(session_id: int | None = None) -> None:
+    """Start a fresh pre-flight session (call at the top of each researcher
+    session so resubmit budgets don't bleed across sessions)."""
+    global _SUBMIT_SESSION
+    from research.submit import SubmitSession
+    _SUBMIT_SESSION = SubmitSession(session_id=session_id)
+
+
 def build_researcher_mcp_server():
-    """Create the in-process SDK MCP server exposing the researcher submit tool.
-    The tool appears to the model as mcp__kubera_researcher__submit_signal."""
+    """Create the in-process SDK MCP server exposing the researcher submit
+    tools. The tools appear to the model as
+    mcp__kubera_researcher__submit_signal and ...__submit_strategy."""
     return create_sdk_mcp_server(
         name="kubera_researcher",
         version="1.0.0",
-        tools=[submit_signal_tool],
+        tools=[submit_signal_tool, submit_strategy_tool],
     )

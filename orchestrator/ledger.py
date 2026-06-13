@@ -415,6 +415,153 @@ CREATE TABLE IF NOT EXISTS capital_allocation (
     live_hwm        REAL,     -- all-time live HWM for inverse ramp
     updated_at      TEXT
 );
+
+-- Phase 2 tables (migration 10; KUBERA_V2_DESIGN.md §3/§3b/§4/§6). Mirrored
+-- here so a fresh init_ledger() carries them canonically, exactly as the
+-- migration-9 Phase-1 tables are mirrored above.
+CREATE TABLE IF NOT EXISTS research_allocation (
+    mode         TEXT PRIMARY KEY, -- 'new_hypothesis'|'variation'|'combination'
+    weight       REAL,
+    yield_30d    REAL,
+    attempts_30d INTEGER,
+    updated_at   TEXT
+);
+CREATE TABLE IF NOT EXISTS experience_store (
+    entry_id         TEXT PRIMARY KEY,
+    entry_type       TEXT,
+    category         TEXT,
+    hypothesis       TEXT,
+    factor_code      TEXT,
+    test_results     TEXT,
+    failure_reason   TEXT,
+    lesson           TEXT,
+    source_factor_id TEXT,
+    variation_count  INTEGER DEFAULT 0,
+    created_at       TEXT,
+    asset            TEXT,
+    data_sources     TEXT
+);
+CREATE TABLE IF NOT EXISTS forbidden_directions (
+    direction_id  TEXT PRIMARY KEY,
+    description   TEXT,
+    reason        TEXT,
+    failure_count INTEGER,
+    last_attempt  TEXT,
+    status        TEXT
+);
+CREATE TABLE IF NOT EXISTS factor_registry (
+    factor_id      TEXT PRIMARY KEY,
+    name           TEXT,
+    category       TEXT,
+    code_path      TEXT,
+    ic_insample    REAL,
+    ic_oos         REAL,
+    ic_rolling_30d REAL,
+    sharpe_oos     REAL,
+    max_drawdown   REAL,
+    complexity     INTEGER,
+    status         TEXT,
+    created_at     TEXT,
+    retired_at     TEXT,
+    retire_reason  TEXT
+);
+CREATE TABLE IF NOT EXISTS factor_correlations (
+    factor_a    TEXT,
+    factor_b    TEXT,
+    correlation REAL,
+    computed_at TEXT,
+    PRIMARY KEY (factor_a, factor_b)
+);
+CREATE TABLE IF NOT EXISTS lessons (
+    lesson_id       TEXT PRIMARY KEY,
+    created_at      TEXT,
+    lesson_type     TEXT,
+    title           TEXT,
+    observation     TEXT,
+    hypothesis      TEXT,
+    prescription    TEXT,
+    conditions      TEXT,
+    source_type     TEXT,
+    source_ids      TEXT,
+    evidence_count  INTEGER DEFAULT 1,
+    importance      REAL DEFAULT 2.0,
+    confidence      REAL DEFAULT 0.5,
+    half_life_days  INTEGER NOT NULL, -- set from lesson_type; no DEFAULT 90
+    failure_margin  REAL,
+    causal_verified BOOLEAN DEFAULT 0,
+    last_validated  TEXT,
+    superseded_by   TEXT
+);
+CREATE TABLE IF NOT EXISTS strategy_outcomes (
+    outcome_id        TEXT PRIMARY KEY,
+    strategy_id       TEXT,
+    outcome_stage     TEXT,
+    hypothesis        TEXT,
+    strategy_family   TEXT,
+    metrics           TEXT,
+    failure_reasons   TEXT,
+    market_regime     TEXT,
+    lessons_extracted BOOLEAN DEFAULT 0,
+    created_at        TEXT
+);
+CREATE TABLE IF NOT EXISTS strategy_health (
+    strategy_id        TEXT,
+    timestamp          TEXT,
+    rolling_sharpe_30d REAL,
+    rolling_sharpe_90d REAL,
+    drawdown_from_hwm  REAL,
+    slippage_vs_model  REAL,
+    funding_pnl_30d    REAL,
+    PRIMARY KEY (strategy_id, timestamp)
+);
+CREATE TABLE IF NOT EXISTS yield_metrics (
+    week             TEXT,
+    mode             TEXT,
+    submitted        INTEGER,
+    garbage          INTEGER,
+    weak             INTEGER,
+    near_miss        INTEGER,
+    passed           INTEGER,
+    pass_rate        REAL,
+    near_miss_rate   REAL,
+    avg_sharpe       REAL,
+    avg_tests_passed REAL,
+    PRIMARY KEY (week, mode)
+);
+CREATE TABLE IF NOT EXISTS gauntlet_calibration (
+    metric            TEXT PRIMARY KEY,
+    threshold         REAL,
+    pass_rate_30d     REAL,
+    avg_margin_30d    REAL,
+    last_adjusted     TEXT,
+    adjustment_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS launch_config (
+    config_key TEXT PRIMARY KEY,
+    value      TEXT
+);
+CREATE TABLE IF NOT EXISTS paper_positions (
+    strategy_id TEXT,
+    instrument  TEXT,
+    size        REAL,
+    avg_price   REAL,
+    updated_at  TEXT,
+    PRIMARY KEY (strategy_id, instrument)
+);
+CREATE TABLE IF NOT EXISTS paper_equity (
+    strategy_id TEXT,
+    t           TEXT,
+    equity      REAL,
+    pnl         REAL,
+    funding     REAL,
+    PRIMARY KEY (strategy_id, t)
+);
+CREATE TABLE IF NOT EXISTS system_metrics (
+    metric      TEXT,
+    value       REAL,
+    recorded_at TEXT,
+    context     TEXT
+);
 """
 
 

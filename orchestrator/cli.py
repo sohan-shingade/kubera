@@ -352,6 +352,197 @@ def cmd_human_approve_live(args):
     _ok(f"Strategy {args.strategy_id} promoted to LIVE_REAL by {args.name}")
 
 
+# ---- research (mode allocation weights) ----
+
+def cmd_research_weights(args):
+    """Show research_allocation weights, or operator-recompute them (M17:
+    operator-only; recompute is never on a dispatch path)."""
+    from research import mode_select
+    with ledger() as conn:
+        if args.recompute:
+            weights = mode_select.recompute_weights(conn)
+            _ok("research_allocation weights recomputed (allocation_updated logged)")
+            for mode in sorted(weights):
+                print(f"  {mode:<16} {weights[mode]:.4f}")
+            return
+        rows = conn.execute(
+            "SELECT mode, weight, yield_30d, attempts_30d FROM research_allocation "
+            "ORDER BY mode"
+        ).fetchall()
+    if not rows:
+        print("(no research_allocation rows)"); return
+    print(f"{'mode':<16} {'weight':>8} {'yield_30d':>10} {'attempts_30d':>13}")
+    for r in rows:
+        y = f"{r['yield_30d']:.3f}" if r['yield_30d'] is not None else "-"
+        a = r['attempts_30d'] if r['attempts_30d'] is not None else "-"
+        print(f"{r['mode']:<16} {r['weight']:>8.4f} {y:>10} {str(a):>13}")
+
+
+# ---- paper (per-strategy track record + ramp eligibility) ----
+
+def cmd_paper_status(args):
+    """Per-strategy paper track record + §4 ramp signoff-eligibility."""
+    from paper.engine import ramp_signoff_eligible
+    with ledger() as conn:
+        rows = conn.execute(
+            "SELECT s.strategy_id, s.stage, s.paper_sharpe, s.paper_days_completed, "
+            "s.paper_pnl_usd, COALESCE(ca.trade_count, "
+            "(SELECT COUNT(*) FROM paper_fills pf WHERE pf.strategy_id = s.strategy_id)) "
+            "AS n_trades "
+            "FROM strategies s "
+            "LEFT JOIN capital_allocation ca ON ca.strategy_id = s.strategy_id "
+            "WHERE s.stage IN ('paper_trading', 'live_simulated', "
+            "'live_pending_signoff') "
+            "ORDER BY s.created_at DESC"
+        ).fetchall()
+    if not rows:
+        print("(no paper strategies)"); return
+    print(f"{'strategy_id':<22} {'stage':<22} {'paper_sh':>9} {'days':>5} "
+          f"{'trades':>7} {'pnl_usd':>10} {'ramp':>14}")
+    for r in rows:
+        days = float(r["paper_days_completed"] or 0)
+        n_trades = int(r["n_trades"] or 0)
+        sharpe = float(r["paper_sharpe"]) if r["paper_sharpe"] is not None else 0.0
+        gate = ramp_signoff_eligible(days=days, n_trades=n_trades, paper_sharpe=sharpe)
+        ramp = "eligible" if gate.eligible else "not-eligible"
+        psh = f"{sharpe:.2f}" if r["paper_sharpe"] is not None else "-"
+        pnl = f"{r['paper_pnl_usd']:.0f}" if r["paper_pnl_usd"] is not None else "-"
+        print(f"{r['strategy_id']:<22} {r['stage']:<22} {psh:>9} {int(days):>5} "
+              f"{n_trades:>7} {pnl:>10} {ramp:>14}")
+
+
+# ---- strategy signoff (HUMAN paper -> live gate) ----
+
+def cmd_strategy_signoff(args):
+    """The human paper->live gate. Refuses unless the strategy is
+    §4-ramp signoff-eligible (30 days AND 30+ trades AND paper Sharpe > 0.8).
+    On success records signoff_by + promoted_at and updates capital_allocation.
+    """
+    from paper.engine import ramp_signoff_eligible
+    from tests.bench_seeded.harness import live_promotion_allowed
+    with ledger() as conn:
+        strat = conn.execute(
+            "SELECT stage, paper_sharpe, paper_days_completed FROM strategies "
+            "WHERE strategy_id = ?", (args.strategy_id,)
+        ).fetchone()
+        if not strat:
+            _err(f"Strategy {args.strategy_id} not found")
+        if strat["stage"] != "live_pending_signoff":
+            _err(
+                f"Strategy {args.strategy_id} is in stage '{strat['stage']}', "
+                f"must be 'live_pending_signoff'",
+                code=2,
+            )
+
+        alloc = conn.execute(
+            "SELECT trade_count, target_pct FROM capital_allocation "
+            "WHERE strategy_id = ?",
+            (args.strategy_id,),
+        ).fetchone()
+        if alloc is not None and alloc["trade_count"] is not None:
+            n_trades = int(alloc["trade_count"])
+        else:
+            n_trades = conn.execute(
+                "SELECT COUNT(*) FROM paper_fills WHERE strategy_id = ?",
+                (args.strategy_id,),
+            ).fetchone()[0]
+
+        days = float(strat["paper_days_completed"] or 0)
+        sharpe = float(strat["paper_sharpe"]) if strat["paper_sharpe"] is not None else 0.0
+        gate = ramp_signoff_eligible(days=days, n_trades=n_trades, paper_sharpe=sharpe)
+        if not gate.eligible:
+            _err(
+                f"Strategy {args.strategy_id} is NOT signoff-eligible "
+                f"(days_ok={gate.days_ok} trades_ok={gate.trades_ok} "
+                f"sharpe_ok={gate.sharpe_ok}; have days={days:.0f} "
+                f"trades={n_trades} sharpe={sharpe:.2f}). Refusing.",
+                code=2,
+            )
+
+        # E7 / §4 acceptance gate: the code reviewer's seeded-bug detection rate
+        # must be >= 8/10 (and the bench must have been run) before ANY paper->live
+        # promotion. Below the gate the reviewer is unreliable; block.
+        allowed, reason = live_promotion_allowed(conn)
+        if not allowed:
+            _err(
+                f"Strategy {args.strategy_id} blocked at the code-reviewer "
+                f"acceptance gate: {reason}",
+                code=2,
+            )
+
+        # §4 invariant: Σ target_pct of LIVE strategies ≤ 100%, enforced on
+        # EVERY promotion. Flipping this paper row to status='live' must not
+        # push the live sum over 100% (the row RETAINS its pre-existing
+        # target_pct). Mirror risk/allocator.py._sum_live_target_pct (WHERE
+        # status='live'), excluding this strategy, plus the target_pct it
+        # will carry.
+        this_target_pct = (
+            float(alloc["target_pct"])
+            if alloc is not None and alloc["target_pct"] is not None
+            else 0.0
+        )
+        live_sum_others = conn.execute(
+            "SELECT COALESCE(SUM(target_pct), 0.0) FROM capital_allocation "
+            "WHERE status = 'live' AND strategy_id != ?",
+            (args.strategy_id,),
+        ).fetchone()[0]
+        if live_sum_others + this_target_pct > 100.0 + 1e-9:
+            _err(
+                f"Strategy {args.strategy_id} signoff would push Σ live "
+                f"target_pct to {live_sum_others + this_target_pct:.2f}% "
+                f"> 100% — rejected (§4 invariant).",
+                code=2,
+            )
+
+        now = _now()
+        if alloc is None:
+            conn.execute(
+                "INSERT INTO capital_allocation (strategy_id, stage, status, "
+                "signoff_by, promoted_at, updated_at) VALUES (?, ?, 'live', ?, ?, ?)",
+                (args.strategy_id, strat["stage"], args.name, now, now),
+            )
+        else:
+            conn.execute(
+                "UPDATE capital_allocation SET signoff_by = ?, promoted_at = ?, "
+                "status = 'live', updated_at = ? WHERE strategy_id = ?",
+                (args.name, now, now, args.strategy_id),
+            )
+        conn.execute(
+            "UPDATE strategies SET stage = 'live_real', stage_entered_at = ? "
+            "WHERE strategy_id = ?",
+            (now, args.strategy_id),
+        )
+        conn.execute(
+            """INSERT INTO transitions (entity_type, entity_id, from_status, to_status, actor, occurred_at, reasoning)
+               VALUES ('strategy', ?, 'live_pending_signoff', 'live_real', ?, ?, ?)""",
+            (args.strategy_id, f"human:{args.name}", now, args.name),
+        )
+        _log_operator_event(conn, "strategy_signoff", args.strategy_id,
+                            {"signoff_by": args.name, "days": days,
+                             "n_trades": n_trades, "paper_sharpe": sharpe})
+    _ok(f"Strategy {args.strategy_id} signed off by {args.name} (paper -> live)")
+
+
+# ---- lessons ----
+
+def cmd_lessons(args):
+    with ledger() as conn:
+        q = ("SELECT lesson_id, lesson_type, title, importance, half_life_days "
+             "FROM lessons")
+        params = []
+        if args.type:
+            q += " WHERE lesson_type = ?"; params.append(args.type)
+        q += " ORDER BY importance DESC, created_at DESC"
+        rows = conn.execute(q, params).fetchall()
+    if not rows:
+        print("(no lessons)"); return
+    print(f"{'lesson_id':<14} {'type':<22} {'imp':>5} {'half_life':>10}  title")
+    for r in rows:
+        print(f"{r['lesson_id']:<14} {r['lesson_type']:<22} "
+              f"{r['importance']:>5.1f} {r['half_life_days']:>10}  "
+              f"{(r['title'] or '')[:60]}")
+
+
 # ---- ledger ----
 def cmd_ledger_stats(args):
     with ledger() as conn:
@@ -429,6 +620,11 @@ def build_parser():
     pstreduce.set_defaults(func=cmd_strategy_reduce)
     pstretire = psts.add_parser("retire"); pstretire.add_argument("strategy_id")
     pstretire.set_defaults(func=cmd_strategy_retire)
+    # human paper -> live signoff gate
+    pstsign = psts.add_parser("signoff"); pstsign.add_argument("strategy_id")
+    pstsign.add_argument("--name", required=True,
+                         help="human signer (recorded as signoff_by)")
+    pstsign.set_defaults(func=cmd_strategy_signoff)
 
     # allocation adjust
     palloc = sub.add_parser("allocation")
@@ -454,6 +650,24 @@ def build_parser():
     phal.add_argument("strategy_id"); phal.add_argument("--name", required=True)
     phal.add_argument("--notes", required=True)
     phal.set_defaults(func=cmd_human_approve_live)
+
+    # research weights (show / operator recompute)
+    presearch = sub.add_parser("research")
+    presearchs = presearch.add_subparsers(dest="subcmd", required=True)
+    pweights = presearchs.add_parser("weights")
+    pweights.add_argument("--recompute", action="store_true",
+                          help="operator-only monthly recompute (M17)")
+    pweights.set_defaults(func=cmd_research_weights)
+
+    # paper status
+    ppaper = sub.add_parser("paper")
+    ppapers = ppaper.add_subparsers(dest="subcmd", required=True)
+    ppapers.add_parser("status").set_defaults(func=cmd_paper_status)
+
+    # lessons
+    plessons = sub.add_parser("lessons")
+    plessons.add_argument("--type", default=None)
+    plessons.set_defaults(func=cmd_lessons)
 
     pl = sub.add_parser("ledger")
     pls = pl.add_subparsers(dest="subcmd", required=True)

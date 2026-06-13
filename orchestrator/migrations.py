@@ -304,6 +304,269 @@ def _m008_fee_schedule_and_risk_limits(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m010_phase2_tables(conn: sqlite3.Connection) -> None:
+    """Phase 2 schema tables (migration 10, KUBERA_V2_DESIGN.md §3/§3b/§4/§6).
+
+    Adds the research/learn/paper layer tables every Phase-2 builder needs:
+      - research_allocation (§3 Research Scheduler), seeded new/variation/combination.
+      - experience_store + forbidden_directions (§3 Experience Store).
+      - factor_registry + factor_correlations (§3 Factor Registry).
+      - lessons + strategy_outcomes + strategy_health (§6 Schema).
+      - yield_metrics (§3b Yield Tracking).
+      - gauntlet_calibration (§3b Fix 4).
+      - launch_config (§4 Launch Mode Schema), seeded launch_mode/prompt versions.
+      - paper_positions + paper_equity (paper engine output, §4 Paper Trading).
+      - system_metrics (config-light) if absent.
+
+    capital_allocation (migration 9, §4) and paper_fills (migration 1) are NOT
+    recreated here — they already carry their full column sets. All CREATEs are
+    IF NOT EXISTS and all seeds are INSERT OR IGNORE, so re-running is a no-op.
+    """
+    # research_allocation (§3 Research Scheduler)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS research_allocation (
+            mode         TEXT PRIMARY KEY,
+            weight       REAL,
+            yield_30d    REAL,
+            attempts_30d INTEGER,
+            updated_at   TEXT
+        )
+        """
+    )
+
+    # experience_store (§3 Experience Store)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS experience_store (
+            entry_id         TEXT PRIMARY KEY,
+            entry_type       TEXT,
+            category         TEXT,
+            hypothesis       TEXT,
+            factor_code      TEXT,
+            test_results     TEXT,
+            failure_reason   TEXT,
+            lesson           TEXT,
+            source_factor_id TEXT,
+            variation_count  INTEGER DEFAULT 0,
+            created_at       TEXT,
+            asset            TEXT,
+            data_sources     TEXT
+        )
+        """
+    )
+
+    # forbidden_directions (§3 Experience Store)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS forbidden_directions (
+            direction_id  TEXT PRIMARY KEY,
+            description   TEXT,
+            reason        TEXT,
+            failure_count INTEGER,
+            last_attempt  TEXT,
+            status        TEXT
+        )
+        """
+    )
+
+    # factor_registry (§3 Factor Registry)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS factor_registry (
+            factor_id      TEXT PRIMARY KEY,
+            name           TEXT,
+            category       TEXT,
+            code_path      TEXT,
+            ic_insample    REAL,
+            ic_oos         REAL,
+            ic_rolling_30d REAL,
+            sharpe_oos     REAL,
+            max_drawdown   REAL,
+            complexity     INTEGER,
+            status         TEXT,
+            created_at     TEXT,
+            retired_at     TEXT,
+            retire_reason  TEXT
+        )
+        """
+    )
+
+    # factor_correlations (§3 Factor Registry)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS factor_correlations (
+            factor_a    TEXT,
+            factor_b    TEXT,
+            correlation REAL,
+            computed_at TEXT,
+            PRIMARY KEY (factor_a, factor_b)
+        )
+        """
+    )
+
+    # lessons (§6 Schema) — half_life_days NOT NULL (no DEFAULT 90)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lessons (
+            lesson_id       TEXT PRIMARY KEY,
+            created_at      TEXT,
+            lesson_type     TEXT,
+            title           TEXT,
+            observation     TEXT,
+            hypothesis      TEXT,
+            prescription    TEXT,
+            conditions      TEXT,
+            source_type     TEXT,
+            source_ids      TEXT,
+            evidence_count  INTEGER DEFAULT 1,
+            importance      REAL DEFAULT 2.0,
+            confidence      REAL DEFAULT 0.5,
+            half_life_days  INTEGER NOT NULL,
+            failure_margin  REAL,
+            causal_verified BOOLEAN DEFAULT 0,
+            last_validated  TEXT,
+            superseded_by   TEXT
+        )
+        """
+    )
+
+    # strategy_outcomes (§6 Schema)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strategy_outcomes (
+            outcome_id        TEXT PRIMARY KEY,
+            strategy_id       TEXT,
+            outcome_stage     TEXT,
+            hypothesis        TEXT,
+            strategy_family   TEXT,
+            metrics           TEXT,
+            failure_reasons   TEXT,
+            market_regime     TEXT,
+            lessons_extracted BOOLEAN DEFAULT 0,
+            created_at        TEXT
+        )
+        """
+    )
+
+    # strategy_health (§6 Schema)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strategy_health (
+            strategy_id        TEXT,
+            timestamp          TEXT,
+            rolling_sharpe_30d REAL,
+            rolling_sharpe_90d REAL,
+            drawdown_from_hwm  REAL,
+            slippage_vs_model  REAL,
+            funding_pnl_30d    REAL,
+            PRIMARY KEY (strategy_id, timestamp)
+        )
+        """
+    )
+
+    # yield_metrics (§3b Yield Tracking)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS yield_metrics (
+            week             TEXT,
+            mode             TEXT,
+            submitted        INTEGER,
+            garbage          INTEGER,
+            weak             INTEGER,
+            near_miss        INTEGER,
+            passed           INTEGER,
+            pass_rate        REAL,
+            near_miss_rate   REAL,
+            avg_sharpe       REAL,
+            avg_tests_passed REAL,
+            PRIMARY KEY (week, mode)
+        )
+        """
+    )
+
+    # gauntlet_calibration (§3b Fix 4)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS gauntlet_calibration (
+            metric            TEXT PRIMARY KEY,
+            threshold         REAL,
+            pass_rate_30d     REAL,
+            avg_margin_30d    REAL,
+            last_adjusted     TEXT,
+            adjustment_reason TEXT
+        )
+        """
+    )
+
+    # launch_config (§4 Launch Mode Schema)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS launch_config (
+            config_key TEXT PRIMARY KEY,
+            value      TEXT
+        )
+        """
+    )
+
+    # paper_positions / paper_equity (paper engine output, §4 Paper Trading)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS paper_positions (
+            strategy_id TEXT,
+            instrument  TEXT,
+            size        REAL,
+            avg_price   REAL,
+            updated_at  TEXT,
+            PRIMARY KEY (strategy_id, instrument)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS paper_equity (
+            strategy_id TEXT,
+            t           TEXT,
+            equity      REAL,
+            pnl         REAL,
+            PRIMARY KEY (strategy_id, t)
+        )
+        """
+    )
+
+    # system_metrics — config-light (metric/value/recorded_at/context), only if absent.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS system_metrics (
+            metric      TEXT,
+            value       REAL,
+            recorded_at TEXT,
+            context     TEXT
+        )
+        """
+    )
+
+    # Seeds — INSERT OR IGNORE so operator edits and re-runs are safe.
+    for key, value in (
+        ("launch_mode", "paper_only"),
+        ("researcher_prompt_version", "v2"),
+        ("code_reviewer_prompt_version", "v1"),
+    ):
+        conn.execute(
+            "INSERT OR IGNORE INTO launch_config (config_key, value) VALUES (?, ?)",
+            (key, value),
+        )
+    for mode, weight in (
+        ("new_hypothesis", 0.5),
+        ("variation", 0.35),
+        ("combination", 0.15),
+    ):
+        conn.execute(
+            "INSERT OR IGNORE INTO research_allocation (mode, weight) VALUES (?, ?)",
+            (mode, weight),
+        )
+
+
 def _m005_killed_sessions(conn: sqlite3.Connection) -> None:
     """killed_sessions table. (was apply_killed_sessions_migration)"""
     conn.execute(
@@ -326,6 +589,19 @@ def _m005_killed_sessions(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m011_paper_equity_funding(conn: sqlite3.Connection) -> None:
+    """paper_equity.funding — per-bar signed funding cash flow (USD).
+
+    The paper L2 funding-bleed monitor needs the REAL funding cash flows
+    separately from total equity deltas (price PnL + funding - costs); without
+    a dedicated column feed_l2_monitors could only diff equity, reporting the
+    wrong sign/magnitude and never breaching funding_bleed_monthly. Idempotent.
+    """
+    cols = _table_columns(conn, "paper_equity")
+    if "funding" not in cols:
+        conn.execute("ALTER TABLE paper_equity ADD COLUMN funding REAL")
+
+
 # Ordered list of (version, description, fn). Append only; never renumber.
 MIGRATIONS: list[tuple[int, str, object]] = [
     (1, "flint bridge columns: strategies.venue_paper_id/venue_live_id/"
@@ -345,6 +621,16 @@ MIGRATIONS: list[tuple[int, str, object]] = [
         "drawdown_tracker, circuit_breaker_log, capital_allocation, "
         "strategies.model_cutoff (KUBERA_V2_DESIGN.md §3b/§2/§4, D-6)",
         _m009_phase1_tables),
+    (10, "Phase 2: research_allocation, experience_store, forbidden_directions, "
+         "factor_registry, factor_correlations, lessons, strategy_outcomes, "
+         "strategy_health, yield_metrics, gauntlet_calibration, launch_config, "
+         "paper_positions, paper_equity, system_metrics "
+         "(KUBERA_V2_DESIGN.md §3/§3b/§4/§6)",
+         _m010_phase2_tables),
+    (11, "paper_equity.funding — per-bar signed funding cash flow (USD), so "
+         "the L2 funding-bleed monitor reads real funding not equity deltas "
+         "(KUBERA_V2_DESIGN.md §4 Paper Trading)",
+         _m011_paper_equity_funding),
 ]
 
 

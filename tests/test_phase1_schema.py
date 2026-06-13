@@ -458,7 +458,8 @@ def test_v8_db_migrates_to_v9(v8_db, migrations_mod, ledger_mod):
     finally:
         con.close()
     assert 9 in applied, f"migration 9 not applied — applied={applied}"
-    assert version == 9, f"schema_version max is {version}, expected 9"
+    # A v8 DB now migrates through 9 and the appended Phase-2 migrations 10/11.
+    assert version == 11, f"schema_version max is {version}, expected 11"
 
 
 def test_v8_db_migrated_has_all_new_tables(v8_db, migrations_mod, ledger_mod):
@@ -513,7 +514,8 @@ def test_migration_9_is_registered_in_migrations_list(migrations_mod):
     versions = [m[0] for m in migrations_mod.MIGRATIONS]
     assert 9 in versions, "migration 9 not registered in MIGRATIONS"
     assert versions == sorted(versions), "MIGRATIONS must stay version-ordered"
-    assert versions[-1] == 9, "migration 9 must be the last entry"
+    # Migration 9 stays registered; later migrations append after it (10+).
+    assert versions[-1] >= 9, "migration 9 must remain registered (at or before the tail)"
 
 
 # ---------------------------------------------------------------------------
