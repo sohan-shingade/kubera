@@ -2,6 +2,10 @@
 
 Multi-agent quant firm simulation. Researchers generate signals, QSDs filter, Tech implements, auto-promoter advances strategies through paper → live_simulated → live_pending_signoff. Only the final step to **live_real** (real capital) requires human signoff.
 
+## Build progress (read first)
+
+`docs/ROADMAP.md` — phase status, **generated** by `python scripts/progress.py` (never hand-ticked). Status is derived: a phase is `done` only when every box in its `docs/PHASE{n}_EXIT.md` is checked. Regenerate after finishing work; `python scripts/progress.py --check` is the staleness gate (fails if a status row drifts from reality). v2 build is phased per `KUBERA_V2_DESIGN.md` §12.
+
 ## What "autonomous" means here
 
 - **Across time**: a scheduler daemon ticks every N seconds, checks state, spawns headless `claude -p` sessions when there's work.
