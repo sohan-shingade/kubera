@@ -1110,6 +1110,12 @@ def test_mock_and_real_ticks_set_is_mock_flag(tmp_path: Path, monkeypatch) -> No
     ledger_mod = importlib.import_module("orchestrator.ledger")
     monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
     monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    # Force the direct-DB read path for this test's tmp_path flint.duckdb.
+    # Scheduler defaults to HTTP (see _real_tick_paper_trading); without this,
+    # the real tick silently queries whatever flint serve happens to be live
+    # on :8000 in the dev environment instead of the isolated tmp_path store
+    # seeded below, so it finds no "real_sess_99" session and inserts nothing.
+    monkeypatch.setenv("FLINT_API_BASE", "")
 
     from orchestrator.ledger import init_ledger
     init_ledger(ledger_path)
