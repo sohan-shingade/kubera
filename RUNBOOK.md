@@ -721,6 +721,61 @@ WHERE venue_paper_id IS NOT NULL;
 -- ratio ≈ 0.5 → on the proxy. ratio ≠ 0.5 → real walk-forward computed.
 ```
 
+### 9.15 Strategy sandbox: prod-droplet process isolation (OPERATOR, pre-launch)
+
+**What `research/sandbox.py` gives you today (dev + prod, no setup needed):**
+AST denylist (Phase 2) + empty-env subprocess + CPU/open-fd/no-fork resource
+limits (P3-SBX). Exchange keys never touch the sandboxed process — they live
+only in the executor process (§2b Secrets) — so key exfiltration via
+`os.environ` is structurally closed everywhere.
+
+**What macOS dev additionally gets, that Linux prod does NOT get automatically:**
+on macOS, `research/sandbox.py` wraps the child in a `sandbox-exec` (Seatbelt)
+profile that (a) confines filesystem *writes* to the per-run scratch dir and
+(b) denies network egress at the OS level (or routes it through the
+host-filtered `fetch_url()` chokepoint for Data Agent ETL runs). `sandbox-exec`
+does not exist on Linux, so on the prod droplet these two guarantees currently
+degrade to AST-layer-only (module allowlist + literal-path `open()` check).
+**This is a real gap until the steps below are done.**
+
+**OPERATOR pre-launch checklist item — do this before the sandbox runs any
+LLM-generated code with real capital anywhere near it:**
+
+1. **Dedicated unprivileged OS user for the sandbox subprocess** (e.g. `kubera-sbx`):
+   - No login shell (`/usr/sbin/nologin`), no home directory outside its own scratch tree.
+   - The orchestrator process (running as its own service account) launches
+     the sandbox subprocess as `kubera-sbx` via `sudo -u kubera-sbx` (or an
+     equivalent setuid launcher) rather than as itself.
+   - Filesystem permissions: `kubera-sbx` has read-only access to nothing it
+     doesn't need (no read access to `firm/`, the orchestrator's working
+     directory, or any Doppler-injected env — it never needs them, since
+     `run_in_sandbox` already builds an empty env) and read-write ONLY on its
+     per-run scratch directory (`chown kubera-sbx:kubera-sbx <scratch>`,
+     `chmod 0700`).
+   - This is what "filesystem read-only except a per-run scratch dir" means
+     for real on Linux: it's enforced by the OS user/permission boundary,
+     not by a Python mechanism.
+2. **`ufw` egress rule for the `kubera-sbx` user's traffic:** default-deny
+   outbound for that UID; explicit allow only for the Data Agent's whitelisted
+   data-host CIDRs/DNS when running `mode="data_agent"` ETL scripts. Strategy-mode
+   runs (`mode="strategy"`) get NO outbound allowance at all — matches the
+   macOS Seatbelt `(deny network*)` behavior. (`ufw` alone doesn't filter by
+   UID; use `iptables`/`nftables` owner-match rules, or run the sandbox user's
+   traffic through a dedicated network namespace / cgroup that `ufw`-adjacent
+   tooling can target — whichever the droplet's existing hardening stack
+   supports. Point is: verify with `sudo -u kubera-sbx curl https://example.com`
+   failing, and the whitelisted data host succeeding, before go-live.)
+3. Re-run `tests/test_sandbox_process_isolation.py` **as the `kubera-sbx` user**
+   against the real droplet filesystem layout — the macOS-only tests in that
+   file are skipped there by design (`_DARWIN_ONLY`); this manual run is the
+   Linux equivalent verification the automated suite can't do from inside a
+   normal-user CI process.
+4. Check this off the KUBERA_V2_DESIGN.md §12 pre-launch checklist entry
+   ("Strategy sandbox: secrets unreadable from strategy process") — but note
+   that entry only covers (a) env secrets; treat items 1-3 above as the FS/
+   network completion of the same box, since the design doc's checklist
+   predates the P3-SBX write/network split.
+
 ---
 
 ## 10. Quick SQL cheatsheet

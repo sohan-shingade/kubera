@@ -31,17 +31,63 @@ Two layers, matching the §2b "Strategy Code Sandboxing" table:
 
 Full process isolation (separate OS user, RO fs, network-egress block) is
 Phase 3 p3f; Phase 2 ships the AST layer + the empty-env subprocess.
+
+  3. Process-level perimeter (`run_in_sandbox`, P3-SBX) — on top of (1) and
+     (2), the child is additionally hardened:
+
+       (a) empty env (unchanged from Phase 2 — the load-bearing control for
+           the wallet-key exfiltration vector: exchange keys live only in
+           the executor process and are never passed to this subprocess).
+       (b) filesystem writes confined to the scratch dir, enforced by the OS
+           on macOS (`sandbox-exec` / Seatbelt — real, not just the AST
+           open()-path check). On Linux (the prod droplet) `sandbox-exec`
+           does not exist; the equivalent guarantee there is a dedicated
+           unprivileged OS user + filesystem permissions, documented as an
+           OPERATOR runbook step (RUNBOOK.md) — NOT emulated in Python.
+       (c) no network egress for strategy code, same OS-level mechanism.
+           `mode="data_agent"` (for Data Agent ETL scripts, P3-DAG-2) allows
+           the OS-level egress but the runner only exposes the network
+           through a `fetch_url(url)` chokepoint that checks the URL's host
+           against a caller-supplied `allowed_hosts` whitelist BEFORE
+           issuing the request — ETL scripts still have no raw socket/
+           urllib/requests import capability (unchanged allowlist).
+       (d) best-effort resource limits (CPU time, open-fd count, no further
+           forking) via `resource.setrlimit` in a `preexec_fn`. RLIMIT_AS
+           (memory) is deliberately NOT used: verified empirically that on
+           macOS/Apple Silicon it breaks the interpreter's own startup
+           (the OS reserves several GB of virtual address space before any
+           user code runs), making it unusable as a per-strategy memory cap
+           here. A real memory cap needs OS-level enforcement (cgroups via
+           the dedicated sandbox OS user) — see RUNBOOK.md.
+
+     `sandbox-exec` is macOS-only and deprecated-but-functional; guarded by
+     a runtime capability check (`shutil.which`) so this module degrades
+     gracefully (env-scrub + rlimits only, no OS-level FS/network jail) on
+     Linux dev boxes without a configured OS-user sandbox. Full OS-user
+     separation on the prod droplet is a pre-launch OPERATOR checklist item,
+     not something this module can verify from inside a normal-user process.
 """
 from __future__ import annotations
 
 import ast
 import json
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
+
+try:
+    import resource
+except ImportError:  # pragma: no cover — POSIX only; project targets macOS/Linux
+    resource = None  # type: ignore[assignment]
+
+# macOS Seatbelt sandboxing binary. None on any other platform (or if absent) —
+# callers degrade to env-scrub + rlimits only; see module docstring.
+_SANDBOX_EXEC = shutil.which("sandbox-exec") if platform.system() == "Darwin" else None
 
 # Detects dunder attribute access embedded inside str.format() field specs,
 # e.g. "{0.__globals__[sys]}" or "{0.__class__.__bases__}".  The attack is
@@ -229,16 +275,67 @@ def _check_open(node: ast.Call, scratch: str | None) -> None:
             f"open() outside the scratch dir is forbidden: {path_arg.value}")
 
 
+def _build_seatbelt_profile(scratch_realpath: str, *, allow_network: bool) -> str:
+    """macOS Seatbelt (`sandbox-exec`) profile — the process-level backstop
+    for (b) filesystem writes confined to scratch and (c) no network egress.
+
+    Starts from `(allow default)` rather than `(deny default)`: enumerating
+    every system path/service the interpreter and numpy/pandas touch just to
+    start up is infeasible and version-fragile (verified: a `deny default`
+    profile kills the interpreter before user code even runs). Instead this
+    adds exactly two targeted deny rules on top of normal behavior. Reads
+    outside scratch remain allowed here — read confidentiality is the AST
+    module-allowlist's job (`check_ast`); this profile's job is write
+    containment and network denial, which the AST layer cannot enforce
+    (e.g. `pandas.read_csv`/`to_csv` aren't `open()` calls the AST layer
+    inspects).
+
+    `allow_network=True` (data_agent mode) still leaves the OS-level door
+    open, but the runner only exposes it through the host-filtered
+    `fetch_url()` chokepoint — ETL scripts have no raw socket/urllib import
+    capability (the module allowlist is unchanged).
+    """
+    lines = [
+        "(version 1)",
+        "(allow default)",
+        f'(deny file-write* (require-not (subpath "{scratch_realpath}")))',
+    ]
+    if not allow_network:
+        lines.append("(deny network*)")
+    return "\n".join(lines) + "\n"
+
+
+def _rlimit_preexec(cpu_seconds: int, max_open_files: int):
+    """Return a preexec_fn applying best-effort POSIX resource limits inside
+    the sandboxed child: CPU time, open-fd count, and no further forking
+    (blocks fork bombs / spawned subprocesses as a backstop to the AST
+    `subprocess`/`os` denylist). RLIMIT_AS is deliberately NOT set — see the
+    module docstring for why it's unusable as a memory cap on macOS. A no-op
+    if the `resource` module isn't available (non-POSIX; not a supported
+    platform for this project)."""
+    def _fn():
+        if resource is None:
+            return
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (max_open_files, max_open_files))
+        resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
+    return _fn
+
+
 # Runner template executed in the child. It reads market data from a file,
 # calls the strategy's generate_signal, and writes the result out — never
-# touching the parent env (which is empty anyway).
+# touching the parent env (which is empty anyway). `fetch_url` is always
+# defined but gated by `_allowed_hosts` (empty for strategy mode, so every
+# host is rejected — the network-capability door is structurally closed
+# regardless of what the strategy imports; see run_in_sandbox `mode`).
 _RUNNER = textwrap.dedent(
     """
-    import json, sys, math
+    import json, sys, math, urllib.request, urllib.parse
 
     _in_path = sys.argv[1]
     _out_path = sys.argv[2]
     _code_path = sys.argv[3]
+    _hosts_path = sys.argv[4]
 
     with open(_in_path) as _f:
         market_data = json.load(_f)
@@ -246,7 +343,20 @@ _RUNNER = textwrap.dedent(
     with open(_code_path) as _f:
         _src = _f.read()
 
-    _ns = {}
+    with open(_hosts_path) as _f:
+        _allowed_hosts = json.load(_f)
+
+    def fetch_url(url, timeout=15.0):
+        host = urllib.parse.urlparse(url).hostname or ""
+        if host not in _allowed_hosts:
+            raise PermissionError(
+                "fetch_url: host {!r} is not in the egress allowlist {!r}".format(
+                    host, _allowed_hosts))
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return {"status": resp.status,
+                    "body": resp.read().decode("utf-8", "replace")}
+
+    _ns = {"fetch_url": fetch_url}
     # exec is intentional: this runs INSIDE the empty-env child subprocess —
     # the entire purpose of the sandbox is to execute the strategy here, away
     # from the parent process's secrets. The AST denylist (check_ast) gates
@@ -270,6 +380,8 @@ _RUNNER = textwrap.dedent(
     """
 )
 
+_VALID_MODES = ("strategy", "data_agent")
+
 
 def run_in_sandbox(
     code: str,
@@ -277,28 +389,50 @@ def run_in_sandbox(
     scratch_dir: str,
     *,
     timeout: float = 10.0,
+    mode: str = "strategy",
+    allowed_hosts: list[str] | None = None,
+    cpu_seconds: int | None = None,
+    max_open_files: int = 64,
 ) -> dict:
-    """Execute strategy code in an empty-env subprocess (§2b layer 2).
+    """Execute strategy (or Data Agent ETL, `mode="data_agent"`) code in a
+    process-isolated subprocess (§2b layer 2 + P3-SBX process perimeter).
 
     `market_data_arrays` is {coin: [closes]} passed IN via a file; the signal
     comes OUT via a file. The child runs with an EMPTY environment plus only
     the harmless whitelist, so a secret env var set in this (parent) process is
     structurally unreachable from the strategy.
 
+    Process-level hardening beyond the empty env (macOS only where noted;
+    see module docstring for the Linux prod-droplet equivalent):
+      - filesystem writes confined to `scratch_dir` (Seatbelt on macOS)
+      - no network egress (`mode="strategy"`) or egress limited to
+        `allowed_hosts` via the in-runner `fetch_url()` chokepoint
+        (`mode="data_agent"`)
+      - CPU time / open-fd / no-fork resource limits (all platforms)
+
     Returns {"signal": [...]} on success, or {"error": "..."} if the strategy
     raised / defined no generate_signal. Raises on subprocess timeout or a
-    hard runner failure.
+    hard runner failure (e.g. killed by a resource limit).
     """
+    if mode not in _VALID_MODES:
+        raise ValueError(f"mode must be one of {_VALID_MODES}, got {mode!r}")
+    if mode != "data_agent" and allowed_hosts:
+        raise ValueError("allowed_hosts is only valid for mode='data_agent'")
+
     scratch = Path(scratch_dir)
     scratch.mkdir(parents=True, exist_ok=True)
+    os.chmod(scratch, 0o700)  # cwd-jail: owner-only: cheap defense against
+    # other local users/processes reading scratch contents mid-run.
     in_path = scratch / "market_data.json"
     out_path = scratch / "signal.json"
     code_path = scratch / "strategy.py"
     runner_path = scratch / "_runner.py"
+    hosts_path = scratch / "_allowed_hosts.json"
 
     in_path.write_text(json.dumps(market_data_arrays))
     code_path.write_text(code)
     runner_path.write_text(_RUNNER)
+    hosts_path.write_text(json.dumps(list(allowed_hosts or [])))
     if out_path.exists():
         out_path.unlink()
 
@@ -306,14 +440,24 @@ def run_in_sandbox(
         k: os.environ[k] for k in _ENV_WHITELIST if k in os.environ
     }
 
+    argv = [sys.executable, str(runner_path), str(in_path), str(out_path),
+            str(code_path), str(hosts_path)]
+    if _SANDBOX_EXEC:
+        profile_path = scratch / "_seatbelt.sb"
+        profile_path.write_text(_build_seatbelt_profile(
+            os.path.realpath(str(scratch)), allow_network=(mode == "data_agent")))
+        argv = [_SANDBOX_EXEC, "-f", str(profile_path)] + argv
+
     proc = subprocess.run(
-        [sys.executable, str(runner_path), str(in_path), str(out_path),
-         str(code_path)],
+        argv,
         env=child_env,
         cwd=str(scratch),
         capture_output=True,
         text=True,
         timeout=timeout,
+        preexec_fn=_rlimit_preexec(
+            cpu_seconds if cpu_seconds is not None else int(timeout) + 5,
+            max_open_files),
     )
     if not out_path.exists():
         raise RuntimeError(
