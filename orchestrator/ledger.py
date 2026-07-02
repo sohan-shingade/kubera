@@ -562,6 +562,41 @@ CREATE TABLE IF NOT EXISTS system_metrics (
     recorded_at TEXT,
     context     TEXT
 );
+
+-- Phase 3 tables (migration 12; KUBERA_V2_DESIGN.md §2b lines 1222-1267).
+-- Mirrored here so a fresh init_ledger() carries them canonically, exactly
+-- as the migration-9/10 Phase-1/2 tables are mirrored above.
+CREATE TABLE IF NOT EXISTS orders (
+    cloid           TEXT PRIMARY KEY,
+    strategy_id     TEXT NOT NULL,
+    market          TEXT NOT NULL,
+    side            TEXT NOT NULL CHECK(side IN ('buy', 'sell')),
+    order_type      TEXT NOT NULL CHECK(order_type IN (
+        'limit', 'market', 'reduce_only_ioc'
+    )),
+    size            REAL NOT NULL,
+    limit_px        REAL,
+    state           TEXT NOT NULL CHECK(state IN (
+        'intent', 'sent', 'acked', 'partial', 'filled',
+        'cancelled', 'unknown', 'not_found'
+    )),
+    exchange_oid    TEXT,
+    filled_size     REAL DEFAULT 0,
+    avg_fill_px     REAL,
+    fees_paid       REAL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reconciliation_log (
+    recon_id      TEXT PRIMARY KEY,
+    ts            TEXT NOT NULL,
+    market        TEXT,
+    ledger_size   REAL,
+    exchange_size REAL,
+    delta_usd     REAL,
+    action        TEXT CHECK(action IN ('none', 'halted_strategy', 'paged')),
+    resolved_at   TEXT
+);
 """
 
 

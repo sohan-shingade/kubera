@@ -458,8 +458,8 @@ def test_v8_db_migrates_to_v9(v8_db, migrations_mod, ledger_mod):
     finally:
         con.close()
     assert 9 in applied, f"migration 9 not applied — applied={applied}"
-    # A v8 DB now migrates through 9 and the appended Phase-2 migrations 10/11.
-    assert version == 11, f"schema_version max is {version}, expected 11"
+    # A v8 DB now migrates through 9 and the appended migrations 10/11/12.
+    assert version == 12, f"schema_version max is {version}, expected 12"
 
 
 def test_v8_db_migrated_has_all_new_tables(v8_db, migrations_mod, ledger_mod):

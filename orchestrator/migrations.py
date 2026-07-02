@@ -602,6 +602,60 @@ def _m011_paper_equity_funding(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE paper_equity ADD COLUMN funding REAL")
 
 
+def _m012_phase3_execution_tables(conn: sqlite3.Connection) -> None:
+    """Phase 3 execution tables (migration 12, KUBERA_V2_DESIGN.md §2b lines 1222-1267).
+
+      - orders: the order state machine's ledger. cloid is the client-generated
+        idempotent order ID (SHA256(strategy_id||intent_seq)), persisted BEFORE
+        send (§2b rule 1). state/side/order_type are CHECK-constrained to the
+        design's enum values, matching the capital_allocation.status precedent
+        from migration 9.
+      - reconciliation_log: one row per startup/5-min reconciliation pass that
+        finds a ledger/exchange mismatch (§2b Position Reconciliation).
+
+    Both CREATEs are IF NOT EXISTS, so re-running is a no-op.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS orders (
+            cloid           TEXT PRIMARY KEY,
+            strategy_id     TEXT NOT NULL,
+            market          TEXT NOT NULL,
+            side            TEXT NOT NULL CHECK(side IN ('buy', 'sell')),
+            order_type      TEXT NOT NULL CHECK(order_type IN (
+                'limit', 'market', 'reduce_only_ioc'
+            )),
+            size            REAL NOT NULL,
+            limit_px        REAL,
+            state           TEXT NOT NULL CHECK(state IN (
+                'intent', 'sent', 'acked', 'partial', 'filled',
+                'cancelled', 'unknown', 'not_found'
+            )),
+            exchange_oid    TEXT,
+            filled_size     REAL DEFAULT 0,
+            avg_fill_px     REAL,
+            fees_paid       REAL DEFAULT 0,
+            created_at      TEXT NOT NULL,
+            updated_at      TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS reconciliation_log (
+            recon_id      TEXT PRIMARY KEY,
+            ts            TEXT NOT NULL,
+            market        TEXT,
+            ledger_size   REAL,
+            exchange_size REAL,
+            delta_usd     REAL,
+            action        TEXT CHECK(action IN ('none', 'halted_strategy', 'paged')),
+            resolved_at   TEXT
+        )
+        """
+    )
+
+
 # Ordered list of (version, description, fn). Append only; never renumber.
 MIGRATIONS: list[tuple[int, str, object]] = [
     (1, "flint bridge columns: strategies.venue_paper_id/venue_live_id/"
@@ -631,6 +685,9 @@ MIGRATIONS: list[tuple[int, str, object]] = [
          "the L2 funding-bleed monitor reads real funding not equity deltas "
          "(KUBERA_V2_DESIGN.md §4 Paper Trading)",
          _m011_paper_equity_funding),
+    (12, "Phase 3: orders + reconciliation_log (KUBERA_V2_DESIGN.md §2b "
+         "lines 1222-1267 — order state machine + position reconciliation)",
+         _m012_phase3_execution_tables),
 ]
 
 
