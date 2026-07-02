@@ -776,6 +776,64 @@ LLM-generated code with real capital anywhere near it:**
    network completion of the same box, since the design doc's checklist
    predates the P3-SBX write/network split.
 
+### 9.16 Secrets runtime + key rotation (OPERATOR, quarterly + on-incident)
+
+**What `orchestrator/secrets.py` does:** verifies required secret env vars
+(`HL_AGENT_PRIVATE_KEY`) are present at process start — either Doppler
+injected them (`doppler run -- python -m orchestrator.scheduler ...`,
+injection happens before Python starts) or a local mode-0600 env-file
+fallback (`firm/.env.secrets`, default path) covers them. If neither source
+has the secret, the process touches `firm/HALT` and pages via
+`orchestrator.alerts` — it refuses to proceed into live trading rather than
+running keyless or (worse) with a stale cached value. This module is the
+executor-process side of §2b's Secrets Design; it is never imported by, or
+wired into, the sandboxed strategy child (`research/sandbox.py` — see
+§9.15 above), which gets an explicitly empty environment regardless.
+
+**Local dev without Doppler:**
+```bash
+install -m 600 /dev/null firm/.env.secrets   # create at 0600 from the start
+echo "HL_AGENT_PRIVATE_KEY=0x..." >> firm/.env.secrets
+python -m orchestrator.secrets verify        # OK: required secrets present
+```
+A file at any other mode is treated as unusable (logged, not silently
+trusted) — `chmod 600 firm/.env.secrets` if `verify` reports it missing
+despite the file existing.
+
+**Key-expiry monitoring (impl plan D-2):** HL API wallets (agent keys) are
+valid for a maximum of 180 days (`execution/hl_client.py`
+`KEY_VALIDITY_DAYS`). Set `HL_AGENT_KEY_EXPIRES_AT` alongside the private
+key in the same secrets source (Doppler or `firm/.env.secrets`), in ISO-8601
+(the value `HLClient.approve_agent()` / the `key_created_at` constructor arg
+already compute — persist it there when you rotate). Cron/launchd daily:
+
+```bash
+python -m orchestrator.secrets check-expiry
+```
+
+Alerts at T-14d (warning), pages at T-3d (critical). An **already-expired**
+key both pages AND touches `firm/HALT` — an expired or pruned HL agent key
+drops its nonce set, so reusing one is a replay risk, not just an
+inconvenience; do not remove HALT until the key is rotated.
+
+**Rotation procedure (quarterly, or immediately on any suspected-compromise incident):**
+1. From the executor's `HLClient` (holds the master wallet, which never
+   leaves the droplet — see §2b Secrets Design: the funded master wallet's
+   key is kept offline, only the agent key is on the droplet), call
+   `approve_agent()` to mint a new agent key. This returns
+   `{"agent_key", "agent_address", "key_expires_at"}`.
+2. Write the new `agent_key` + `key_expires_at` into Doppler (or
+   `firm/.env.secrets`, mode 0600), replacing the old values.
+3. Restart the executor process so it picks up the new agent key via
+   `load_secrets()`.
+4. Confirm the old agent key is no longer accepted (HL prunes it once a new
+   one is approved for the sub-account) — do NOT keep the old key "just in
+   case"; a pruned key's nonce set is gone, so any attempted reuse is a
+   replay risk, not a fallback.
+5. Log the rotation as an operator event (incident rotations additionally
+   get a §7 post-mortem entry if the trigger was a suspected compromise, not
+   just the quarterly schedule).
+
 ---
 
 ## 10. Quick SQL cheatsheet
