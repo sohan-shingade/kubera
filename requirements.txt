@@ -3,6 +3,8 @@ flask>=3.0
 pyyaml>=6.0
 claude-agent-sdk>=0.2.97   # agent runtime — subscription billing path (KUBERA_V2_DESIGN.md §0b)
 honker==0.2.6              # coordination backbone, pinned exact (alpha software — §0)
+hyperliquid-python-sdk~=0.24.0  # HL exchange client (KUBERA_V2_DESIGN.md §2b, execution/hl_client.py)
+coincurve                  # fast secp256k1 signing for HL agent keys (impl plan §1)
 # flint is installed separately as an editable package in the same venv:
 #   pip install -e ../flint
 # Used by orchestrator/flint_bridge.py for backtests + paper trading.
