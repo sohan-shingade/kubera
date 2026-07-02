@@ -212,6 +212,45 @@ _RISK_DEFAULTS = [
         "recovery": "fresh price received",
         "enabled": 1,
     },
+
+    # --- Economic-liveness alerts (P3-ELA; KUBERA_V2_IMPL_PLAN.md D-8) ---
+    # "running bot != trading bot" — process-health monitoring misses this
+    # failure class. risk/liveness.py consumes these three rows.
+
+    # D-8: "no fills in N hours while strategies live (N configurable, seed
+    # 6h)". Escalates to a page (critical alert) at 2x this window.
+    {
+        "limit_id": "econ_liveness_silence_hours",
+        "scope": "portfolio",
+        "metric": "hours_since_last_fill",
+        "threshold": 6.0,
+        "action": "alert",
+        "recovery": "a fill is observed for the strategy",
+        "enabled": 1,
+    },
+    # D-8: "position drift vs ledger (reconciler output)". Alert threshold
+    # matches the design's reconciliation-mismatch paging bar (§2 Alerting:
+    # "page now = ... reconciliation mismatch > $50", line ~2792).
+    {
+        "limit_id": "econ_liveness_drift_usd",
+        "scope": "portfolio",
+        "metric": "reconciliation_delta_usd",
+        "threshold": 50.0,
+        "action": "alert",
+        "recovery": "reconciliation_log row resolved",
+        "enabled": 1,
+    },
+    # D-8: "fee-rate drift: observed fee rate from fill history diverges
+    # >20% from fee_schedule assumption".
+    {
+        "limit_id": "econ_liveness_fee_drift_pct",
+        "scope": "portfolio",
+        "metric": "fee_rate_drift_pct",
+        "threshold": 20.0,
+        "action": "alert",
+        "recovery": "observed fee rate returns within threshold",
+        "enabled": 1,
+    },
 ]
 
 
