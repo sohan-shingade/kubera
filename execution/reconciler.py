@@ -253,8 +253,44 @@ def get_reconciled_positions(
 
 
 # ---------------------------------------------------------------------------
-# Orchestration — the entrypoint the risk/ops cron calls
+# Orchestration — the 5-min ops-cron hook (startup + periodic)
 # ---------------------------------------------------------------------------
+
+def run_ops_cron(
+    conn: sqlite3.Connection,
+    hl_client_factory: Callable[[str], object],
+    *,
+    price_lookup: Callable[[str], float],
+    now: datetime | None = None,
+) -> dict:
+    """The 5-min risk/ops-cron entrypoint (KUBERA_V2_DESIGN.md §2b: run on
+    startup BEFORE any trading, and every 5 minutes thereafter). One hook,
+    two consumers: position reconciliation (this module) and the P3-ELA
+    economic-liveness checks (risk/liveness.py:run_liveness_checks) — the
+    house pattern of a single tick feeding multiple risk consumers, per the
+    paper/engine.py feed_l2_monitors precedent.
+
+    Order matters: reconciliation runs FIRST, so run_liveness_checks'
+    position-drift check sees this run's freshly-written reconciliation_log
+    rows in the same tick, not one tick later.
+
+    Not itself wired into orchestrator/scheduler.py or the honker
+    `risk_snapshot` cron task (orchestrator/coordination.py
+    register_cron()) — per that function's own docstring, "wiring is a
+    later task" for ANY consumer, and no cron consumer exists yet for any
+    risk/ module. This function is the ready-to-call hook that later
+    wiring (whichever backend fires it) should invoke both at process
+    startup and on the 5-minute schedule.
+    """
+    from risk import liveness as _liveness  # local import: execution/ and
+    # risk/ have no existing import relationship; keeping it local avoids
+    # introducing a module-load-time coupling between the two packages.
+
+    reconciliation = reconcile_all(
+        conn, hl_client_factory, price_lookup=price_lookup, now=now)
+    liveness_breaches = _liveness.run_liveness_checks(conn, now=now)
+    return {"reconciliation": reconciliation, "liveness": liveness_breaches}
+
 
 def reconcile_all(
     conn: sqlite3.Connection,

@@ -23,10 +23,14 @@ from __future__ import annotations
 
 import importlib
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
 reconciler = importlib.import_module("execution.reconciler")
+liveness = importlib.import_module("risk.liveness")
+
+NOW = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
 
 
 # ---------------------------------------------------------------------------
@@ -336,3 +340,55 @@ def test_reconcile_all_only_reconciles_active_sub_accounts(conn):
 
     assert set(results.keys()) == {"S1"}
     assert results["S1"][0].action == "none"
+
+
+# ---------------------------------------------------------------------------
+# run_ops_cron — the wired 5-min hook (reconciler + risk/liveness, one entry)
+# ---------------------------------------------------------------------------
+
+def test_run_ops_cron_invokes_both_reconciler_and_liveness(conn, monkeypatch):
+    """One cron entrypoint, two consumers (P3-ELA wiring addendum on #9):
+    reconciliation runs first, then risk.liveness.run_liveness_checks — and
+    the liveness position-drift check must see THIS run's freshly-written
+    reconciliation_log row in the same tick."""
+    monkeypatch.setattr(reconciler, "alert", lambda sev, title, body: None)
+    monkeypatch.setattr(liveness, "alert", lambda sev, title, body: None)
+
+    _make_agent_and_signal(conn)
+    # S1: induces a reconciliation mismatch (ledger 1.0 BTC, exchange 0.0).
+    _make_strategy(conn, "S1", stage="live_real")
+    _make_order(conn, "c1", "S1", side="buy", filled_size=1.0, market="BTC")
+    # S2: live-stage strategy with zero fills ever -> fill-silence breach.
+    _make_strategy(conn, "S2", stage="live_simulated")
+    conn.execute(
+        "INSERT INTO capital_allocation (strategy_id, status, sub_account) "
+        "VALUES ('S1', 'live', '0xabc')")
+    conn.execute(
+        "INSERT INTO capital_allocation (strategy_id, status, sub_account) "
+        "VALUES ('S2', 'live', '0xdef')")
+    conn.commit()
+
+    fake_states = {
+        "0xabc": _asset_positions(),  # exchange shows 0 BTC vs ledger's 1.0
+        "0xdef": _asset_positions(),
+    }
+
+    def factory(sub_account):
+        return FakeHLClient(fake_states)
+
+    result = reconciler.run_ops_cron(
+        conn, factory, price_lookup=_price_lookup, now=NOW)
+
+    assert set(result.keys()) == {"reconciliation", "liveness"}
+
+    recon = result["reconciliation"]
+    assert recon["S1"][0].action == "paged"
+    assert recon["S1"][0].market == "BTC"
+
+    fill_silence = result["liveness"]["fill_silence"]
+    assert any(b["strategy_id"] == "S2" for b in fill_silence)
+
+    # Same tick: liveness's position-drift check sees the reconciliation_log
+    # row reconcile_all just wrote (ordering — reconciliation runs first).
+    position_drift = result["liveness"]["position_drift"]
+    assert any(b["market"] == "BTC" for b in position_drift)
