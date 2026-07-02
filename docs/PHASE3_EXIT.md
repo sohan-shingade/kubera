@@ -140,7 +140,7 @@ autonomous build agent; they need Sohan (or whoever holds the venue/infra accoun
       DOGE-PERP` downloads candles + funding (reusing `datax/` backfill machinery),
       registers the market in the data catalog + `listings`, and updates the
       researcher prompt's data-inventory block (design line ~3150, flow #6). Board:
-      P3-KMD (#12, owned by data-sandbox).
+      P3-KMD (#12, owned by recon-risk).
 
 ## Sandbox + secrets
 
