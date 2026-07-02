@@ -523,6 +523,87 @@ def cmd_strategy_signoff(args):
     _ok(f"Strategy {args.strategy_id} signed off by {args.name} (paper -> live)")
 
 
+# ---- market (flow #6: kub market add) ----
+
+def cmd_market_add(args):
+    """flow #6 (KUBERA_V2_DESIGN.md §10c): `kub market add DOGE-PERP` —
+    backfill HL candles+funding via datax (P0.8), register data_catalog +
+    listings (PIT, §1), refresh the researcher prompt's generated HL-data
+    inventory block. Idempotent: re-adding an already-added market updates
+    the catalog rows in place rather than duplicating them.
+    """
+    from datetime import datetime, timezone
+    from datax import backfill as datax_backfill, store as datax_store
+    from datax.catalog import ensure_schema, register_dataset, register_listing
+    from scripts import gen_data_inventory
+
+    market = args.market.upper()
+    if not market.endswith("-PERP"):
+        _err(f"Market must be a *-PERP symbol, e.g. DOGE-PERP (got {market!r})")
+    coin = market[: -len("-PERP")]
+
+    def _iso(ms):
+        return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).date().isoformat()
+
+    db_path = args.db if args.db is not None else datax_store.MARKET_DATA_PATH
+    md_conn = datax_store.connect(db_path)
+    datax_store.init_schema(md_conn)
+    datax_backfill.run_backfill(md_conn, coins=[coin], do_candles=True, do_funding=True)
+
+    candle_row = md_conn.execute(
+        "SELECT COUNT(*) n, MIN(t_open) mn, MAX(t_open) mx FROM candles "
+        "WHERE coin = ? AND interval = '1h'",
+        (coin,),
+    ).fetchone()
+    if not candle_row or candle_row["n"] == 0:
+        md_conn.close()
+        _err(f"Backfill produced zero candle rows for {market} — aborting catalog registration")
+
+    funding_row = md_conn.execute(
+        "SELECT COUNT(*) n, MIN(time) mn, MAX(time) mx FROM funding WHERE coin = ?",
+        (coin,),
+    ).fetchone()
+
+    with ledger() as conn:
+        ensure_schema(conn)
+        register_dataset(
+            conn,
+            dataset_id=f"hl_candles_{coin.lower()}_1h",
+            name=f"hl_{coin.lower()}_1h",
+            description=f"Hyperliquid-native 1h candles for {market} (backtest fills)",
+            source="hyperliquid", asset_class="crypto_perp", frequency="1h",
+            start_date=_iso(candle_row["mn"]), end_date=_iso(candle_row["mx"]),
+            update_schedule="manual", duckdb_table="candles",
+            schema=json.dumps(["coin", "interval", "t_open", "open", "high",
+                               "low", "close", "volume", "trade_count"]),
+            row_count=candle_row["n"],
+        )
+        n_funding = funding_row["n"] if funding_row else 0
+        if n_funding > 0:
+            register_dataset(
+                conn,
+                dataset_id=f"hl_funding_{coin.lower()}",
+                name=f"hl_{coin.lower()}_funding",
+                description=f"Hyperliquid hourly funding for {market}",
+                source="hyperliquid", asset_class="crypto_perp", frequency="1h",
+                start_date=_iso(funding_row["mn"]), end_date=_iso(funding_row["mx"]),
+                update_schedule="manual", duckdb_table="funding",
+                schema=json.dumps(["coin", "time", "funding_rate", "premium"]),
+                row_count=n_funding,
+            )
+        register_listing(conn, market=market, venue="hyperliquid",
+                         listed_at=_iso(candle_row["mn"]))
+        _log_operator_event(conn, "market_added", market,
+                            {"coin": coin, "candle_rows": candle_row["n"],
+                             "funding_rows": n_funding})
+
+    gen_data_inventory.regenerate(md_conn)
+    md_conn.close()
+
+    _ok(f"Market {market} added: {candle_row['n']} candle rows, "
+        f"{n_funding} funding rows, catalog+listings registered, prompt inventory refreshed")
+
+
 # ---- lessons ----
 
 def cmd_lessons(args):
@@ -663,6 +744,15 @@ def build_parser():
     ppaper = sub.add_parser("paper")
     ppapers = ppaper.add_subparsers(dest="subcmd", required=True)
     ppapers.add_parser("status").set_defaults(func=cmd_paper_status)
+
+    # market add (flow #6)
+    pmkt = sub.add_parser("market")
+    pmkts = pmkt.add_subparsers(dest="subcmd", required=True)
+    pmktadd = pmkts.add_parser("add")
+    pmktadd.add_argument("market", help="e.g. DOGE-PERP")
+    pmktadd.add_argument("--db", type=Path, default=None,
+                         help="market_data.db path override (default: firm/market_data.db)")
+    pmktadd.set_defaults(func=cmd_market_add)
 
     # lessons
     plessons = sub.add_parser("lessons")
