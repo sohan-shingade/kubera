@@ -414,3 +414,43 @@ is one concrete action and the box it unlocks.
   given E10/E13/E16 (OPERATOR-gated) and E19 (not yet run) remain open. E20 can
   only close after those do; this verifier did not regenerate `docs/ROADMAP.md`
   per its brief (lead-only).
+
+## Review gate (2026-07-02)
+
+Opus fresh-eyes adversarial review of the Phase 3 execution layer (E19
+surfaces). Findings, each fixed RED-first per the CLAUDE.md bug loop:
+
+- **#28 HIGH** — `execution/risk_wiring.py` — additive WS fill application vs
+  the resolver's absolute REST write double-counted replayed fills across a
+  restart (partial->filled fired early, remainder rested unmanaged) — fixed
+  in `f271f21` (migration 15 `applied_fills` ledger; fills derived, not
+  accumulated).
+- **#29 HIGH** — `execution/order_machine.py` — `place_order` never read
+  `strategies.stage`, leaving the reconciler drift-halt advisory at the
+  chokepoint — fixed in `96efea4` (`StrategyPaused` raised before intent
+  persistence; `emergency=True` reduce-only exemption for the deadman).
+- **#30 MED** — `execution/deadman.py` — leg-1 scheduleCancel heartbeat
+  charged the monotonic emergency cancel reserve every tick, exhausting it
+  in ~a week and killing legs 1 and 3 together — fixed in `4b86e30`
+  (push-near-expiry cadence + dedicated ratelimit heartbeat allocation;
+  reserve now exclusively for breaker/flatten/emergency).
+- **#31a MED** — `execution/reconciler.py` — `get_reconciled_positions` read
+  a malformed/keyless `user_state` payload as `{}` = flat, blinding the Risk
+  Engine — fixed in `dfd689a` (`ExchangeStateUnreadable`; empty list stays
+  valid flat; reconcile paths keep their fail-safe lenient `{}`).
+- **#31b MED** — `execution/ratelimit.py` — `RateLimitManager`'s
+  load->mutate->save could interleave with a concurrent writer and silently
+  lose a spend — fixed in `dfd689a` (BEGIN IMMEDIATE around every
+  read-modify-write).
+- **#31c LOW** — `orchestrator/secrets.py` — `check-expiry` with
+  `HL_AGENT_KEY_EXPIRES_AT` unset exited 0 silently, looking alive while
+  checking nothing — fixed in `dfd689a` (warning-level alert via the
+  existing path; still exit 0).
+
+Lenses examined and cleared (verified sound, no fix needed): double-order
+paths (idempotent cloid replay + persist-before-send), position sign math
+(long/short, buy/sell netting), cloid consistency (PK vs wire truncation),
+reserve isolation (normal spend structurally unable to reach the cancel
+reserve), durable breakers (circuit_breaker_log row + events publish in one
+transaction), and mainnet refusal (TestnetFillSource rejects any non-testnet
+base_url outright).
