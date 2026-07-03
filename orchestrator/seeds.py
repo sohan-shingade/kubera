@@ -251,6 +251,22 @@ _RISK_DEFAULTS = [
         "recovery": "observed fee rate returns within threshold",
         "enabled": 1,
     },
+
+    # --- 3-Leg Deadman, leg 3 (P3-DM; KUBERA_V2_DESIGN.md §2b "3-Leg
+    # Deadman", line ~1291): "positions <= $500 notional may ride until
+    # human intervention; above that, the degraded-mode loop ... flattens
+    # via reduce-only IOC". execution/deadman.py reads this row rather than
+    # hardcoding $500.
+    {
+        "limit_id": "position_ride_notional_usd",
+        "scope": "strategy",
+        "metric": "position_notional_usd",
+        "threshold": 500.0,
+        "action": "ride_below_flatten_above",
+        "recovery": "human intervention, or position notional drops back "
+                     "at/under threshold",
+        "enabled": 1,
+    },
 ]
 
 
