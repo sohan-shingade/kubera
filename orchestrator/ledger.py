@@ -665,6 +665,24 @@ CREATE TABLE IF NOT EXISTS listings (
     delisted_at  TEXT,
     PRIMARY KEY (market, venue, listed_at)
 );
+
+-- Durable per-fill ledger (migration 15; board #28). Every fill observed by
+-- execution/risk_wiring.py::_apply_fill_to_orders is INSERT OR IGNORE'd here
+-- keyed on (cloid, tid) BEFORE being applied; orders.filled_size/
+-- avg_fill_px/fees_paid are then derived (SUM / notional-weighted average)
+-- from this table, making replay of an already-applied tid (e.g. a WS
+-- snapshot re-delivery after restart) a true no-op. Mirrored here so a
+-- fresh init_ledger() carries it canonically, exactly as the migration-12/
+-- 13/14 tables are mirrored above.
+CREATE TABLE IF NOT EXISTS applied_fills (
+    cloid   TEXT NOT NULL,
+    tid     TEXT,
+    size    REAL NOT NULL,
+    px      REAL,
+    fee     REAL DEFAULT 0,
+    ts      TEXT,
+    PRIMARY KEY (cloid, tid)
+);
 """
 
 

@@ -113,6 +113,13 @@ def _apply_query_result(conn, cloid: str, resp: dict) -> dict:
     elif exch_status in ("canceled", "rejected", "marginCanceled"):
         order_machine.transition(conn, cloid, "cancelled")
     elif exch_status == "open":
+        # These filled_size writes are ABSOLUTE (from REST's total, not a
+        # per-fill delta) and intentionally do NOT touch applied_fills — REST
+        # has no per-fill tids to record. This is authoritative immediately
+        # after resolve, but execution.risk_wiring._apply_fill_to_orders'
+        # applied_fills-derived sum takes over as the next fill event fires
+        # (board #28; precedence documented in execution/risk_wiring.py's
+        # module docstring).
         orig_sz = float(order_info.get("origSz", order_info.get("sz", 0)))
         remaining = float(order_info.get("sz", orig_sz))
         if remaining < orig_sz:
