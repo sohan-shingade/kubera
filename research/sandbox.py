@@ -380,6 +380,66 @@ _RUNNER = textwrap.dedent(
     """
 )
 
+# ETL runner template executed in the child for `mode="data_agent"`
+# (P3-DAG-2). Same file protocol and fetch_url chokepoint as _RUNNER; the
+# contract differs: the script defines `etl(params) -> list[dict]` (params is
+# the JSON dict passed in via the input file) and rows come OUT via the
+# result file as {"rows": [...]}. The script may call the global
+# `fetch_url(url)` — the ONLY network path, gated by _allowed_hosts.
+_ETL_RUNNER = textwrap.dedent(
+    """
+    import json, sys, math, urllib.request, urllib.parse
+
+    _in_path = sys.argv[1]
+    _out_path = sys.argv[2]
+    _code_path = sys.argv[3]
+    _hosts_path = sys.argv[4]
+
+    with open(_in_path) as _f:
+        params = json.load(_f)
+
+    with open(_code_path) as _f:
+        _src = _f.read()
+
+    with open(_hosts_path) as _f:
+        _allowed_hosts = json.load(_f)
+
+    def fetch_url(url, timeout=15.0):
+        host = urllib.parse.urlparse(url).hostname or ""
+        if host not in _allowed_hosts:
+            raise PermissionError(
+                "fetch_url: host {!r} is not in the egress allowlist {!r}".format(
+                    host, _allowed_hosts))
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return {"status": resp.status,
+                    "body": resp.read().decode("utf-8", "replace")}
+
+    _ns = {"fetch_url": fetch_url}
+    # exec is intentional: this runs INSIDE the empty-env child subprocess —
+    # see _RUNNER. The Data Agent's static check + the runner's re-check gate
+    # the script before it ever reaches this template.
+    exec(compile(_src, "<etl>", "exec"), _ns)
+    _etl = _ns.get("etl")
+    if _etl is None:
+        with open(_out_path, "w") as _f:
+            json.dump({"error": "no etl(params) defined"}, _f)
+        sys.exit(0)
+
+    try:
+        _rows = _etl(params)
+        if not isinstance(_rows, list):
+            result = {"error": "etl(params) must return a list of dicts, "
+                               "got {}".format(type(_rows).__name__)}
+        else:
+            result = {"rows": _rows}
+    except Exception as exc:  # noqa: BLE001 — report, never leak a traceback out
+        result = {"error": "{}: {}".format(type(exc).__name__, exc)}
+
+    with open(_out_path, "w") as _f:
+        json.dump(result, _f)
+    """
+)
+
 _VALID_MODES = ("strategy", "data_agent")
 
 
@@ -431,7 +491,7 @@ def run_in_sandbox(
 
     in_path.write_text(json.dumps(market_data_arrays))
     code_path.write_text(code)
-    runner_path.write_text(_RUNNER)
+    runner_path.write_text(_ETL_RUNNER if mode == "data_agent" else _RUNNER)
     hosts_path.write_text(json.dumps(list(allowed_hosts or [])))
     if out_path.exists():
         out_path.unlink()

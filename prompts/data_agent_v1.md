@@ -35,10 +35,12 @@ catalog. Your job ends when the script is registered.
 4. **Conventions.** All timestamps UTC. Funding rates stored as %/hour
    (convert at ingest from whatever the venue reports). Idempotent loads:
    re-running the script upserts, never duplicates.
-5. **Script shape.** Match the existing `scripts/download_*.py` pattern:
-   module docstring (what it downloads, target table, honest coverage,
-   idempotency note), constants at top, a `main()`, and
-   `if __name__ == "__main__": main()`.
+5. **Script shape.** Module docstring (what it downloads, target table,
+   honest coverage) like the existing `scripts/download_*.py` files, then
+   define `def etl(params) -> list[dict]` — the deterministic runner calls
+   it with `params` = {dataset_name, market, frequency, min_start_date} and
+   loads the returned rows (dicts with EXACTLY the required columns; datetime
+   values as UTC epoch-ms or ISO-8601) into the store after QA.
 6. **Output through tools only.** Your only outputs are the
    `register_etl_script` and `mark_request_unfulfillable` tools. You have no
    other tools, and you never execute anything.

@@ -177,7 +177,7 @@ autonomous build agent; they need Sohan (or whoever holds the venue/infra accoun
       `datax/data_agent.py`, `prompts/data_agent_v1.md`, researcher
       `request_data` tool in `orchestrator/agent_tools.py`;
       `tests/test_migration_13.py` + `tests/test_data_agent.py` (RED-first).
-- [ ] **E15 deterministic ETL runner + Data QA gate** — the Data Agent **writes**
+- [x] **E15 deterministic ETL runner + Data QA gate** — the Data Agent **writes**
       scripts; it never executes them (design line ~806, closes the fabricated-data
       gap). A deterministic runner executes registered scripts (also on their update
       schedule) inside the E12 sandbox with no secret access, loading into the data
@@ -186,6 +186,14 @@ autonomous build agent; they need Sohan (or whoever holds the venue/infra accoun
       stale >2x its update schedule (design line ~3156, existing staleness monitor
       extended to Data-Agent-sourced tables). Board: P3-DAG-2 (#16, owned by
       data-sandbox).
+      Evidence: `datax/etl_runner.py` (run_etl_request + due_for_refresh),
+      `datax/qa.py` qa_dataset gate, `research/sandbox.py` _ETL_RUNNER
+      (etl(params) contract for mode="data_agent"), inventory hook extended
+      in `scripts/gen_data_inventory.py`; `tests/test_etl_runner.py`
+      (RED-first). NOTE: staleness surfaces as a QA soft flag +
+      due_for_refresh discovery; the strategy-pausing freshness CRON wiring
+      is scheduler-side and was scoped out of the #16 canonical spec —
+      flagged to team-lead for a follow-up board item.
 
 ## Monitoring
 
