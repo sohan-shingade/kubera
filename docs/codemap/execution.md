@@ -1,0 +1,119 @@
+# codemap: execution/
+generated from e23344b by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+
+## execution/__init__.py
+> execution/ — Phase 3 live-trading execution layer (KUBERA_V2_DESIGN.md §2b).
+- `class ExchangeClient(Protocol)`
+    - `def order(self, market, is_buy, size, limit_px, order_type, reduce_only=False, cloid=None) -> Any`
+    - `def cancel_by_cloid(self, market, cloid) -> Any`
+    - `def query_order_by_cloid(self, cloid, address=None) -> Any`
+
+## execution/hl_client.py
+> Thin wrapper over hyperliquid-python-sdk for Kubera's execution layer.
+- `class NonceManager()` — Per-signer atomic, strictly-increasing ms-timestamp nonce guard.
+    - `def __init__(self, clock_ms=lambda: int(time.time() * 1000)) -> None`
+    - `def reserve(self)`
+- `def _to_cloid(cloid) -> Optional[Cloid]`
+- `class HLClient()`
+    - `def __init__(self, private_key, base_url=TESTNET_API_URL, account_address=None, vault_address=None, key_created_at=None) -> None`
+    - `def address(self) -> str`
+    - `def _query_address(self, address) -> str`
+    - `def order(self, market, is_buy, size, limit_px, order_type, reduce_only=False, cloid=None) -> Any`
+    - `def cancel(self, market, oid) -> Any`
+    - `def cancel_by_cloid(self, market, cloid) -> Any`
+    - `def schedule_cancel(self, time_ms) -> Any`
+    - `def create_sub_account(self, name) -> Any`
+    - `def approve_agent(self, name=None) -> dict`
+    - `def user_state(self, address=None) -> Any`
+    - `def open_orders(self, address=None) -> Any`
+    - `def user_fills(self, address=None) -> Any`
+    - `def query_order_by_cloid(self, cloid, address=None) -> Any`
+    - `def query_order_by_oid(self, oid, address=None) -> Any`
+
+## execution/order_machine.py
+> Order state machine core (KUBERA_V2_DESIGN.md §2b "Live Executor: Order
+imports: execution, orchestrator.alerts
+- `def compute_cloid_pk(strategy_id, intent_seq) -> str` — orders.cloid PK: full SHA256(strategy_id || intent_seq) hex (64 chars).
+- `def compute_wire_cloid(cloid_pk) -> str` — Exchange-facing cloid: first 16 bytes (32 hex chars) of the PK, 0x-prefixed.
+- `class IllegalTransition(RuntimeError)` — Raised when a state transition is not in ALLOWED_TRANSITIONS.
+- `def _now_iso() -> str`
+- `def transition(conn, cloid, new_state, **fields) -> None` — Move `cloid`'s order row to `new_state`, validated against
+- `def classify_rejection(reason) -> str` — Map an exchange rejection reason to a §2b rule-3 action. Unrecognized
+- `def to_hl_order_type(order_type) -> dict` — Map an orders.order_type enum value to the SDK's order-type dict.
+- `def get_order(conn, cloid) -> Optional[dict]` — Fetch one orders row as a dict, or None if cloid doesn't exist.
+- `def apply_order_response(conn, cloid_pk, resp) -> dict` — Parse an exchange order-placement (or retry) response and apply the
+- `def apply_rejection(conn, cloid_pk, reason) -> dict` — Classify + apply a definitive exchange-side rejection. Public for the
+- `class OrderMachine()` — Places and tracks orders through the §2b lifecycle against a single
+    - `def __init__(self, conn, client) -> None`
+    - `def _get(self, cloid) -> Optional[dict]`
+    - `def place_order(self, *, strategy_id, intent_seq, market, side, order_type, size, limit_px, reduce_only=False) -> dict` — Idempotent: replaying the same (strategy_id, intent_seq) returns
+
+## execution/ratelimit.py
+> Rate-limit budget manager (execution/ratelimit.py, P3-RLB).
+imports: orchestrator.alerts
+- `def _utcnow() -> str`
+- `def base_budget(volume_earned_usd) -> int`
+- `def cancel_budget(base) -> int`
+- `class TradingBudgetExhausted(Exception)` — spend() would exceed the normal (non-reserve) trading budget.
+- `class ReserveExhausted(Exception)` — reserve_spend() would exceed the reserved cancel headroom.
+- `class AccountBudget()`
+    - `def base_budget(self) -> int`
+    - `def cancel_budget(self) -> int`
+    - `def reserve_capacity(self) -> int`
+    - `def burn_rate(self) -> float`
+    - `def record_volume(self, usd) -> None`
+    - `def spend(self, n=1, bucket='trading') -> None` — Normal order-flow spend. bucket='info' is market-data traffic:
+    - `def reserve_spend(self, n=1, kind='cancel') -> None` — Breaker/deadman-only spend into the cancel-headroom reserve.
+    - `def _maybe_alert(self) -> None`
+- `def apply_schema(conn) -> None` — Idempotent CREATE TABLE. exec-core's migration body should call this
+- `class RateLimitStore()` — Loads/persists AccountBudget rows against an open sqlite3 connection.
+    - `def __init__(self, conn) -> None`
+    - `def load(self, account) -> AccountBudget`
+    - `def save(self, budget) -> None`
+- `class RateLimitManager()` — Facade combining persistence with per-account budget objects — the
+    - `def __init__(self, conn) -> None`
+    - `def record_volume(self, account, usd) -> None`
+    - `def spend(self, account, n=1, bucket='trading') -> None`
+    - `def reserve_spend(self, account, n=1, kind='cancel') -> None`
+    - `def status(self, account) -> AccountBudget`
+
+## execution/reconciler.py
+> execution.reconciler — Position Reconciler (P3-REC).
+imports: orchestrator.alerts, risk
+- `class ExchangeClient(Protocol)` — Duck-typed subset of execution.hl_client.HLClient this module needs —
+    - `def user_state(self, address=None) -> dict`
+- `def _utcnow_iso() -> str`
+- `def _drift_threshold(conn) -> float`
+- `def ledger_position_sizes(conn, strategy_id) -> dict[str, float]` — Ledger belief: net signed position size per market, summed from the
+- `def exchange_position_sizes(hl_client, address) -> dict[str, float]` — Parse HLClient.user_state() into {market: signed_size} (long
+- `class ReconciliationResult()`
+- `def _halt_strategy(conn, strategy_id, reason) -> None` — Halt new orders for a strategy — same mechanism as the operator
+- `def reconcile_strategy(conn, hl_client, *, strategy_id, sub_account, price_lookup, now=None) -> list[ReconciliationResult]` — Reconcile one strategy's exchange truth vs ledger belief.
+- `def get_reconciled_positions(conn, hl_client, *, strategy_id, sub_account) -> dict[str, float]` — The Risk Engine's read path (§2b: "reads reconciled state, never raw
+- `def run_ops_cron(conn, hl_client_factory, *, price_lookup, now=None) -> dict` — The 5-min risk/ops-cron entrypoint (KUBERA_V2_DESIGN.md §2b: run on
+- `def reconcile_all(conn, hl_client_factory, *, price_lookup, now=None) -> dict[str, list[ReconciliationResult]]` — Reconcile every strategy with an active sub-account.
+
+## execution/resolver.py
+> Startup order resolution + graceful shutdown drain (KUBERA_V2_DESIGN.md
+imports: execution.order_machine, orchestrator.alerts
+- `class DrainTimeoutError(RuntimeError)` — Raised by drain_before_shutdown() when orders remain in 'sent' after
+- `def _apply_query_result(conn, cloid, resp) -> dict`
+- `def resolve_one(conn, client, cloid) -> dict` — Resolve a single order against the exchange. No-op (returns the row
+- `def resolve_pending_orders(conn, client) -> list[dict]` — Startup resolver entrypoint (rule 2): resolve every 'intent'/'sent'/
+- `def retry_not_found_once(conn, client, cloid) -> dict` — Re-send a confirmed-absent ('not_found') order under the SAME cloid —
+- `def _pending_cloids(conn) -> list[str]` — Orders still in-flight/ambiguous: 'sent' itself never lingers past
+- `def drain_before_shutdown(conn, client, *, max_attempts=5, retry_interval_s=2.0, sleep_fn=None) -> None` — Rule 4: refuse to let the process exit while any order is still
+- `def install_signal_handlers(conn, client, *, exit_fn=None, max_attempts=5, retry_interval_s=2.0, sleep_fn=None)` — Register a SIGTERM/SIGINT handler that drains before exiting (rule
+
+## execution/ws_listener.py
+> HL websocket risk-event listener (execution/ws_listener.py, P3-WS).
+- `class WSDisconnected(Exception)` — Raised by a transport's recv() to signal the connection is closed.
+- `def _ws_url(base_url) -> str`
+- `class WSListener()`
+    - `def __init__(self, base_url=TESTNET_API_URL, account='', markets=None, on_price_update=None, on_fill=None, on_order_update=None, on_stale_price=None, on_reconnect_reconcile_orders=None, stale_after_seconds=60.0, ping_interval_seconds=50.0, reconnect_delay_seconds=1.0, connect_fn=None, clock=time.monotonic) -> None`
+    - `def _subscriptions(self) -> list[dict]`
+    - `async def _subscribe_all(self, ws) -> None`
+    - `async def _invoke(self, hook, *args) -> None`
+    - `async def _handle_message(self, raw) -> None`
+    - `async def _receive_loop(self, ws) -> None`
+    - `async def run(self, max_iterations=None) -> None` — Connect, subscribe, receive forever (or `max_iterations`
