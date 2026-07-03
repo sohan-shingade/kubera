@@ -29,14 +29,20 @@ import pytest
 
 class FakeWSConnection:
     """Scripts one connection's lifetime as a queue of ops:
-      ('msg', raw_str)  -> recv() returns raw_str
-      ('close',)        -> recv() raises WSDisconnected
-      ('hang',)         -> recv() blocks until cancelled (staleness tests)
+      ('msg', raw_str)   -> recv() returns raw_str
+      ('close',)         -> recv() raises WSDisconnected
+      ('hang',)          -> recv() blocks until cancelled (staleness tests)
+      ('advance', secs)  -> advances the injected fake clock (`clock` ctor
+                            kwarg, a one-element list) then continues to the
+                            next op within the same recv() call — lets the
+                            script drive the listener's injected clock
+                            deterministically (board #23 deflake)
     Falling off the end of the script also raises WSDisconnected.
     """
 
-    def __init__(self, script):
+    def __init__(self, script, clock: list | None = None):
         self._script = list(script)
+        self._clock = clock
         self.sent: list[str] = []
 
     async def __aenter__(self):
@@ -51,16 +57,20 @@ class FakeWSConnection:
     async def recv(self) -> str:
         from execution.ws_listener import WSDisconnected
 
-        if not self._script:
-            raise WSDisconnected("script exhausted")
-        op = self._script.pop(0)
-        if op[0] == "msg":
-            return op[1]
-        if op[0] == "close":
-            raise WSDisconnected("scripted close")
-        if op[0] == "hang":
-            await asyncio.sleep(3600)
-        raise AssertionError(f"unknown scripted op: {op}")
+        while True:
+            if not self._script:
+                raise WSDisconnected("script exhausted")
+            op = self._script.pop(0)
+            if op[0] == "advance":
+                self._clock[0] += op[1]
+                continue
+            if op[0] == "msg":
+                return op[1]
+            if op[0] == "close":
+                raise WSDisconnected("scripted close")
+            if op[0] == "hang":
+                await asyncio.sleep(3600)
+            raise AssertionError(f"unknown scripted op: {op}")
 
 
 def _connect_fn_returning(*connections):
@@ -315,16 +325,25 @@ def test_ping_sent_after_interval_elapses():
 # ---------------------------------------------------------------------------
 
 def test_stale_price_hook_fires_on_silence_and_is_debounced():
-    """A single silent window (one 'hang' op, cancelled by wait_for's real
-    timeout) fires the hook exactly once, not once per internal poll —
-    deterministic via the op-queue rather than a real-time sleep+cancel
-    race against the task (which was flaky under load)."""
+    """Silence past stale_after fires the hook exactly once — a second
+    silent poll while already stale is debounced. Deflaked (board #23, same
+    mechanism as the reset test below): the fire decision reads only the
+    injected clock, advanced by scripted ('advance', s) ops; wait_for's real
+    timeout merely breaks each hang (poll cadence) and never influences
+    whether the hook fires. Two hang ops = two timeout polls, so the
+    debounce is genuinely exercised across polls."""
     stale_calls = []
-    conn = FakeWSConnection([("hang",), ("close",)])
+    clock = [1000.0]
+    conn = FakeWSConnection([
+        ("advance", 100), ("hang",),
+        ("advance", 100), ("hang",),
+        ("close",),
+    ], clock=clock)
     listener = _make_listener(
         connect_fn=_connect_fn_returning(conn),
         markets=["SOL", "BTC"],
         stale_after_seconds=0.02,
+        clock=lambda: clock[0],
         on_stale_price=lambda markets: stale_calls.append(list(markets)),
     )
 
@@ -335,24 +354,41 @@ def test_stale_price_hook_fires_on_silence_and_is_debounced():
 
 def test_stale_price_resets_after_fresh_message():
     """After firing once, a subsequent live message must clear the debounce
-    so a LATER silence period fires the hook again. Each _receive_loop
-    iteration makes exactly one ws.recv() call, so a straight op-queue
-    (hang -> msg -> hang -> close) exercises fire / reset / re-fire without
-    any real-time races."""
+    so a LATER silence period fires the hook again.
+
+    Deflaked (board #23): the previous version left the listener on its
+    default wall clock, so the fire decision compared two INDEPENDENTLY
+    sampled real-time sources at the exact stale_after boundary —
+    asyncio.wait_for's loop timer decided WHEN a timeout iteration happened,
+    and time.monotonic() subtraction decided WHETHER `now - last_message_at
+    >= stale_after_seconds` fired the hook. The expected count of 2 held
+    only while both samplers agreed within the 0.02s threshold; under
+    full-suite load (scheduler jitter / timer coalescing) the decision clock
+    could lag the loop timer and a fire was silently missed (observed at the
+    906-test run; reproduced deterministically by injecting a frozen clock —
+    the limit case of that skew — which yielded 0 fires).
+
+    Now the script drives the injected clock explicitly (house convention —
+    risk/ tests inject `now=`): ('advance', 100) ops move the only clock the
+    fire decision reads, with a 100s-vs-0.02s margin, so no real-time
+    measurement can change the outcome. wait_for's real timeout serves only
+    to break each hang op."""
     stale_calls = []
+    clock = [1000.0]
     conn = FakeWSConnection([
-        ("hang",),
+        ("advance", 100), ("hang",),
         ("msg", _mids_msg({"SOL": "1"})),
-        ("hang",),
+        ("advance", 100), ("hang",),
         ("close",),
-    ])
+    ], clock=clock)
     listener = _make_listener(
         connect_fn=_connect_fn_returning(conn),
         markets=["SOL"],
         stale_after_seconds=0.02,
+        clock=lambda: clock[0],
         on_stale_price=lambda markets: stale_calls.append(list(markets)),
     )
 
     asyncio.run(listener.run(max_iterations=1))
 
-    assert len(stale_calls) == 2
+    assert stale_calls == [["SOL"], ["SOL"]]
