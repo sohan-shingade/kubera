@@ -1800,6 +1800,31 @@ def tick(mock: bool = False, simulated_days_per_tick: int = 1,
     if real_paper_updated:
         summary["actions"].append({"type": "real_paper_tick", "strategies_updated": real_paper_updated})
 
+    # 2b. Position reconciliation + economic-liveness checks (P3-EDR periodic
+    # path, execution.risk_wiring.run_ops_cron_tick — a thin wire onto the
+    # already-landed execution.reconciler.run_ops_cron, not a reimplementation).
+    # Non-fatal: an ops-cron hiccup must never abort the tick. A real no-op
+    # today — reconcile_all() only calls its hl_client_factory when a
+    # capital_allocation row has a live/testnet sub_account, which doesn't
+    # exist until P3-TFS (#11) + an operator promotion land.
+    try:
+        from execution import risk_wiring as _risk_wiring
+        with ledger() as conn:
+            ops_result = _risk_wiring.run_ops_cron_tick(conn)
+        liveness_breach_count = sum(len(v) for v in ops_result["liveness"].values())
+        recon_actions = [
+            r.action for results in ops_result["reconciliation"].values() for r in results
+            if r.action != "none"
+        ]
+        if recon_actions or liveness_breach_count:
+            summary["actions"].append({
+                "type": "risk_ops_cron",
+                "reconciliation_actions": len(recon_actions),
+                "liveness_breaches": liveness_breach_count,
+            })
+    except Exception as e:
+        log(f"tick: risk/ops cron failed (non-fatal): {type(e).__name__}: {e}")
+
     # 3. Check queues, dispatch agents
     with ledger() as conn:
         under_review_count = conn.execute(
