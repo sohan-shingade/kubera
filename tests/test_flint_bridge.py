@@ -147,6 +147,10 @@ def test_real_run_tech_uses_venue_from_signal_universe(tmp_path: Path, monkeypat
     init_ledger(ledger_path)
     from orchestrator import register_agent
     register_agent("researcher_venue", role="researcher", daily_signal_quota=10)
+    # Isolation from ambient flint state (item #21a): this test is about venue
+    # selection, not the freshness gate — force the gate to fall open so a
+    # live server on :8000 (or one absent) can't flip this test's outcome.
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness", lambda *a, **kw: None)
 
     sig_id = "sig_venue_test01"
     sig_dir = firm_root / "signals" / sig_id
@@ -224,6 +228,9 @@ def test_real_run_tech_defaults_venue_to_hyperliquid_when_absent(tmp_path: Path,
     init_ledger(ledger_path)
     from orchestrator import register_agent
     register_agent("researcher_nov", role="researcher", daily_signal_quota=10)
+    # Isolation from ambient flint state (item #21a): not testing the
+    # freshness gate — force it to fall open regardless of :8000's state.
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness", lambda *a, **kw: None)
 
     sig_id = "sig_novenue_test01"
     sig_dir = firm_root / "signals" / sig_id
@@ -300,6 +307,9 @@ def test_real_run_tech_persists_strategy_name(tmp_path: Path, monkeypatch) -> No
 
     from orchestrator import register_agent
     register_agent("researcher_named", role="researcher", daily_signal_quota=10)
+    # Isolation from ambient flint state (item #21a): not testing the
+    # freshness gate — force it to fall open regardless of :8000's state.
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness", lambda *a, **kw: None)
 
     # Direct-code submission with a Strategy class whose .name returns
     # something distinctive we can grep for.
@@ -754,6 +764,9 @@ def test_real_run_tech_walk_forward_no_longer_uses_proxy(tmp_path: Path, monkeyp
 
     init_ledger(ledger_path)
     register_agent("researcher_test", role="researcher", daily_signal_quota=10)
+    # Isolation from ambient flint state (item #21a): not testing the
+    # freshness gate — force it to fall open regardless of :8000's state.
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness", lambda *a, **kw: None)
 
     from datetime import datetime, timezone, timedelta
     old_end = (datetime.now(tz=timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%d")
@@ -871,6 +884,9 @@ def test_real_run_tech_skips_paper_below_promotion_threshold(tmp_path: Path, mon
 
     init_ledger(ledger_path)
     register_agent("researcher_skip_test", role="researcher", daily_signal_quota=10)
+    # Isolation from ambient flint state (item #21a): not testing the
+    # freshness gate — force it to fall open regardless of :8000's state.
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness", lambda *a, **kw: None)
 
     from datetime import datetime, timezone, timedelta
     old_end = (datetime.now(tz=timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%d")
@@ -983,6 +999,9 @@ def test_real_run_tech_uses_direct_code_when_present(tmp_path: Path, monkeypatch
     # Seed the researcher + an approved signal with a direct-code strategy.py.
     from orchestrator import register_agent
     register_agent("researcher_direct_a2", role="researcher", daily_signal_quota=10)
+    # Isolation from ambient flint state (item #21a): not testing the
+    # freshness gate — force it to fall open regardless of :8000's state.
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness", lambda *a, **kw: None)
 
     direct_strategy_py = '''
 from typing import List, Optional
@@ -2101,6 +2120,9 @@ def test_real_run_tech_processes_one_signal(tmp_path: Path, monkeypatch) -> None
     from orchestrator import register_agent, submit_signal
 
     register_agent("researcher_test", role="researcher", daily_signal_quota=10)
+    # Isolation from ambient flint state (item #21a): not testing the
+    # freshness gate — force it to fall open regardless of :8000's state.
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness", lambda *a, **kw: None)
 
     # Submit a well-formed solana_perps z-score signal that QSD-mock would approve
     signal = {
@@ -2651,6 +2673,9 @@ def test_real_run_tech_uses_walk_forward_for_promotion(tmp_path: Path, monkeypat
     init_ledger(ledger_path)
     from orchestrator import register_agent
     register_agent("researcher_wf", role="researcher", daily_signal_quota=10)
+    # Isolation from ambient flint state (item #21a): not testing the
+    # freshness gate — force it to fall open regardless of :8000's state.
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness", lambda *a, **kw: None)
 
     sig_id = "sig_wf_test_0001"
     sig_dir = firm_root / "signals" / sig_id
@@ -2720,6 +2745,76 @@ def test_real_run_tech_uses_walk_forward_for_promotion(tmp_path: Path, monkeypat
     assert abs(row[1] - 0.42) < 1e-9, (
         f"walk_forward_sharpe should be the REAL median 0.42 (not the proxy 0.30 = oos*0.5), got {row[1]}"
     )
+
+
+def test_real_run_tech_tests_survive_stale_ambient_flint_server(tmp_path: Path) -> None:
+    """Regression guard for ambient-host coupling (predecessor stash-bisect +
+    lead, item #21a): `real_run_tech`'s freshness gate calls
+    `fetch_data_freshness(flint_api_base=...)` which — pre-fix — always hit
+    the hardcoded 'http://127.0.0.1:8000' with no test-side isolation. If a
+    real (or fake) server happened to be listening on :8000 and reported
+    stale market data, every `test_real_run_tech_*` test below would fail
+    (signals get skipped by the freshness gate) — nondeterministically,
+    depending on what else is running on the dev box.
+
+    This test starts a throwaway HTTP server on 127.0.0.1:8000 that always
+    reports maximally-stale freshness data for every known market, then
+    re-invokes each of the 8 `test_real_run_tech_*` test functions under it.
+    They must all still pass — each is responsible for isolating itself
+    from ambient flint state (by monkeypatching `fetch_data_freshness`
+    directly, since none of them are testing the freshness gate itself).
+    """
+    import http.server
+    import json as _j
+    import threading
+
+    import pytest
+
+    class _StaleFreshnessHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 (stdlib handler API)
+            if self.path == "/api/v1/data/freshness":
+                payload = _j.dumps({
+                    "freshness": [
+                        {"market": m, "data_type": dt, "age_s": 10**9}
+                        for m in ("BTC-PERP", "ETH-PERP", "SOL-PERP")
+                        for dt in ("candles", "funding_rates")
+                    ]
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, *args, **kwargs) -> None:  # silence stdout spam
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 8000), _StaleFreshnessHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        target_tests = [
+            test_real_run_tech_uses_venue_from_signal_universe,
+            test_real_run_tech_defaults_venue_to_hyperliquid_when_absent,
+            test_real_run_tech_persists_strategy_name,
+            test_real_run_tech_walk_forward_no_longer_uses_proxy,
+            test_real_run_tech_skips_paper_below_promotion_threshold,
+            test_real_run_tech_uses_direct_code_when_present,
+            test_real_run_tech_processes_one_signal,
+            test_real_run_tech_uses_walk_forward_for_promotion,
+        ]
+        for i, fn in enumerate(target_tests):
+            sub_tmp = tmp_path / f"sub{i}_{fn.__name__}"
+            sub_tmp.mkdir()
+            with pytest.MonkeyPatch.context() as mp:
+                fn(sub_tmp, mp)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def test_run_backtest_subtracts_risk_free_rate(tmp_path: Path) -> None:
@@ -2813,47 +2908,48 @@ def test_start_paper_validates_kill_switch_range(tmp_path: Path) -> None:
 
 
 def _run_all() -> None:
-    """Manual runner for `python tests/test_flint_bridge.py`."""
+    """Manual runner for `python tests/test_flint_bridge.py`.
+
+    Tests to run are discovered via a globals() scan for test_* callables —
+    NOT a hand-typed list — so a typo/rename can never again silently
+    reference a nonexistent test and crash the whole runner with a
+    NameError (2026-xx-xx: this list once called
+    `test_poll_paper_fills_excludes_replay_trades`, which had been renamed
+    to `test_poll_paper_fills_includes_replay_trades`; `python
+    tests/test_flint_bridge.py` — mandatory bug-loop step 3 per CLAUDE.md —
+    crashed before running a single test).
+
+    A test is manually runnable if its only parameter is `tmp_path` (a real
+    filesystem tmpdir we hand it) or `_tmp_path` (unused/optional), or it
+    takes no parameters. Anything else (`monkeypatch`, `capsys`, ...) needs a
+    real pytest fixture and is only runnable under pytest — those are
+    SKIP-printed instead of silently dropped.
+    """
+    import inspect
     import tempfile
+
+    tests = sorted(
+        (name, fn) for name, fn in globals().items()
+        if name.startswith("test_") and inspect.isfunction(fn)
+    )
+
     with tempfile.TemporaryDirectory() as td:
         tp = Path(td)
-        for fn in [
-            test_migration_adds_columns,
-            test_migration_is_idempotent,
-            test_migration_adds_is_mock_column,
-            test_killed_sessions_migration_creates_table,
-            test_record_killed_session_persists_row,
-            test_validator_rejects_short_oos_gap,
-            test_validator_accepts_adequate_oos_gap,
-            test_run_backtest_loads_funding_when_requested,
-            test_run_backtest_multi_market_passes_dict_to_engine,
-            test_run_backtest_works_with_concurrent_writer,
-            test_run_backtest_returns_full_schema,
-            test_start_paper_posts_correct_body,
-            test_start_paper_raises_on_http_error,
-            test_poll_paper_fills_filters_by_since,
-            test_poll_paper_fills_returns_empty_on_no_new,
-            test_poll_paper_fills_excludes_replay_trades,
-            test_poll_live_fills_returns_kubera_shape,
-            test_deploy_live_raises_clearly,
-            test_bridge_end_to_end,
-            test_run_backtest_friendly_error_on_list_universe,
-            test_run_backtest_friendly_error_on_bad_capital,
-            test_start_paper_validates_kill_switch_range,
-        ]:
-            sub = tp / fn.__name__
-            sub.mkdir()
-            fn(sub)
-            print(f"PASS  {fn.__name__}")
-    print("SKIP  test_real_run_tech_processes_one_signal (pytest-only; run `pytest tests/`)")
-    print("SKIP  test_tick_paper_trading_real_polls_new_fills (pytest-only; run `pytest tests/`)")
-    print("SKIP  test_reconcile_orphans_kills_unknown_sessions (pytest-only; run `pytest tests/`)")
-    print("SKIP  test_real_run_tech_walk_forward_proxy_is_conservative (pytest-only; run `pytest tests/`)")
-    print("SKIP  test_real_run_tech_skips_paper_below_promotion_threshold (pytest-only; run `pytest tests/`)")
-    print("SKIP  test_mock_and_real_ticks_set_is_mock_flag (pytest-only; run `pytest tests/`)")
-    print("SKIP  test_tick_handles_researcher_quota_exhausted (pytest-only; run `pytest tests/`)")
-    print("SKIP  test_tick_warns_when_role_unstaffed (pytest-only; run `pytest tests/`)")
-    print("SKIP  test_list_flint_paper_sessions_distinguishes_unreachable_from_empty (pytest-only; run `pytest tests/`)")
+        for name, fn in tests:
+            params = list(inspect.signature(fn).parameters)
+            if params and params[0] not in ("tmp_path", "_tmp_path"):
+                print(f"SKIP  {name} (pytest-only; run `pytest tests/`)")
+                continue
+            if len(params) > 1:
+                print(f"SKIP  {name} (pytest-only; run `pytest tests/`)")
+                continue
+            if params:
+                sub = tp / name
+                sub.mkdir()
+                fn(sub)
+            else:
+                fn()
+            print(f"PASS  {name}")
 
 
 if __name__ == "__main__":

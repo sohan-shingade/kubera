@@ -962,7 +962,11 @@ def real_run_tech(
     # Pull data freshness once per tech tick (flint v1.4.x). Used to gate
     # signals whose target market is too stale to backtest meaningfully.
     # If flint is unreachable the helper returns None → gate falls open.
-    _freshness = fetch_data_freshness(flint_api_base=flint_api_base)
+    # FLINT_API_BASE env override (same pattern as _real_tick_paper_trading)
+    # so ops/tests can point this at an isolated flint instance instead of
+    # always hitting the hardcoded default below.
+    _freshness_api_base = os.environ.get("FLINT_API_BASE") or flint_api_base
+    _freshness = fetch_data_freshness(flint_api_base=_freshness_api_base)
     _freshness_max_age_s = int(os.environ.get(
         "KUBERA_TECH_MAX_DATA_AGE_S", str(86400)
     ))
