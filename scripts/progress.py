@@ -88,7 +88,16 @@ def exit_progress(doc: str | None) -> tuple[int, int]:
 
 
 def commit_count(tag_re: str) -> int:
-    """Commits whose subject matches the phase tag. 0 if not a git repo."""
+    """Commits whose subject matches the phase tag. 0 if not a git repo.
+
+    Self-reference trap (board #20, observed on 990fd20; precedent bf67b16):
+    this counts EVERY commit whose subject matches — including tracking /
+    roadmap-regen commits about the phase. A regen commit tagged e.g. "(P3)"
+    bumps the P3 count the moment it lands, which makes the ROADMAP it just
+    regenerated stale and self-invalidates `--check`. Convention: tracking /
+    regen commits must NOT carry a phase tag (subject prefix "tracking:").
+    Do NOT "fix" this by excluding tracking commits here — the loud STALE is
+    by design (silent drift is worse than a false alarm)."""
     try:
         out = subprocess.run(
             ["git", "-C", str(ROOT), "log", "--pretty=%s"],
@@ -168,6 +177,11 @@ def intent_header() -> str:
         "",
         "Full design: `KUBERA_V2_DESIGN.md` §12. Per-phase acceptance: "
         "`docs/PHASE{n}_EXIT.md`.",
+        "",
+        "Tracking/regen commits must NOT carry a phase tag like `(P3)` — the "
+        "commit counter matches every tagged subject, so a tagged regen commit "
+        "immediately re-stales the ROADMAP it regenerated (see "
+        "`scripts/progress.py::commit_count`).",
         "",
         "## Phase intent",
         "",

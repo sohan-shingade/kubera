@@ -64,3 +64,22 @@ def test_build_document_roundtrips_through_markers():
     assert progress.BEGIN in doc and progress.END in doc
     assert "## Phase intent" in doc           # hand-written intent preserved
     assert "506" in doc
+
+
+def test_no_phase_tag_rule_documented():
+    """Board #20: commit_count(r"\\(P3\\)") counts EVERY commit whose subject
+    carries the phase tag — including tracking/regen commits about the phase.
+    A (P3)-tagged roadmap-regen commit therefore bumps the commit count the
+    moment it lands, making the just-regenerated ROADMAP stale and
+    self-invalidating --check (observed on 990fd20; precedent bf67b16).
+    The counting logic is BY DESIGN (loud STALE beats silent drift), so the
+    convention must be documented durably: in the generated ROADMAP header
+    (template inside scripts/progress.py) and on commit_count() itself."""
+    doc = progress.build_document(tests=None)
+    assert "must NOT carry a phase tag" in doc, (
+        "generated ROADMAP header must carry the no-phase-tag note for "
+        "tracking/regen commits"
+    )
+    assert "self-invalidat" in progress.commit_count.__doc__, (
+        "commit_count() docstring must explain the self-reference trap"
+    )
