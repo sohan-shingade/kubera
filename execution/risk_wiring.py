@@ -206,6 +206,9 @@ class RiskEventWiring:
         portfolio_snapshot_fn: Callable[[], PortfolioSnapshot],
         coord: Optional[Any] = None,
         clock: Callable[[], datetime] = _utcnow,
+        liq_positions_fn: Optional[Callable[[], list]] = None,
+        liq_price_lookup: Optional[Callable[[str], float]] = None,
+        liq_atr_lookup: Optional[Callable[[str], Optional[float]]] = None,
     ) -> None:
         self._conn = conn
         self._halt_file = halt_file
@@ -213,6 +216,15 @@ class RiskEventWiring:
         self._coord = coord
         self._clock = clock
         self._price_seen_at: dict[str, datetime] = {}
+        # Liquidation-distance monitor (board #25, §2 L2). liq_positions_fn
+        # supplies the isolated positions to assess (risk.liquidation
+        # check_liquidation_distance input shape); None (the pre-live
+        # default) disables the check — never fabricate positions. Lookups
+        # default to the market-data store (price: most recent close; ATR:
+        # risk.liquidation.atr_24h) at CALL time.
+        self._liq_positions_fn = liq_positions_fn
+        self._liq_price_lookup = liq_price_lookup or _market_data_price_lookup
+        self._liq_atr_lookup = liq_atr_lookup or _market_data_atr_lookup
 
     # -- shared BreakerInputs assembly ----------------------------------
 
@@ -238,7 +250,36 @@ class RiskEventWiring:
     def _check(self) -> "breakers.Decision":
         now = self._clock()
         inputs = self._assemble_inputs(now)
-        return evaluate_and_fire(self._conn, inputs, now, coord=self._coord)
+        decision = evaluate_and_fire(self._conn, inputs, now, coord=self._coord)
+        self._check_liquidation()
+        return decision
+
+    def _check_liquidation(self) -> None:
+        """Per-event liquidation-distance check (board #25, §2 L2): every
+        hook that runs _check() also assesses liq distance vs 3x 24h ATR.
+        Pages critically per breach with the reduce_50pct action — order
+        execution of the reduction is the degraded-mode/ops loop's job
+        (execution/deadman.py owns emergency order placement), not a WS
+        callback's."""
+        if self._liq_positions_fn is None:
+            return  # not configured (pre-live) — never fabricate positions
+        from orchestrator.alerts import alert
+        from risk import liquidation as _liquidation
+
+        breaches = _liquidation.check_liquidation_distance(
+            self._liq_positions_fn(),
+            price_lookup=self._liq_price_lookup,
+            atr_lookup=self._liq_atr_lookup,
+        )
+        for b in breaches:
+            alert(
+                "critical",
+                f"liquidation distance breach: {b['market']}",
+                f"strategy={b['strategy_id']} mark={b['mark_price']:.2f} "
+                f"liq={b['liq_price']:.2f} distance=${b['distance_usd']:.2f} "
+                f"< floor ${b['floor_usd']:.2f} (3x 24h ATR "
+                f"{b['atr_24h']:.2f}) — action {b['action']}",
+            )
 
     # -- hooks (WSListener calling convention: sync, single positional arg) -
 
@@ -382,6 +423,20 @@ def _market_data_price_lookup(market: str) -> float:
             "run `kub market add` / the backfill job first"
         )
     return float(row["close"])
+
+
+def _market_data_atr_lookup(market: str) -> Optional[float]:
+    """24h ATR for `market` from firm/market_data.db via
+    risk.liquidation.atr_24h. Same call-time MARKET_DATA_PATH binding rule
+    as _market_data_price_lookup (2026-06-05 incident class)."""
+    from datax import store as _store
+    from risk import liquidation as _liquidation
+
+    conn = _store.connect(_store.MARKET_DATA_PATH)
+    try:
+        return _liquidation.atr_24h(conn, market)
+    finally:
+        conn.close()
 
 
 def run_ops_cron_tick(conn: sqlite3.Connection, *, now: Optional[datetime] = None) -> dict:
