@@ -1,5 +1,5 @@
 # codemap: execution/
-generated from e23344b by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from ed137e4 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## execution/__init__.py
 > execution/ — Phase 3 live-trading execution layer (KUBERA_V2_DESIGN.md §2b).
@@ -7,6 +7,19 @@ generated from e23344b by scripts/codemap.py — regen after merges; if HEAD has
     - `def order(self, market, is_buy, size, limit_px, order_type, reduce_only=False, cloid=None) -> Any`
     - `def cancel_by_cloid(self, market, cloid) -> Any`
     - `def query_order_by_cloid(self, cloid, address=None) -> Any`
+
+## execution/deadman.py
+> execution/deadman.py — 3-Leg Deadman, legs 1 + 3 (P3-DM, board task #8).
+imports: execution.order_machine, execution.ratelimit, orchestrator.alerts, risk.breakers
+- `def _now_ms(now) -> int`
+- `class ScheduleCancelClient(Protocol)`
+    - `def schedule_cancel(self, time_ms) -> object`
+- `def push_schedule_cancel(client, rate_limit, *, account, now, horizon_ms=SCHEDULE_CANCEL_HORIZON_MS) -> int` — Leg 1. Push HL's native scheduleCancel forward to now + horizon_ms.
+- `def _ride_limit_usd(conn) -> float`
+- `def positions_to_flatten(conn, positions, price_lookup) -> dict[str, float]` — Leg 3 position policy: filter `positions` (market -> signed size,
+- `class DeadmanFlattener()` — Drives risk.breakers.DegradedModeState through the leg-3 flatten
+    - `def tick(self, now, positions, price_lookup, reason='venue_outage') -> list[dict]` — One degraded-mode tick. `positions` must be exchange-truth (e.g.
+    - `def _maybe_page(self, now, to_flatten) -> None`
 
 ## execution/hl_client.py
 > Thin wrapper over hyperliquid-python-sdk for Kubera's execution layer.
@@ -96,7 +109,7 @@ imports: orchestrator.alerts, risk
 ## execution/resolver.py
 > Startup order resolution + graceful shutdown drain (KUBERA_V2_DESIGN.md
 imports: execution.order_machine, orchestrator.alerts
-- `class DrainTimeoutError(RuntimeError)` — Raised by drain_before_shutdown() when orders remain in 'sent' after
+- `class DrainTimeoutError(RuntimeError)` — Raised by drain_before_shutdown() when orders remain unresolved
 - `def _apply_query_result(conn, cloid, resp) -> dict`
 - `def resolve_one(conn, client, cloid) -> dict` — Resolve a single order against the exchange. No-op (returns the row
 - `def resolve_pending_orders(conn, client) -> list[dict]` — Startup resolver entrypoint (rule 2): resolve every 'intent'/'sent'/

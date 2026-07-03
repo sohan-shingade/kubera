@@ -1,5 +1,5 @@
 # codemap: risk/
-generated from e23344b by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from ed137e4 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## risk/__init__.py
 > Kubera v2 risk engine — monitors, breakers, sizing, allocator (Phase 1).

@@ -1,5 +1,5 @@
 # codemap: datax/
-generated from e23344b by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from ed137e4 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## datax/__init__.py
 > datax — Hyperliquid market-data backfill package (P0.8).
