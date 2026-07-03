@@ -1,5 +1,5 @@
 # codemap: execution/
-generated from f277518 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from a86549e by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## execution/__init__.py
 > execution/ — Phase 3 live-trading execution layer (KUBERA_V2_DESIGN.md §2b).
@@ -117,6 +117,30 @@ imports: execution.order_machine, orchestrator.alerts
 - `def _pending_cloids(conn) -> list[str]` — Orders still in-flight/ambiguous: 'sent' itself never lingers past
 - `def drain_before_shutdown(conn, client, *, max_attempts=5, retry_interval_s=2.0, sleep_fn=None) -> None` — Rule 4: refuse to let the process exit while any order is still
 - `def install_signal_handlers(conn, client, *, exit_fn=None, max_attempts=5, retry_interval_s=2.0, sleep_fn=None)` — Register a SIGTERM/SIGINT handler that drains before exiting (rule
+
+## execution/risk_wiring.py
+> execution.risk_wiring — event-driven risk wiring (P3-EDR, board task #10).
+imports: datax, execution, risk
+- `def _utcnow() -> datetime`
+- `class PortfolioSnapshot()` — Portfolio-wide breaker inputs this module does NOT compute — no live
+- `def fire_breakers(conn, decision, now, *, coord=None) -> list[str]` — Log + durably publish a composed breaker Decision.
+- `def evaluate_and_fire(conn, inputs, now, *, coord=None) -> 'breakers.Decision'` — The one call every event hook makes: Phase 1's evaluate -> compose,
+- `def _read_drawdowns(conn) -> dict[str, float]` — strategy_id -> current_dd, read from drawdown_tracker (written by
+- `def _order_row_by_exchange_oid(conn, exchange_oid)`
+- `class RiskEventWiring()` — Binds WSListener's five hooks to Phase-1 risk checks + durable
+    - `def __init__(self, conn, *, halt_file, portfolio_snapshot_fn, coord=None, clock=_utcnow) -> None`
+    - `def _price_age_seconds(self, now) -> dict[str, float]`
+    - `def _assemble_inputs(self, now) -> 'breakers.BreakerInputs'`
+    - `def _check(self) -> 'breakers.Decision'`
+    - `def on_price_update(self, data) -> None` — allMids body: {"mids": {coin: price_str, ...}}. Records a
+    - `def on_fill(self, fill) -> None` — Every fill: best-effort orders-table update (matched by
+    - `def on_order_update(self, update) -> None` — Deliberately does NOT mutate order state: impl-plan D-4 —
+    - `def on_stale_price(self, markets) -> None` — WSListener already detected connection-level silence for these
+    - `def on_reconnect_reconcile_orders(self) -> None` — Per WSListener's contract, fires after every reconnect's
+    - `def _apply_fill_to_orders(self, fill) -> None`
+- `def _unconfigured_hl_client_factory(sub_account)` — Placeholder hl_client_factory for run_ops_cron_tick(). Raises clearly
+- `def _market_data_price_lookup(market) -> float` — Most recent close price for `market` from firm/market_data.db.
+- `def run_ops_cron_tick(conn, *, now=None) -> dict` — Scheduler-tick-loop wiring for execution.reconciler.run_ops_cron
 
 ## execution/ws_listener.py
 > HL websocket risk-event listener (execution/ws_listener.py, P3-WS).

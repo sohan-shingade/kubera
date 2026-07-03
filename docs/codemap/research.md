@@ -1,5 +1,5 @@
 # codemap: research/
-generated from f277518 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from a86549e by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## research/__init__.py
 > Kubera v2 Phase 2 research layer (KUBERA_V2_DESIGN.md §3/§3b).

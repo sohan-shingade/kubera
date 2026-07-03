@@ -1,5 +1,5 @@
 # codemap: gauntlet/
-generated from f277518 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from a86549e by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## gauntlet/__init__.py
 > Kubera v2 gauntlet — backtest engine + statistical gates (Phase 1).

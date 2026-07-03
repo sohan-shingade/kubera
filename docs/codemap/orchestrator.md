@@ -1,5 +1,5 @@
 # codemap: orchestrator/
-generated from f277518 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from a86549e by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## orchestrator/__init__.py
 - `def _gen_id(prefix) -> str`
@@ -204,7 +204,7 @@ imports: orchestrator, orchestrator.ledger, orchestrator.scheduler
 
 ## orchestrator/scheduler.py
 > Scheduler: the across-time autonomy loop.
-imports: learn, orchestrator, orchestrator.agent_runtime, orchestrator.agent_tools, orchestrator.coordination, orchestrator.ledger, paper, research
+imports: execution, learn, orchestrator, orchestrator.agent_runtime, orchestrator.agent_tools, orchestrator.coordination, orchestrator.ledger, paper, research
 - `def log(msg) -> None`
 - `def _honker_enabled() -> bool`
 - `def _get_coordination()` — Open a fresh Coordination over the (call-time-resolved) ledger path.
