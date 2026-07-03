@@ -306,7 +306,9 @@ def test_v11_db_migrates_to_v12(v11_db, migrations_mod, ledger_mod):
     finally:
         con.close()
     assert 12 in applied, f"migration 12 not applied — applied={applied}"
-    assert version == 12, f"schema_version max is {version}, expected 12"
+    expected_max = max(m[0] for m in migrations_mod.MIGRATIONS)
+    assert version == expected_max, (
+        f"schema_version max is {version}, expected {expected_max}")
 
 
 def test_v11_db_migrated_has_all_new_tables(v11_db, migrations_mod, ledger_mod):
@@ -368,12 +370,15 @@ def test_fresh_db_records_migration_12(fresh_db, migrations_mod):
 
 
 def test_migration_12_is_registered_last(migrations_mod):
-    """MIGRATIONS includes version 12 in append-only, version-ordered form,
-    appended after migration 11 (paper_equity.funding) as the new last entry."""
+    """MIGRATIONS includes version 12 in append-only, version-ordered,
+    gap-free form, appended after migration 11 (paper_equity.funding); later
+    migrations are appended after it (no max-version literal here — board
+    ruling on #15 — so this survives future migrations without churn)."""
     versions = [m[0] for m in migrations_mod.MIGRATIONS]
     assert 12 in versions, "migration 12 not registered in MIGRATIONS"
     assert versions == sorted(versions), "MIGRATIONS must stay version-ordered"
-    assert versions[-1] == 12, "migration 12 must be the last entry"
+    assert versions == list(range(1, len(versions) + 1)), (
+        "MIGRATIONS must stay contiguous 1..N (append only, never renumber)")
 
 
 # ---------------------------------------------------------------------------

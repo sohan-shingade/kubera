@@ -597,6 +597,35 @@ CREATE TABLE IF NOT EXISTS reconciliation_log (
     action        TEXT CHECK(action IN ('none', 'halted_strategy', 'paged')),
     resolved_at   TEXT
 );
+
+-- Phase 3 Data Team (migration 13; KUBERA_V2_DESIGN.md §1 lines 700-742).
+-- Mirrored here so a fresh init_ledger() carries it canonically, exactly as
+-- the migration-12 tables are mirrored above.
+CREATE TABLE IF NOT EXISTS data_requests (
+    request_id      TEXT PRIMARY KEY,
+    requested_by    TEXT,
+    status          TEXT NOT NULL DEFAULT 'pending' CHECK(status IN (
+        'pending', 'building', 'qa', 'available', 'failed'
+    )),
+    dataset_name    TEXT NOT NULL,
+    description     TEXT NOT NULL,
+    required_columns TEXT NOT NULL,
+    frequency       TEXT NOT NULL,
+    market          TEXT NOT NULL,
+    min_start_date  TEXT NOT NULL,
+    ideal_start_date TEXT,
+    source_hint     TEXT,
+    source_docs_url TEXT,
+    alternative_sources TEXT,
+    priority        INTEGER DEFAULT 1,
+    blocked_strategies TEXT DEFAULT '[]',
+    script_path     TEXT,
+    duckdb_table    TEXT,
+    quality_score   REAL,
+    created_at      TEXT,
+    fulfilled_at    TEXT,
+    failure_reason  TEXT
+);
 """
 
 

@@ -36,6 +36,7 @@ MODELS = {
     "tech": "sonnet",
     "analyst": "sonnet",
     "verify": "haiku",
+    "data_agent": "sonnet",
 }
 
 
