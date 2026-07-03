@@ -230,7 +230,20 @@ def _main(argv: Optional[list[str]] = None) -> int:
 
     raw = os.environ.get("HL_AGENT_KEY_EXPIRES_AT", "").strip()
     if not raw:
-        print("SKIP: HL_AGENT_KEY_EXPIRES_AT not set — nothing to check")
+        # Board #31c: loud, not silent — an operator whose cron runs this
+        # without the var set believes key expiry is being watched when
+        # nothing is checked. Warning-level alert via the existing path;
+        # exit 0 (a config gap, not a failed check — cron must not flap).
+        alerts.alert(
+            "warning",
+            "key-expiry check is checking nothing: HL_AGENT_KEY_EXPIRES_AT unset",
+            "python -m orchestrator.secrets check-expiry ran with "
+            "HL_AGENT_KEY_EXPIRES_AT unset — the agent-key expiry watchdog "
+            "is a no-op until it is set (ISO timestamp; see RUNBOOK.md "
+            "key-rotation entry).",
+        )
+        print("SKIP: HL_AGENT_KEY_EXPIRES_AT not set — nothing to check "
+              "(warning alert sent)")
         return 0
     expires_at = datetime.fromisoformat(raw)
     result = check_key_expiry(expires_at)

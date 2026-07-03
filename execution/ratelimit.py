@@ -240,25 +240,44 @@ class RateLimitManager:
     """Facade combining persistence with per-account budget objects — the
     entry point order_machine/ws_listener/deadman use. Every call round-trips
     the ledger so a crash loses at most the last unflushed op (financial
-    system: budgets must never silently reset on restart)."""
+    system: budgets must never silently reset on restart).
+
+    Atomicity (board #31b): each load->mutate->save runs inside a single
+    write transaction (BEGIN IMMEDIATE taken BEFORE the read), so a
+    concurrent writer on another connection cannot interleave between the
+    load and the save and get its spend silently clobbered — a lost update
+    here means blowing through HL's real budget without knowing. If the
+    caller already holds a transaction on this connection, that transaction
+    provides the boundary instead."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
         self._store = RateLimitStore(conn)
 
+    def _mutate(self, account: str, fn) -> None:
+        """BEGIN IMMEDIATE -> load -> fn(budget) -> save (which commits).
+        Rolls back on any failure so a rejected spend releases the lock."""
+        started = False
+        if not self._conn.in_transaction:
+            self._conn.execute("BEGIN IMMEDIATE")
+            started = True
+        try:
+            b = self._store.load(account)
+            fn(b)
+            self._store.save(b)  # commits, ending the transaction
+        except BaseException:
+            if started and self._conn.in_transaction:
+                self._conn.rollback()
+            raise
+
     def record_volume(self, account: str, usd: float) -> None:
-        b = self._store.load(account)
-        b.record_volume(usd)
-        self._store.save(b)
+        self._mutate(account, lambda b: b.record_volume(usd))
 
     def spend(self, account: str, n: int = 1, bucket: str = "trading") -> None:
-        b = self._store.load(account)
-        b.spend(n, bucket=bucket)
-        self._store.save(b)
+        self._mutate(account, lambda b: b.spend(n, bucket=bucket))
 
     def reserve_spend(self, account: str, n: int = 1, kind: str = "cancel") -> None:
-        b = self._store.load(account)
-        b.reserve_spend(n, kind=kind)
-        self._store.save(b)
+        self._mutate(account, lambda b: b.reserve_spend(n, kind=kind))
 
     def status(self, account: str) -> AccountBudget:
         return self._store.load(account)

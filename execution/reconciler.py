@@ -191,12 +191,27 @@ def ledger_position_sizes(
     return sizes
 
 
+class ExchangeStateUnreadable(RuntimeError):
+    """user_state() returned a payload that cannot be read as position
+    state — the assetPositions key is missing entirely, or the structure is
+    malformed (board #31a). Raised ONLY by get_reconciled_positions(), the
+    Risk Engine read path, where treating garbage as "flat" would blind
+    every downstream exposure check. The reconcile paths
+    (exchange_position_sizes) deliberately stay lenient — see the asymmetry
+    note on both functions."""
+
+
 def exchange_position_sizes(hl_client, address: str) -> dict[str, float]:
     """Parse HLClient.user_state() into {market: signed_size} (long
     positive, short negative). A malformed/absent payload yields {} rather
     than raising — a reconciliation run must never crash on an unexpected
     exchange response; the resulting empty exchange state legitimately
-    surfaces as a full-position mismatch for every ledger-held market."""
+    surfaces as a full-position mismatch for every ledger-held market, and
+    halt-on-mismatch is a SAFE failure there. Asymmetry (board #31a):
+    get_reconciled_positions(), the Risk Engine read path, must instead
+    fail LOUD (ExchangeStateUnreadable) — for the Risk Engine, an
+    unreadable payload silently read as {} means "flat", which disables
+    exposure checks rather than halting anything."""
     state = hl_client.user_state(address) or {}
     out: dict[str, float] = {}
     for entry in state.get("assetPositions", []) or []:
@@ -386,8 +401,38 @@ def get_reconciled_positions(
     different strategy's sub-account holding the same market symbol.
     `conn` is accepted for interface symmetry with reconcile_strategy() and
     future callers that need it; this function itself does not read the DB.
+
+    Fail-loud (board #31a): a payload missing the assetPositions key
+    entirely, or structurally malformed, raises ExchangeStateUnreadable —
+    it must never be read as "flat" here, because flat disables every
+    downstream exposure check. A well-formed payload whose assetPositions
+    is an empty LIST is a real answer (genuinely flat) and returns {}.
+    Contrast exchange_position_sizes(), which stays lenient for the
+    reconcile paths where halt-on-mismatch makes {} a safe failure.
     """
-    return exchange_position_sizes(hl_client, sub_account)
+    state = hl_client.user_state(sub_account)
+    if not isinstance(state, dict) or "assetPositions" not in state:
+        raise ExchangeStateUnreadable(
+            f"get_reconciled_positions: user_state for sub_account="
+            f"{sub_account!r} (strategy {strategy_id!r}) has no readable "
+            f"assetPositions key (got {type(state).__name__}) — refusing to "
+            "report 'flat' from an unreadable payload")
+    entries = state["assetPositions"]
+    if not isinstance(entries, list):
+        raise ExchangeStateUnreadable(
+            f"get_reconciled_positions: assetPositions for sub_account="
+            f"{sub_account!r} is {type(entries).__name__}, not a list")
+    out: dict[str, float] = {}
+    for entry in entries:
+        pos = entry.get("position") if isinstance(entry, dict) else None
+        coin = pos.get("coin") if isinstance(pos, dict) else None
+        szi = pos.get("szi") if isinstance(pos, dict) else None
+        if coin is None or szi is None:
+            raise ExchangeStateUnreadable(
+                f"get_reconciled_positions: malformed assetPositions entry "
+                f"for sub_account={sub_account!r}: {entry!r}")
+        out[coin] = float(szi)
+    return out
 
 
 # ---------------------------------------------------------------------------

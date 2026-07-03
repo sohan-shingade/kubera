@@ -235,3 +235,30 @@ def test_secret_loaded_by_executor_is_unreachable_from_sandbox(secrets_mod, tmp_
         assert result["signal"][0] == 0.0, "executor secret leaked into the sandboxed child"
     finally:
         del os.environ["HL_AGENT_PRIVATE_KEY"]
+
+
+# ---------------------------------------------------------------------------
+# Board #31c: `python -m orchestrator.secrets check-expiry` with
+# HL_AGENT_KEY_EXPIRES_AT unset must ALERT (warning level) rather than
+# silently print SKIP — an operator who never set the var believes the
+# expiry cron is protecting them when it is checking nothing. Exit code
+# stays 0: an unset var is a config gap, not a failed check.
+# ---------------------------------------------------------------------------
+
+def test_check_expiry_unset_var_warns_but_exits_zero(
+        secrets_mod, recorded_alerts, monkeypatch, capsys):
+    monkeypatch.delenv("HL_AGENT_KEY_EXPIRES_AT", raising=False)
+    rc = secrets_mod._main(["check-expiry"])
+    assert rc == 0
+    warnings = [c for c in recorded_alerts if c[0] == "warning"]
+    assert len(warnings) == 1
+    assert "HL_AGENT_KEY_EXPIRES_AT" in warnings[0][1] + warnings[0][2]
+
+
+def test_check_expiry_set_var_does_not_fire_unset_warning(
+        secrets_mod, recorded_alerts, monkeypatch, capsys):
+    far_out = (datetime.now(timezone.utc) + timedelta(days=365)).isoformat()
+    monkeypatch.setenv("HL_AGENT_KEY_EXPIRES_AT", far_out)
+    rc = secrets_mod._main(["check-expiry"])
+    assert rc == 0
+    assert recorded_alerts == []

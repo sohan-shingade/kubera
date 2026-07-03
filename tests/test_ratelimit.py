@@ -411,3 +411,54 @@ def test_apply_schema_adds_heartbeat_column_to_pre_existing_table(conn):
         "SELECT requests_spent, heartbeat_spent FROM rate_limit_budget "
         "WHERE account='0xold'").fetchone()
     assert row == (5, 0)  # existing rows survive, default 0
+
+
+# ---------------------------------------------------------------------------
+# Board #31b: RateLimitManager's load->mutate->save must be atomic. Two
+# processes (scheduler tick + ws listener) sharing one budget row could
+# interleave load/save and silently lose a spend — for a rate-limit ledger
+# that means blowing through HL's real budget without knowing.
+# ---------------------------------------------------------------------------
+
+def test_manager_spend_is_atomic_no_lost_update(tmp_path, monkeypatch):
+    """Deterministic lost-update reproduction: a second connection's spend
+    sneaks in between the first manager's load and save. With the atomic
+    fix (write transaction held from before the read), the interloper must
+    be locked out; the winner's write must not erase anyone's spend."""
+    import execution.ratelimit as rl
+
+    db = tmp_path / "rl.db"
+    conn1 = sqlite3.connect(db)
+    conn2 = sqlite3.connect(db)
+    conn2.execute("PRAGMA busy_timeout = 0")  # fail fast instead of waiting
+    try:
+        mgr1 = rl.RateLimitManager(conn1)
+        mgr2 = rl.RateLimitManager(conn2)
+        mgr2.spend("0xabc", 5)  # seed: requests_spent = 5
+
+        orig_load = rl.RateLimitStore.load
+        outcome = {}
+
+        def load_then_interleave(self, account):
+            budget = orig_load(self, account)
+            if self is mgr1._store and "ran" not in outcome:
+                outcome["ran"] = True
+                try:
+                    mgr2.spend(account, 7)
+                    outcome["interleaved"] = "succeeded"
+                except sqlite3.OperationalError:
+                    outcome["interleaved"] = "locked_out"
+            return budget
+
+        monkeypatch.setattr(rl.RateLimitStore, "load", load_then_interleave)
+        mgr1.spend("0xabc", 1)
+        monkeypatch.setattr(rl.RateLimitStore, "load", orig_load)
+
+        final = rl.RateLimitManager(conn1).status("0xabc").requests_spent
+        # Atomicity invariant: the concurrent writer is locked out while the
+        # read-modify-write is in flight, and no successful spend is lost.
+        assert outcome["interleaved"] == "locked_out"
+        assert final == 6  # 5 seeded + 1 from mgr1; the interloper never landed
+    finally:
+        conn1.close()
+        conn2.close()

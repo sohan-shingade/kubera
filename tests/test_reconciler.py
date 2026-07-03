@@ -581,3 +581,58 @@ def test_episode_key_uses_strategy_id_once_migration_14_lands(conn):
     by_sid = {r["strategy_id"]: r for r in rows}
     assert set(by_sid) == {"S1", "S2"}
     assert by_sid["S1"]["ts"] == _tick_now(3).isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------------------
+# Board #31a: get_reconciled_positions (the Risk Engine read path) must fail
+# LOUD on a structurally unreadable user_state payload — an exchange/SDK
+# hiccup returning {} or garbage must never read as "flat" to the Risk
+# Engine (flat means breakers see no exposure). The reconcile paths
+# (exchange_position_sizes) keep their fail-safe lenient {}: there, empty
+# exchange state surfaces as a full-position mismatch, and halt-on-mismatch
+# is safe. The asymmetry is deliberate — documented on both functions.
+# ---------------------------------------------------------------------------
+
+class TestGetReconciledPositionsFailLoud:
+    def test_missing_asset_positions_key_raises(self, conn):
+        fake = FakeHLClient({"0xabc": {"marginSummary": {"accountValue": "1"}}})
+        with pytest.raises(reconciler.ExchangeStateUnreadable):
+            reconciler.get_reconciled_positions(
+                conn, fake, strategy_id="S1", sub_account="0xabc")
+
+    def test_none_payload_raises(self, conn):
+        class NoneClient:
+            def user_state(self, address=None):
+                return None
+        with pytest.raises(reconciler.ExchangeStateUnreadable):
+            reconciler.get_reconciled_positions(
+                conn, NoneClient(), strategy_id="S1", sub_account="0xabc")
+
+    def test_non_list_asset_positions_raises(self, conn):
+        fake = FakeHLClient({"0xabc": {"assetPositions": "garbage"}})
+        with pytest.raises(reconciler.ExchangeStateUnreadable):
+            reconciler.get_reconciled_positions(
+                conn, fake, strategy_id="S1", sub_account="0xabc")
+
+    def test_malformed_entry_raises(self, conn):
+        # Entry present but structurally unreadable (position lacks szi).
+        fake = FakeHLClient(
+            {"0xabc": {"assetPositions": [{"position": {"coin": "BTC"}}]}})
+        with pytest.raises(reconciler.ExchangeStateUnreadable):
+            reconciler.get_reconciled_positions(
+                conn, fake, strategy_id="S1", sub_account="0xabc")
+
+    def test_empty_list_is_valid_flat(self, conn):
+        """A well-formed payload with an empty assetPositions LIST is a real
+        answer: genuinely flat. Only structural unreadability raises."""
+        fake = FakeHLClient({"0xabc": {"assetPositions": []}})
+        assert reconciler.get_reconciled_positions(
+            conn, fake, strategy_id="S1", sub_account="0xabc") == {}
+
+    def test_reconcile_path_keeps_fail_safe_empty_dict(self):
+        """exchange_position_sizes (feeding reconcile_strategy) deliberately
+        stays lenient: unreadable payload -> {} -> full-position mismatch ->
+        halt. Halting on garbage is safe there; reading garbage as flat in
+        the Risk Engine is not."""
+        fake = FakeHLClient({"0xabc": {"no_positions_here": 1}})
+        assert reconciler.exchange_position_sizes(fake, "0xabc") == {}
