@@ -392,3 +392,187 @@ def test_run_ops_cron_invokes_both_reconciler_and_liveness(conn, monkeypatch):
     # row reconcile_all just wrote (ordering — reconciliation runs first).
     position_drift = result["liveness"]["position_drift"]
     assert any(b["market"] == "BTC" for b in position_drift)
+
+
+# ---------------------------------------------------------------------------
+# Episode lifecycle (board #24, RED-first): supersede, auto-resolve,
+# alert-once-per-episode.
+#
+# Lead-decided design: (a) SUPERSEDE — a persisting mismatch with an existing
+# unresolved episode row updates that row's ts/delta in place, no new INSERT;
+# (b) AUTO-RESOLVE — a subsequent clean reconciliation stamps
+# resolved_at/resolution='auto_matched' (the strategy pause stays sticky —
+# only human signoff un-pauses, GAP-2); (c) ALERT-ONCE-PER-EPISODE — page on
+# first detection, re-page ONLY if |delta_usd| grows >2x since the episode's
+# last page.
+# ---------------------------------------------------------------------------
+
+def _tick_now(minute):
+    return datetime(2026, 7, 2, 12, minute, 0, tzinfo=timezone.utc)
+
+
+def _tick(conn, fake, minute, strategy_id="S1"):
+    return reconciler.reconcile_strategy(
+        conn, fake, strategy_id=strategy_id, sub_account="0xabc",
+        price_lookup=_price_lookup, now=_tick_now(minute))
+
+
+def _episode_rows(conn, market="BTC"):
+    return conn.execute(
+        "SELECT * FROM reconciliation_log WHERE market = ? "
+        "AND action != 'none' ORDER BY ts",
+        (market,),
+    ).fetchall()
+
+
+def _setup_mismatch(conn, *, exchange_size=0.0):
+    """Ledger believes 1.0 BTC; exchange shows `exchange_size`."""
+    _make_agent_and_signal(conn)
+    _make_strategy(conn, "S1", stage="live_real")
+    _make_order(conn, "c1", "S1", side="buy", filled_size=1.0, market="BTC")
+    conn.commit()
+    return FakeHLClient({"0xabc": _asset_positions(("BTC", exchange_size))})
+
+
+def test_persisting_mismatch_one_row_one_page_then_auto_resolve(
+        conn, monkeypatch):
+    """THE #24 RED condition: 3 ticks of the same persisting mismatch ->
+    exactly 1 unresolved episode row and exactly 1 page; tick 4 finds
+    matching sizes -> resolved_at set, resolution='auto_matched'."""
+    calls = []
+    monkeypatch.setattr(reconciler, "alert",
+                        lambda sev, title, body: calls.append(sev))
+    fake = _setup_mismatch(conn)  # delta = 1.0 BTC * $50k >> $50 threshold
+
+    for minute in (1, 2, 3):
+        _tick(conn, fake, minute)
+
+    rows = _episode_rows(conn)
+    assert len(rows) == 1                      # superseded in place
+    assert rows[0]["resolved_at"] is None      # episode still open
+    assert calls == ["critical"]               # exactly 1 page
+
+    # Tick 4: exchange now matches the ledger -> auto-resolve.
+    matched = FakeHLClient({"0xabc": _asset_positions(("BTC", 1.0))})
+    _tick(conn, matched, 4)
+
+    rows = _episode_rows(conn)
+    assert len(rows) == 1
+    assert rows[0]["resolved_at"] is not None
+    assert rows[0]["resolution"] == "auto_matched"
+    assert calls == ["critical"]               # resolution never re-pages
+
+
+def test_supersede_updates_ts_and_delta_in_place(conn):
+    fake1 = _setup_mismatch(conn, exchange_size=0.9995)  # $25 delta
+    _tick(conn, fake1, 1)
+    fake2 = FakeHLClient({"0xabc": _asset_positions(("BTC", 0.9990))})
+    _tick(conn, fake2, 2)                                # $50 delta
+
+    rows = _episode_rows(conn)
+    assert len(rows) == 1
+    assert rows[0]["ts"] == _tick_now(2).isoformat(timespec="seconds")
+    assert rows[0]["delta_usd"] == pytest.approx(50.0)
+    assert rows[0]["exchange_size"] == pytest.approx(0.9990)
+
+
+def test_repage_only_on_2x_growth_since_last_page(conn, monkeypatch):
+    calls = []
+    monkeypatch.setattr(reconciler, "alert",
+                        lambda sev, title, body: calls.append(sev))
+    # Tick 1: $100 delta -> first page.
+    fake = _setup_mismatch(conn, exchange_size=0.9980)
+    _tick(conn, fake, 1)
+    assert len(calls) == 1
+    # Tick 2: $150 — grew, but not >2x the $100 baseline -> silent.
+    _tick(conn, FakeHLClient(
+        {"0xabc": _asset_positions(("BTC", 0.9970))}), 2)
+    assert len(calls) == 1
+    # Tick 3: $250 > 2 * $100 -> re-page; baseline moves to $250.
+    _tick(conn, FakeHLClient(
+        {"0xabc": _asset_positions(("BTC", 0.9950))}), 3)
+    assert len(calls) == 2
+    # Tick 4: $500 == 2 * $250, not strictly greater -> silent.
+    _tick(conn, FakeHLClient(
+        {"0xabc": _asset_positions(("BTC", 0.9900))}), 4)
+    assert len(calls) == 2
+    assert len(_episode_rows(conn)) == 1       # one episode row throughout
+
+
+def test_sub_threshold_episode_pages_on_first_threshold_crossing(
+        conn, monkeypatch):
+    calls = []
+    monkeypatch.setattr(reconciler, "alert",
+                        lambda sev, title, body: calls.append(sev))
+    # Tick 1: $25 — mismatch below the $50 paging bar -> halt, no page.
+    fake = _setup_mismatch(conn, exchange_size=0.9995)
+    _tick(conn, fake, 1)
+    assert calls == []
+    row = _episode_rows(conn)[0]
+    assert row["action"] == "halted_strategy"
+    # Tick 2: grows to $80 -> the episode's first page fires now.
+    _tick(conn, FakeHLClient(
+        {"0xabc": _asset_positions(("BTC", 0.9984))}), 2)
+    assert calls == ["critical"]
+    row = _episode_rows(conn)[0]
+    assert row["action"] == "paged"
+    assert len(_episode_rows(conn)) == 1
+
+
+def test_auto_resolve_keeps_strategy_pause_sticky(conn):
+    """GAP-2: auto_matched clears the EPISODE, never the pause — only human
+    signoff un-pauses a strategy."""
+    fake = _setup_mismatch(conn)
+    _tick(conn, fake, 1)
+    matched = FakeHLClient({"0xabc": _asset_positions(("BTC", 1.0))})
+    _tick(conn, matched, 2)
+
+    assert _episode_rows(conn)[0]["resolved_at"] is not None
+    stage = conn.execute(
+        "SELECT stage FROM strategies WHERE strategy_id = 'S1'"
+    ).fetchone()["stage"]
+    assert stage == "paused"
+
+
+def test_new_mismatch_after_resolution_opens_new_episode(conn, monkeypatch):
+    calls = []
+    monkeypatch.setattr(reconciler, "alert",
+                        lambda sev, title, body: calls.append(sev))
+    fake_bad = _setup_mismatch(conn)
+    fake_good = FakeHLClient({"0xabc": _asset_positions(("BTC", 1.0))})
+
+    _tick(conn, fake_bad, 1)    # episode 1 opens + pages
+    _tick(conn, fake_good, 2)   # episode 1 auto-resolves
+    _tick(conn, fake_bad, 3)    # a NEW episode -> new row, new page
+
+    rows = _episode_rows(conn)
+    assert len(rows) == 2
+    assert rows[0]["resolved_at"] is not None
+    assert rows[1]["resolved_at"] is None
+    assert len(calls) == 2      # one page per episode
+
+
+def test_episode_key_uses_strategy_id_once_migration_14_lands(conn):
+    """Forward-compat runtime check: when reconciliation_log.strategy_id
+    exists (migration 14, exec-core lineage), episodes are keyed per
+    (strategy_id, market) and the INSERT carries strategy_id — two
+    strategies drifting on the same market get separate episodes."""
+    conn.execute(
+        "ALTER TABLE reconciliation_log ADD COLUMN strategy_id TEXT")
+    _make_agent_and_signal(conn)
+    _make_strategy(conn, "S1", stage="live_real")
+    _make_strategy(conn, "S2", stage="live_real")
+    _make_order(conn, "c1", "S1", side="buy", filled_size=1.0, market="BTC")
+    _make_order(conn, "c2", "S2", side="buy", filled_size=2.0, market="BTC")
+    conn.commit()
+    fake = FakeHLClient({"0xabc": _asset_positions()})
+
+    _tick(conn, fake, 1, strategy_id="S1")
+    _tick(conn, fake, 2, strategy_id="S2")
+    _tick(conn, fake, 3, strategy_id="S1")  # supersedes S1's episode only
+
+    rows = _episode_rows(conn)
+    assert len(rows) == 2
+    by_sid = {r["strategy_id"]: r for r in rows}
+    assert set(by_sid) == {"S1", "S2"}
+    assert by_sid["S1"]["ts"] == _tick_now(3).isoformat(timespec="seconds")

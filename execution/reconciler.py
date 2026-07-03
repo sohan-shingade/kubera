@@ -28,18 +28,41 @@ precedent of standalone, independently-callable modules):
     reconciliation_log outcome (per its CHECK constraint), not the absence
     of a row — every reconciled market gets a durable audit row.
 
+Episode lifecycle (board #24). A persisting mismatch is ONE episode, not a
+new row + page per 5-min tick:
+
+  - SUPERSEDE: a mismatch with an existing unresolved episode row for the
+    same key updates that row's ts/sizes/delta_usd in place — a new INSERT
+    happens only on an episode's first detection.
+  - AUTO-RESOLVE: a later reconciliation finding matching sizes stamps the
+    episode's resolved_at + resolution='auto_matched'. The strategy pause
+    stays STICKY — auto_matched closes the audit episode, never un-pauses;
+    only human signoff does (GAP-2).
+  - ALERT-ONCE-PER-EPISODE: page on the episode's first threshold breach;
+    re-page ONLY when |delta_usd| grows >2x the delta at the episode's
+    last page (the baseline then moves to the new delta, so each further
+    re-page needs another 2x — a persisting-but-stable drift never
+    re-pages).
+
+  The two lifecycle columns (resolution, paged_delta_usd) are added by
+  ensure_episode_schema() — idempotent, column-guarded, non-destructive
+  ADD COLUMNs (the execution/ratelimit.py apply_schema precedent).
+
 get_reconciled_positions() is the Risk Engine's read path (§2b: "the Risk
 Engine reads reconciled state, never raw ledger belief"). It ALWAYS queries
 the exchange directly rather than reading reconciliation_log, which is an
 audit trail of past runs — not a strategy-keyed table (see the schema note
 below) and therefore unsafe as a live-state source.
 
-Known schema limitation (not this module's to fix — reconciliation_log,
-migration 12, is owned by exec-core): the table has no strategy_id column,
-only `market`. Two different strategies holding the same market symbol in
-separate isolated sub-accounts are not distinguishable from
-reconciliation_log rows alone; callers needing that disambiguation must use
-get_reconciled_positions() (keyed by strategy_id) instead of the log table.
+Known schema limitation (the column itself belongs to exec-core's migration
+14, in flight): reconciliation_log has no strategy_id column yet, only
+`market` (and no sub_account column at all, so it cannot participate in a
+SQL episode key). Episode keying does a RUNTIME column check: once
+migration 14 lands strategy_id, episodes key on (strategy_id, market) and
+the INSERT carries strategy_id; until then they key on market alone, so two
+strategies drifting on the same market symbol would share an episode.
+Callers needing live disambiguation must use get_reconciled_positions()
+(keyed by strategy_id) instead of the log table.
 
 Scope boundary: this module reconciles POSITIONS only. Diffing in-flight
 *order* state (DB says 'sent'/'unknown' vs what the exchange actually did)
@@ -81,6 +104,54 @@ class ExchangeClient(Protocol):
 
 def _utcnow_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# Re-page bar (board #24, lead-decided): a paged episode alerts again only
+# when |delta_usd| grows to MORE than this multiple of the delta at the
+# episode's last page.
+REPAGE_GROWTH_FACTOR = 2.0
+
+
+def _log_columns(conn: sqlite3.Connection) -> set[str]:
+    return {r[1] for r in conn.execute("PRAGMA table_info(reconciliation_log)")}
+
+
+def ensure_episode_schema(conn: sqlite3.Connection) -> None:
+    """Idempotent, non-destructive: add the episode-lifecycle columns this
+    module owns (resolution: how an episode closed; paged_delta_usd: the
+    |delta_usd| at the episode's last page — the >2x re-page baseline).
+    Column-guarded ADD COLUMNs only, per the migration house rules; the
+    strategy_id column is exec-core's migration 14, NOT added here."""
+    cols = _log_columns(conn)
+    if "resolution" not in cols:
+        conn.execute(
+            "ALTER TABLE reconciliation_log ADD COLUMN resolution TEXT")
+    if "paged_delta_usd" not in cols:
+        conn.execute(
+            "ALTER TABLE reconciliation_log ADD COLUMN paged_delta_usd REAL")
+    conn.commit()
+
+
+def _open_episode(
+    conn: sqlite3.Connection,
+    strategy_id: str,
+    market: str,
+    has_strategy_col: bool,
+) -> sqlite3.Row | None:
+    """The unresolved episode row for this key, or None. Keyed on
+    (strategy_id, market) once migration 14's strategy_id column exists.
+    TODO(migration 14): drop the market-only fallback once
+    reconciliation_log.strategy_id has landed (exec-core lineage) —
+    sub_account is not a column, so market alone is the only pre-14 key.
+    """
+    sql = ("SELECT * FROM reconciliation_log WHERE market = ? "
+           "AND resolved_at IS NULL AND action != 'none'")
+    params: list = [market]
+    if has_strategy_col:
+        sql += " AND strategy_id = ?"
+        params.append(strategy_id)
+    sql += " ORDER BY ts DESC LIMIT 1"
+    return conn.execute(sql, params).fetchone()
 
 
 def _drift_threshold(conn: sqlite3.Connection) -> float:
@@ -183,15 +254,30 @@ def reconcile_strategy(
 ) -> list[ReconciliationResult]:
     """Reconcile one strategy's exchange truth vs ledger belief.
 
-    Writes one reconciliation_log row per market that either side holds a
-    position in. Halts the strategy on ANY nonzero mismatch; additionally
-    pages the operator when |delta_usd| exceeds the seeded paging threshold.
+    Episode lifecycle (#24): a market's FIRST mismatch detection INSERTs an
+    episode row (paging if over threshold); a persisting mismatch SUPERSEDES
+    that row in place (ts/sizes/delta_usd — no new INSERT), re-paging only
+    on >2x delta growth since the episode's last page; a clean pass
+    AUTO-RESOLVES the open episode (resolution='auto_matched') without
+    un-pausing the strategy. Clean markets still get their 'none' audit row.
     """
+    ensure_episode_schema(conn)
+    has_strategy_col = "strategy_id" in _log_columns(conn)
     threshold = _drift_threshold(conn)
     ledger_sizes = ledger_position_sizes(conn, strategy_id)
     exchange_sizes = exchange_position_sizes(hl_client, sub_account)
     markets = sorted(set(ledger_sizes) | set(exchange_sizes))
     ts = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+
+    def _page(lsize, esize, market, delta_usd, repage_from=None):
+        grew = (f" — grew >{REPAGE_GROWTH_FACTOR:g}x from "
+                f"${repage_from:.2f} at last page" if repage_from else "")
+        alert(
+            "critical",
+            f"position reconciliation mismatch: {strategy_id}/{market}",
+            f"ledger={lsize} exchange={esize} delta=${delta_usd:.2f} "
+            f"(threshold ${threshold:.2f}){grew} — strategy halted",
+        )
 
     results = []
     for market in markets:
@@ -200,31 +286,83 @@ def reconcile_strategy(
         delta_size = esize - lsize
         price = price_lookup(market)
         delta_usd = abs(delta_size) * price
+        episode = _open_episode(conn, strategy_id, market, has_strategy_col)
 
         if abs(delta_size) <= _SIZE_EPSILON:
             action = "none"
+            if episode is not None:
+                # AUTO-RESOLVE the episode. The pause is NOT lifted here —
+                # only human signoff un-pauses (GAP-2).
+                conn.execute(
+                    "UPDATE reconciliation_log SET resolved_at = ?, "
+                    "resolution = 'auto_matched' WHERE recon_id = ?",
+                    (ts, episode["recon_id"]),
+                )
+            # Durable 'none' audit row for every clean reconciled market
+            # (unchanged contract).
+            cols = "recon_id, ts, market, ledger_size, exchange_size, " \
+                   "delta_usd, action, resolved_at"
+            vals: list = [uuid.uuid4().hex, ts, market, lsize, esize,
+                          delta_usd, action, None]
+            if has_strategy_col:
+                cols += ", strategy_id"
+                vals.append(strategy_id)
+            conn.execute(
+                f"INSERT INTO reconciliation_log ({cols}) "
+                f"VALUES ({', '.join('?' for _ in vals)})", vals)
         else:
             _halt_strategy(conn, strategy_id, {
                 "market": market, "delta_usd": delta_usd,
                 "ledger_size": lsize, "exchange_size": esize,
             })
-            if delta_usd > threshold:
-                action = "paged"
-                alert(
-                    "critical",
-                    f"position reconciliation mismatch: {strategy_id}/{market}",
-                    f"ledger={lsize} exchange={esize} delta=${delta_usd:.2f} "
-                    f"(threshold ${threshold:.2f}) — strategy halted",
-                )
+            if episode is None:
+                # FIRST detection -> the episode's one INSERT.
+                paged = delta_usd > threshold
+                action = "paged" if paged else "halted_strategy"
+                cols = ("recon_id, ts, market, ledger_size, exchange_size, "
+                        "delta_usd, action, resolved_at, paged_delta_usd")
+                vals = [uuid.uuid4().hex, ts, market, lsize, esize,
+                        delta_usd, action, None,
+                        delta_usd if paged else None]
+                if has_strategy_col:
+                    cols += ", strategy_id"
+                    vals.append(strategy_id)
+                conn.execute(
+                    f"INSERT INTO reconciliation_log ({cols}) "
+                    f"VALUES ({', '.join('?' for _ in vals)})", vals)
+                if paged:
+                    _page(lsize, esize, market, delta_usd)
             else:
-                action = "halted_strategy"
+                # SUPERSEDE in place — no new row for a persisting mismatch.
+                baseline = episode["paged_delta_usd"]
+                if baseline is None:
+                    # Episode never paged: its first threshold crossing IS
+                    # its first page.
+                    paged = delta_usd > threshold
+                    repage_from = None
+                else:
+                    paged = delta_usd > REPAGE_GROWTH_FACTOR * float(baseline)
+                    repage_from = float(baseline)
+                action = "paged" if paged else "halted_strategy"
+                if paged:
+                    conn.execute(
+                        "UPDATE reconciliation_log SET ts = ?, "
+                        "ledger_size = ?, exchange_size = ?, delta_usd = ?, "
+                        "action = 'paged', paged_delta_usd = ? "
+                        "WHERE recon_id = ?",
+                        (ts, lsize, esize, delta_usd, delta_usd,
+                         episode["recon_id"]),
+                    )
+                    _page(lsize, esize, market, delta_usd,
+                          repage_from=repage_from)
+                else:
+                    conn.execute(
+                        "UPDATE reconciliation_log SET ts = ?, "
+                        "ledger_size = ?, exchange_size = ?, delta_usd = ? "
+                        "WHERE recon_id = ?",
+                        (ts, lsize, esize, delta_usd, episode["recon_id"]),
+                    )
 
-        conn.execute(
-            "INSERT INTO reconciliation_log (recon_id, ts, market, "
-            "ledger_size, exchange_size, delta_usd, action, resolved_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
-            (uuid.uuid4().hex, ts, market, lsize, esize, delta_usd, action),
-        )
         results.append(ReconciliationResult(
             strategy_id=strategy_id, market=market, ledger_size=lsize,
             exchange_size=esize, delta_usd=delta_usd, action=action,
