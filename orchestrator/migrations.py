@@ -656,6 +656,53 @@ def _m012_phase3_execution_tables(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m013_data_requests(conn: sqlite3.Connection) -> None:
+    """Phase 3 Data Team request pipeline (migration 13, KUBERA_V2_DESIGN.md
+    §1 lines 700-742).
+
+      - data_requests: the researcher -> Data Agent request queue. A request
+        carries the exact required-column schema (JSON), coverage (frequency,
+        market, min_start_date) and source hints so the Data Agent can build
+        the right dataset without guessing. status is CHECK-constrained to the
+        design enum (pending | building | qa | available | failed), matching
+        the orders.state precedent from migration 12. blocked_strategies
+        defaults to '[]' so duplicate submissions can json_insert into it
+        (design lines 818-846: duplicates bump priority + append, never
+        re-enqueue).
+
+    The CREATE is IF NOT EXISTS, so re-running is a no-op.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS data_requests (
+            request_id      TEXT PRIMARY KEY,
+            requested_by    TEXT,
+            status          TEXT NOT NULL DEFAULT 'pending' CHECK(status IN (
+                'pending', 'building', 'qa', 'available', 'failed'
+            )),
+            dataset_name    TEXT NOT NULL,
+            description     TEXT NOT NULL,
+            required_columns TEXT NOT NULL,
+            frequency       TEXT NOT NULL,
+            market          TEXT NOT NULL,
+            min_start_date  TEXT NOT NULL,
+            ideal_start_date TEXT,
+            source_hint     TEXT,
+            source_docs_url TEXT,
+            alternative_sources TEXT,
+            priority        INTEGER DEFAULT 1,
+            blocked_strategies TEXT DEFAULT '[]',
+            script_path     TEXT,
+            duckdb_table    TEXT,
+            quality_score   REAL,
+            created_at      TEXT,
+            fulfilled_at    TEXT,
+            failure_reason  TEXT
+        )
+        """
+    )
+
+
 # Ordered list of (version, description, fn). Append only; never renumber.
 MIGRATIONS: list[tuple[int, str, object]] = [
     (1, "flint bridge columns: strategies.venue_paper_id/venue_live_id/"
@@ -688,6 +735,9 @@ MIGRATIONS: list[tuple[int, str, object]] = [
     (12, "Phase 3: orders + reconciliation_log (KUBERA_V2_DESIGN.md §2b "
          "lines 1222-1267 — order state machine + position reconciliation)",
          _m012_phase3_execution_tables),
+    (13, "Phase 3: data_requests (KUBERA_V2_DESIGN.md §1 lines 700-742 — "
+         "Data Team request pipeline, P3-DAG-1)",
+         _m013_data_requests),
 ]
 
 

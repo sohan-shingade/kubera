@@ -181,7 +181,7 @@ def test_models_dict_has_role_aliases(runtime_mod):
     """Design rule: aliases, never dated snapshots."""
     assert runtime_mod.MODELS == {
         "researcher": "opus", "qsd": "sonnet", "tech": "sonnet",
-        "analyst": "sonnet", "verify": "haiku",
+        "analyst": "sonnet", "verify": "haiku", "data_agent": "sonnet",
     }
 
 

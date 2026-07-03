@@ -208,7 +208,10 @@ def test_fresh_db_records_all_migrations(fresh_db, migrations_mod):
     versions = [r[0] for r in rows]
     expected = [m[0] for m in migrations_mod.MIGRATIONS]
     assert versions == expected, f"recorded {versions}, expected {expected}"
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "expected migrations 001-012"
+    # Contiguous 1..N, registry-derived (no max-version literal, so this
+    # survives future migrations without churn — board ruling on #15).
+    assert versions == list(range(1, len(versions) + 1)), (
+        f"expected contiguous migrations 1..N, got {versions}")
     for v, applied_at, desc in rows:
         assert applied_at, f"version {v} missing applied_at"
         assert desc, f"version {v} missing description"
@@ -246,7 +249,8 @@ def test_runner_is_idempotent_second_run_noops(fresh_db, migrations_mod, ledger_
     finally:
         con.close()
     assert applied == [], f"expected no-op, runner re-applied {applied}"
-    assert before == after == 12
+    expected_max = max(m[0] for m in migrations_mod.MIGRATIONS)
+    assert before == after == expected_max
 
 
 def test_prod_like_db_with_columns_but_no_schema_version_is_baselined(
@@ -302,8 +306,9 @@ def test_prod_like_db_with_columns_but_no_schema_version_is_baselined(
         con.close()
 
     versions = [r[0] for r in rows]
-    assert versions == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], (
-        f"prod-like db must baseline to 1..12, got {versions}"
+    expected = [m[0] for m in migrations_mod.MIGRATIONS]
+    assert versions == expected, (
+        f"prod-like db must baseline to every registered migration, got {versions}"
     )
     # No column should have been dropped/changed by the baseline run.
     assert strat_after == strat_before, "runner mutated strategies columns"
@@ -417,7 +422,9 @@ def test_pre_6_db_upgrades_to_sdk_columns(tmp_path, migrations_mod, ledger_mod):
     finally:
         con.close()
 
-    assert applied == [6, 7, 8, 9, 10, 11, 12], f"expected migrations 6-12 to apply, got {applied}"
+    expected_applied = [m[0] for m in migrations_mod.MIGRATIONS if m[0] >= 6]
+    assert applied == expected_applied, (
+        f"expected migrations {expected_applied} to apply, got {applied}")
     assert {"cost_usd", "session_sdk_id", "model"} <= post_cols
 
 

@@ -173,6 +173,109 @@ async def submit_strategy_tool(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# The request_data tool (KUBERA_V2_DESIGN.md §1 lines 745-765, P3-DAG-1/E14):
+# the researcher flags missing data and moves on — fulfillment is async via
+# the Data Agent; the dataset appears in the catalog for the NEXT cycle.
+# Validation and dedup (priority bump + blocked_strategies append, never
+# re-enqueue) live in datax.requests.submit_data_request, not here.
+_REQUEST_DATA_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "dataset_name": {
+            "type": "string",
+            "description": "Identifier-safe dataset name, e.g. "
+                           "hyperliquid_sol_liquidations_hourly. Becomes the "
+                           "DuckDB table name.",
+        },
+        "description": {
+            "type": "string",
+            "description": "Human-readable purpose of the dataset.",
+        },
+        "required_columns": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "type": {"type": "string"},
+                    "description": {"type": "string"},
+                },
+                "required": ["name", "type"],
+            },
+            "description": "Exact column specs the dataset must have.",
+        },
+        "frequency": {
+            "type": "string",
+            "enum": ["1h", "1d", "8h", "tick"],
+        },
+        "market": {
+            "type": "string",
+            "description": "e.g. SOL-PERP, BTC-PERP, or ALL.",
+        },
+        "min_start_date": {
+            "type": "string",
+            "description": "Earliest date needed, e.g. 2024-01-01.",
+        },
+        "source_hint": {
+            "type": "string",
+            "description": "Where to look, e.g. 'try Hyperliquid API /info'.",
+        },
+        "priority": {
+            "type": "integer",
+            "description": "1=nice-to-have .. 5=blocks multiple strategies.",
+        },
+        "strategy_id": {
+            "type": "string",
+            "description": "Strategy blocked on this data, if any.",
+        },
+        "requested_by": {
+            "type": "string",
+            "description": "Your agent id.",
+        },
+    },
+    "required": ["dataset_name", "description", "required_columns",
+                 "frequency", "market", "min_start_date"],
+}
+
+
+@tool("request_data", "Request a new dataset from the Data Team. Fulfilled "
+                      "asynchronously — do NOT wait for it; use available "
+                      "data this session and the dataset will be in the "
+                      "catalog on a future cycle. Duplicate requests bump "
+                      "the existing request's priority instead of "
+                      "re-enqueueing.", _REQUEST_DATA_SCHEMA)
+async def request_data_tool(args: dict[str, Any]) -> dict[str, Any]:
+    from datax.requests import submit_data_request
+    from orchestrator.ledger import ledger
+
+    kwargs = {k: args[k] for k in (
+        "dataset_name", "description", "required_columns", "frequency",
+        "market", "min_start_date", "source_hint", "priority", "strategy_id",
+        "requested_by") if k in args}
+
+    try:
+        with ledger() as conn:
+            out = submit_data_request(conn, **kwargs)
+    except ValueError as exc:
+        return {"content": [{"type": "text", "text":
+                f"REJECTED: {exc}. Fix the request and resubmit."}]}
+
+    status = out["status"]
+    if status == "already_available":
+        text = (f"ALREADY AVAILABLE: dataset {out['dataset_id']} covers this "
+                "request — query the data catalog and use it now.")
+    elif status == "already_in_progress":
+        text = (f"ALREADY IN PROGRESS: request {out['request_id']} covers "
+                f"this dataset (priority now {out['priority']}). Your "
+                "strategy was added to its blocked list. Use available data "
+                "this session.")
+    else:
+        text = (f"QUEUED: request {out['request_id']} filed at queue "
+                f"position {out['queue_position']}. Fulfilled "
+                "asynchronously — use available data this session.")
+    return {"content": [{"type": "text", "text": text}]}
+
+
 # Module-level per-session pre-flight state. The SDK runs one researcher session
 # as one process; a fresh SubmitSession is created on first submit and reused
 # across that session's tool turns so the resubmit budget is enforced.
@@ -202,5 +305,5 @@ def build_researcher_mcp_server():
     return create_sdk_mcp_server(
         name="kubera_researcher",
         version="1.0.0",
-        tools=[submit_signal_tool, submit_strategy_tool],
+        tools=[submit_signal_tool, submit_strategy_tool, request_data_tool],
     )

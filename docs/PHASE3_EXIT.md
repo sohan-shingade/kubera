@@ -166,13 +166,17 @@ autonomous build agent; they need Sohan (or whoever holds the venue/infra accoun
 
 ## Data Agent (`data/` or equivalent, §1)
 
-- [ ] **E14 Data Agent role + request pipeline** — one Sonnet LLM agent per
+- [x] **E14 Data Agent role + request pipeline** — one Sonnet LLM agent per
       `data_request`; receives the structured request with an exact required-column
       schema (design lines ~767-804); outputs a **committed** ETL script (not
       ephemeral code), matching the existing `download_*.py` pattern. Dedup via
       `(source, symbol, date_range)` cache key (design line ~640); duplicate requests
       bump priority and append to `blocked_strategies` rather than re-enqueueing
       (design lines ~818-846). Board: P3-DAG-1 (#15, owned by data-sandbox).
+      Evidence: migration 13 (`data_requests`), `datax/requests.py`,
+      `datax/data_agent.py`, `prompts/data_agent_v1.md`, researcher
+      `request_data` tool in `orchestrator/agent_tools.py`;
+      `tests/test_migration_13.py` + `tests/test_data_agent.py` (RED-first).
 - [ ] **E15 deterministic ETL runner + Data QA gate** — the Data Agent **writes**
       scripts; it never executes them (design line ~806, closes the fabricated-data
       gap). A deterministic runner executes registered scripts (also on their update
