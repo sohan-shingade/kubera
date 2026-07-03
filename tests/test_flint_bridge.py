@@ -1567,6 +1567,80 @@ def test_tick_dispatches_one_researcher_when_throttle_clear(tmp_path: Path, monk
     )
 
 
+def test_tick_dispatch_survives_ambient_real_firm_halt(tmp_path: Path, monkeypatch) -> None:
+    """Board #27: test_tick_dispatches_one_researcher_when_throttle_clear
+    failed whenever the checkout's REAL firm/HALT existed (it is deliberately
+    parked right now on the operator's checkout as a safety measure). The
+    test patches scheduler.FIRM_ROOT + orchestrator.FIRM_ROOT, and tick()'s
+    own top-of-tick HALT check resolves those at call time — but
+    tick(mock=False) also consults spend_breaker.should_block_dispatch(),
+    whose HALT path was a module-level constant bound at import time to the
+    checkout's production firm/HALT (the June-2026 ledger-wipe class:
+    def-time path binding routing reads/writes to prod). With the real HALT
+    present, every real-mode dispatch was refused and the test saw 0 spawns.
+
+    Reproduction: ensure the checkout's real firm/HALT exists, then re-run
+    the dispatch test — it must pass regardless of ambient HALT state.
+
+    SAFETY: if firm/HALT already exists (parked by the operator) this test
+    does NOT create or delete anything — it must never remove a HALT it did
+    not create."""
+    import orchestrator.scheduler as sched
+    import pytest
+
+    real_firm = Path(sched.__file__).resolve().parent.parent / "firm"
+    real_halt = real_firm / "HALT"
+    created = False
+    if not real_halt.exists():
+        real_firm.mkdir(parents=True, exist_ok=True)
+        real_halt.touch()
+        created = True
+    try:
+        sub = tmp_path / "under_ambient_halt"
+        sub.mkdir()
+        with pytest.MonkeyPatch.context() as mp:
+            test_tick_dispatches_one_researcher_when_throttle_clear(sub, mp)
+    finally:
+        # Restore ONLY what we created; never remove a pre-existing HALT.
+        if created and real_halt.exists():
+            real_halt.unlink()
+
+
+def test_tick_refuses_when_halt_in_patched_firm_root(tmp_path: Path, monkeypatch) -> None:
+    """Board #27 complement: HALT in the TEMP (patched) firm root must still
+    fire the refusal — both at tick()'s top-of-tick check and at the
+    spend-breaker level (should_block_dispatch must resolve the patched
+    firm root at call time, not the import-time production path)."""
+    import importlib
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "HALT").touch()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    init_ledger(ledger_path)
+
+    from orchestrator.scheduler import tick
+    result = tick(mock=False)
+    assert result.get("halted") is True, (
+        f"tick() must refuse when HALT exists in the patched firm root; got {result}"
+    )
+
+    from orchestrator import spend_breaker
+    assert spend_breaker.should_block_dispatch() is True, (
+        "should_block_dispatch() must see the HALT in the patched "
+        "orchestrator.FIRM_ROOT (call-time resolution), not consult the "
+        "import-time production path"
+    )
+
+
 def test_tick_warns_when_role_unstaffed(tmp_path: Path, monkeypatch, capsys) -> None:
     """Phase 3 bug (2026-04-17): scheduler ran 2 ticks producing 7 submissions
     that all backed up in `under_review` because no QSD agent was registered.

@@ -13,8 +13,14 @@ for the current UTC day) rather than a separate counter — no new state to
 drift out of sync with the source of truth. Limits come from
 strategy_config.yaml (defaults 15 USD / 25 sessions).
 
-FIRM_ROOT / HALT_FILE are module-level so tests can monkeypatch them to a
-tmp_path. The real firm/HALT is a production path — never touched by tests.
+The firm root (and thus firm/HALT) is resolved at CALL time from the
+canonical `orchestrator.FIRM_ROOT` — the same call-time-resolution pattern
+as ledger()/LEDGER_PATH — so a test's monkeypatched FIRM_ROOT is honored.
+Board #27: these were import-time module constants, so every breaker
+read (should_block_dispatch/breaker_status) AND the trip WRITE targeted
+the production firm/HALT no matter what a test patched — the same def-time
+path-binding class as the 2026-06 ledger-wipe incident. The real firm/HALT
+is a production path — never touched by tests.
 """
 from __future__ import annotations
 
@@ -26,8 +32,17 @@ from orchestrator import alerts as _alerts
 from orchestrator import strategy_config as _sc
 
 ROOT = Path(__file__).resolve().parent.parent
-FIRM_ROOT = ROOT / "firm"
-HALT_FILE = FIRM_ROOT / "HALT"
+
+
+def _firm_root() -> Path:
+    """Canonical firm root, resolved at call time (orchestrator.FIRM_ROOT —
+    monkeypatch THAT in tests, never a copy bound at import)."""
+    import orchestrator
+    return orchestrator.FIRM_ROOT
+
+
+def _halt_file() -> Path:
+    return _firm_root() / "HALT"
 
 
 def _today_prefix() -> str:
@@ -64,21 +79,22 @@ def breaker_status() -> dict:
         "spend_limit_usd": spend_limit,
         "sessions_limit": sessions_limit,
         "tripped": tripped,
-        "halt_present": HALT_FILE.exists(),
+        "halt_present": _halt_file().exists(),
     }
 
 
 def _trip(spend_today: float, sessions_today: float,
           spend_limit: float, sessions_limit: int) -> None:
     """Touch HALT (halts dispatch system-wide) and page the operator."""
-    FIRM_ROOT.mkdir(parents=True, exist_ok=True)
-    HALT_FILE.touch()
+    halt_file = _halt_file()
+    halt_file.parent.mkdir(parents=True, exist_ok=True)
+    halt_file.touch()
     _alerts.alert(
         "critical",
         "Spend breaker tripped",
         f"Daily limit exceeded — spend_today=${spend_today:.2f} "
         f"(limit ${spend_limit:.2f}), sessions_today={sessions_today} "
-        f"(limit {sessions_limit}). Touched {HALT_FILE}; dispatch halted "
+        f"(limit {sessions_limit}). Touched {halt_file}; dispatch halted "
         f"system-wide. Investigate before removing HALT.",
     )
 
@@ -116,6 +132,6 @@ def should_block_dispatch() -> bool:
     today's aggregates. The scheduler's existing HALT check is the primary
     gate; this is the breaker-aware equivalent for callers that want to ask
     explicitly before enqueueing."""
-    if HALT_FILE.exists():
+    if _halt_file().exists():
         return True
     return breaker_status()["tripped"]

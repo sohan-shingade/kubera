@@ -10,8 +10,9 @@ Tests-first (CLAUDE.md bug loop). Invariants this restores:
     scheduler's dispatch gate refuses further dispatch.
 
 CRITICAL: firm/HALT is a real production path. Every test uses tmp_path with a
-monkeypatched HALT_FILE/FIRM_ROOT and a temp ledger DB. The real firm/ is never
-touched.
+monkeypatched orchestrator.FIRM_ROOT (the canonical firm root the breaker
+resolves at call time — board #27; it previously bound its own copy at import
+time) and a temp ledger DB. The real firm/ is never touched.
 """
 from __future__ import annotations
 
@@ -43,8 +44,8 @@ def env(tmp_path, monkeypatch, ledger_mod, breaker_mod):
     halt = firm / "HALT"
     db_path = firm / "ledger.db"
     monkeypatch.setattr(ledger_mod, "LEDGER_PATH", db_path)
-    monkeypatch.setattr(breaker_mod, "FIRM_ROOT", firm)
-    monkeypatch.setattr(breaker_mod, "HALT_FILE", halt)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm)
     ledger_mod.init_ledger(path=db_path, seed_rules=False)
 
     class Env:
