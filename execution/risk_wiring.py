@@ -38,6 +38,27 @@ Two paths:
      batch job reads the orders table. No new schema is introduced here;
      migrations are a different task's ownership boundary.
 
+     Fill idempotency across restarts (board #28): _apply_fill_to_orders
+     records every observed fill in applied_fills (migration 15, keyed on
+     (cloid, tid)) BEFORE applying it, and derives orders.filled_size /
+     avg_fill_px / fees_paid as a SUM / notional-weighted-average over that
+     table rather than accumulating prior+new. This makes a WS snapshot
+     replay of an already-seen tid a true no-op — ws_listener.py's
+     _seen_fill_tids dedup is in-memory only and does not survive a
+     restart. Precedence vs execution/resolver.py's startup resolver
+     (rule 2), which writes orders.filled_size ABSOLUTELY from a REST
+     query and does NOT touch applied_fills (REST gives a total, not
+     per-fill tids): the resolver's absolute write is authoritative
+     immediately after it runs — it is what filled_size reads as until the
+     next fill event — but the moment on_fill next fires, the
+     applied_fills-derived sum takes over as the value going forward. In
+     the normal case (a partial fill only ever reaches that state via a
+     prior on_fill call) applied_fills already reflects the resolver's
+     number and derivation is a no-op; the periodic reconciler
+     (execution/reconciler.py) is the fail-safe for the residual edge case
+     where WS history is incomplete (e.g. fills applied before migration
+     15 existed).
+
   2. Periodic (thin wiring, NOT a reimplementation): execution.reconciler.
      run_ops_cron already IS the 5-min reconciliation + economic-liveness
      entrypoint (P3-REC/P3-ELA, landed in e23344b). run_ops_cron_tick() is
@@ -355,30 +376,51 @@ class RiskEventWiring:
         if fill_size is None or fill_px is None:
             return
 
-        prior_filled = float(row["filled_size"] or 0.0)
-        prior_avg_px = float(row["avg_fill_px"]) if row["avg_fill_px"] is not None else None
-        prior_fees = float(row["fees_paid"] or 0.0)
+        cloid = row["cloid"]
+        tid = fill.get("tid")
+        tid_key = str(tid) if tid is not None else None
         new_size = float(fill_size)
         new_px = float(fill_px)
         new_fee = float(fill.get("fee") or 0.0)
 
-        new_filled = prior_filled + new_size
-        # Notional-weighted average fill price across accumulated fills.
-        new_avg_px = (
-            new_px if prior_filled <= 0.0 or prior_avg_px is None
-            else (prior_filled * prior_avg_px + new_size * new_px) / new_filled
+        # Durable, cross-restart fill dedup (board #28): record this fill in
+        # applied_fills BEFORE applying it. INSERT OR IGNORE means a replayed
+        # tid (e.g. a WS snapshot re-delivery after restart — ws_listener's
+        # _seen_fill_tids dedup is in-memory only) is a genuine no-op — skip
+        # processing entirely rather than re-deriving from an unchanged sum.
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO applied_fills (cloid, tid, size, px, fee, ts) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (cloid, tid_key, new_size, new_px, new_fee, self._clock().isoformat()),
         )
+        self._conn.commit()  # persist the fill record regardless of transition outcome
+        if cur.rowcount == 0:
+            return  # already applied — replay, not a new fill
+
+        # filled_size/avg_fill_px/fees_paid are DERIVED from applied_fills
+        # (SUM / notional-weighted average), not accumulated prior+new. See
+        # this module's docstring for why: it makes replay idempotent AND
+        # avoids the REST-absolute-vs-WS-additive war with resolver.py's
+        # startup writes.
+        agg = self._conn.execute(
+            "SELECT SUM(size), SUM(size * px), SUM(fee) FROM applied_fills "
+            "WHERE cloid = ?",
+            (cloid,),
+        ).fetchone()
+        new_filled = float(agg[0] or 0.0)
+        new_avg_px = (agg[1] / new_filled) if new_filled > 0.0 else None
+        new_fees = float(agg[2] or 0.0)
         new_state = "filled" if new_filled >= float(row["size"]) - 1e-9 else "partial"
 
         try:
             order_machine.transition(
-                self._conn, row["cloid"], new_state,
+                self._conn, cloid, new_state,
                 filled_size=new_filled,
                 avg_fill_px=new_avg_px,
-                fees_paid=prior_fees + new_fee,
+                fees_paid=new_fees,
             )
         except order_machine.IllegalTransition as e:
-            _LOG.warning("risk_wiring: fill for cloid=%s rejected: %s", row["cloid"], e)
+            _LOG.warning("risk_wiring: fill for cloid=%s rejected: %s", cloid, e)
 
 
 # ---------------------------------------------------------------------------

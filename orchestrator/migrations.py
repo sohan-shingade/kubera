@@ -767,6 +767,47 @@ def _m014_catalog_adoption_and_recon_strategy_id(conn: sqlite3.Connection) -> No
     ensure_episode_schema(conn)
 
 
+def _m015_applied_fills(conn: sqlite3.Connection) -> None:
+    """Migration 15 (board #28): applied_fills — durable per-fill ledger so
+    fill application is idempotent across process restarts.
+
+    Bug: execution/risk_wiring.py::_apply_fill_to_orders applied fills
+    ADDITIVELY (prior_filled + new); execution/ws_listener.py's
+    _seen_fill_tids replay-dedup is in-memory only (lost on restart); and
+    execution/resolver.py's startup resolver writes orders.filled_size
+    ABSOLUTELY from a REST query (rule 2). A restart mid-partial-fill (e.g.
+    6 of 10 units filled, order still resting) let the resolver set
+    filled_size=6 from REST, then a WS snapshot replay re-delivered the
+    already-applied tid — the additive path double-counted it (6+6=12),
+    slipping a bogus partial->filled transition past the guard meant to
+    catch that, leaving the remaining 4 units unmanaged and eventually
+    tripping a false reconciler halt.
+
+    applied_fills(cloid, tid) is the durable, cross-restart fill-dedup key:
+    every observed fill is INSERT OR IGNORE'd here before being applied, and
+    orders.filled_size / avg_fill_px / fees_paid are DERIVED (SUM / notional-
+    weighted average) from this table rather than accumulated incrementally
+    — replaying the same tid is then a true no-op. See execution/
+    risk_wiring.py's module docstring for the REST-absolute-vs-WS-additive
+    precedence this establishes.
+
+    CREATE TABLE IF NOT EXISTS — re-running is a no-op.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS applied_fills (
+            cloid   TEXT NOT NULL,
+            tid     TEXT,
+            size    REAL NOT NULL,
+            px      REAL,
+            fee     REAL DEFAULT 0,
+            ts      TEXT,
+            PRIMARY KEY (cloid, tid)
+        )
+        """
+    )
+
+
 # Ordered list of (version, description, fn). Append only; never renumber.
 MIGRATIONS: list[tuple[int, str, object]] = [
     (1, "flint bridge columns: strategies.venue_paper_id/venue_live_id/"
@@ -807,6 +848,9 @@ MIGRATIONS: list[tuple[int, str, object]] = [
          "reconciliation_log.strategy_id, resolution, paged_delta_usd "
          "(board #22 / #24 episode lifecycle)",
          _m014_catalog_adoption_and_recon_strategy_id),
+    (15, "Phase 3: applied_fills — durable per-fill ledger for idempotent "
+         "fill application across restarts (board #28)",
+         _m015_applied_fills),
 ]
 
 

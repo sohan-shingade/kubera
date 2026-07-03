@@ -325,6 +325,52 @@ def test_on_fill_terminal_order_never_re_applied(conn):
     assert row["fees_paid"] == pytest.approx(1.0)
 
 
+def test_on_fill_replay_of_applied_tid_is_idempotent_across_restart(conn):
+    """Board #28: a WS snapshot replay of an already-applied tid must be a
+    true no-op — filled_size must NOT double-count. Simulates a restart
+    mid-partial-fill: the startup resolver's REST query wrote filled_size=6
+    absolutely (execution/resolver.py:116-119), and the fill that produced
+    that 6 was already recorded in applied_fills (as on_fill itself would
+    have done pre-crash). A WS reconnect snapshot then re-delivers the SAME
+    tid — execution/ws_listener.py's in-memory _seen_fill_tids dedup does
+    not survive the restart, so on_fill sees it again."""
+    m = _mod()
+    _insert_order(conn, cloid="c1", exchange_oid="1001", state="partial",
+                   size=10.0, filled_size=6.0, avg_fill_px=100.0, fees_paid=3.0)
+    conn.execute(
+        "INSERT INTO applied_fills (cloid, tid, size, px, fee, ts) "
+        "VALUES ('c1', 'T1', 6.0, 100.0, 3.0, '2026-07-01T00:00:00+00:00')"
+    )
+    conn.commit()
+
+    wiring = m.RiskEventWiring(
+        conn, halt_file=NOWHERE_HALT,
+        portfolio_snapshot_fn=lambda: calm_snapshot(),
+        clock=lambda: NOW,
+    )
+    # Replay: same tid, same fill data — the WS snapshot re-delivery.
+    wiring.on_fill({"oid": 1001, "sz": "6.0", "px": "100.0", "fee": "3.0", "tid": "T1"})
+
+    row = conn.execute(
+        "SELECT state, filled_size, fees_paid FROM orders WHERE cloid='c1'"
+    ).fetchone()
+    assert row["state"] == "partial"
+    assert row["filled_size"] == pytest.approx(6.0)
+    assert row["fees_paid"] == pytest.approx(3.0)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM applied_fills WHERE cloid='c1'"
+    ).fetchone()[0] == 1  # replay did not add a second row
+
+    # A genuinely NEW tid completes the order legitimately.
+    wiring.on_fill({"oid": 1001, "sz": "4.0", "px": "101.0", "fee": "1.0", "tid": "T2"})
+    row = conn.execute(
+        "SELECT state, filled_size, fees_paid FROM orders WHERE cloid='c1'"
+    ).fetchone()
+    assert row["state"] == "filled"
+    assert row["filled_size"] == pytest.approx(10.0)
+    assert row["fees_paid"] == pytest.approx(4.0)
+
+
 def test_on_fill_reads_drawdown_tracker_into_breaker_check(conn):
     """Strategy drawdown above the seeded threshold (20%) fires priority-7
     retire — proves drawdown_tracker (maintained elsewhere by
