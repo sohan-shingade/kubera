@@ -556,9 +556,14 @@ def test_episode_key_uses_strategy_id_once_migration_14_lands(conn):
     """Forward-compat runtime check: when reconciliation_log.strategy_id
     exists (migration 14, exec-core lineage), episodes are keyed per
     (strategy_id, market) and the INSERT carries strategy_id — two
-    strategies drifting on the same market get separate episodes."""
-    conn.execute(
-        "ALTER TABLE reconciliation_log ADD COLUMN strategy_id TEXT")
+    strategies drifting on the same market get separate episodes.
+
+    Migration 14 has since landed, so fresh ledgers already carry the
+    column; the ALTER is guarded to stay valid either way."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(reconciliation_log)")}
+    if "strategy_id" not in cols:
+        conn.execute(
+            "ALTER TABLE reconciliation_log ADD COLUMN strategy_id TEXT")
     _make_agent_and_signal(conn)
     _make_strategy(conn, "S1", stage="live_real")
     _make_strategy(conn, "S2", stage="live_real")

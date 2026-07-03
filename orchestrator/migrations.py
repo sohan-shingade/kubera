@@ -703,6 +703,70 @@ def _m013_data_requests(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m014_catalog_adoption_and_recon_strategy_id(conn: sqlite3.Connection) -> None:
+    """Migration 14 (board #22), two parts:
+
+      (a) ADOPT data_catalog + listings into the numbered flow. Both were
+          created lazily by datax/catalog.py::ensure_schema (commit 521ce85)
+          — invisible to schema_version and absent from fresh ledgers until
+          `kub market add` happened to run. Schemas below are copied EXACTLY
+          from datax/catalog.py (which now points here as the source of
+          truth). CREATE TABLE IF NOT EXISTS — existing DBs whose tables
+          were lazily created (possibly with rows) are unaffected.
+      (b) reconciliation_log.strategy_id (nullable TEXT, column-guarded).
+          Migration 12's table has market but no strategy_id, so same-market
+          positions across sub-accounts were indistinguishable in the audit
+          log. execution/reconciler.py (#24) keys episodes on
+          (strategy_id, market) at runtime once this column exists — its
+          INSERT already carries the column conditionally, nothing to change
+          there. Also formalizes #24's episode-lifecycle columns
+          (resolution, paged_delta_usd) by calling its own idempotent
+          ensure_episode_schema, so fresh/migrated ledgers don't depend on a
+          reconciliation pass having run. Import is function-local:
+          execution.reconciler imports orchestrator.alerts, so a module-scope
+          import here would create an import cycle at package-init time.
+    """
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS data_catalog (
+            dataset_id      TEXT PRIMARY KEY,
+            name            TEXT,
+            description     TEXT,
+            source          TEXT,
+            asset_class     TEXT,
+            frequency       TEXT,
+            start_date      TEXT,
+            end_date        TEXT,
+            update_schedule TEXT,
+            duckdb_table    TEXT,
+            schema          TEXT,
+            row_count       INTEGER,
+            quality_score   REAL,
+            quality_notes   TEXT,
+            pit_verified    BOOLEAN,
+            last_qa_at      TEXT,
+            status          TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS listings (
+            market       TEXT NOT NULL,
+            venue        TEXT NOT NULL,
+            listed_at    TEXT NOT NULL,
+            delisted_at  TEXT,
+            PRIMARY KEY (market, venue, listed_at)
+        )
+        """
+    )
+    if "strategy_id" not in _table_columns(conn, "reconciliation_log"):
+        conn.execute(
+            "ALTER TABLE reconciliation_log ADD COLUMN strategy_id TEXT")
+    from execution.reconciler import ensure_episode_schema
+    ensure_episode_schema(conn)
+
+
 # Ordered list of (version, description, fn). Append only; never renumber.
 MIGRATIONS: list[tuple[int, str, object]] = [
     (1, "flint bridge columns: strategies.venue_paper_id/venue_live_id/"
@@ -738,6 +802,11 @@ MIGRATIONS: list[tuple[int, str, object]] = [
     (13, "Phase 3: data_requests (KUBERA_V2_DESIGN.md §1 lines 700-742 — "
          "Data Team request pipeline, P3-DAG-1)",
          _m013_data_requests),
+    (14, "Phase 3: adopt data_catalog + listings into the numbered flow "
+         "(previously lazy via datax/catalog.py::ensure_schema) + "
+         "reconciliation_log.strategy_id, resolution, paged_delta_usd "
+         "(board #22 / #24 episode lifecycle)",
+         _m014_catalog_adoption_and_recon_strategy_id),
 ]
 
 

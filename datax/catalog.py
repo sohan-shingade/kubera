@@ -17,7 +17,16 @@ import sqlite3
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    """Create data_catalog + listings if absent. Idempotent."""
+    """Create data_catalog + listings if absent. Idempotent.
+
+    NOTE (board #22): these tables are now part of the numbered migration
+    flow — migration 14 in orchestrator/migrations.py is the source of
+    truth for their schemas (and orchestrator/ledger.py's SCHEMA mirrors
+    them for fresh installs). This lazy path remains only as a safety net
+    for callers hitting a DB that predates migration 14; any schema change
+    MUST go through a new numbered migration and be reflected in all three
+    places.
+    """
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS data_catalog (

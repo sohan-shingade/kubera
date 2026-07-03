@@ -587,15 +587,22 @@ CREATE TABLE IF NOT EXISTS orders (
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
+-- strategy_id + resolution + paged_delta_usd landed in migration 14 (board
+-- #22/#24): strategy_id disambiguates same-market positions across
+-- sub-accounts; resolution/paged_delta_usd are the episode-lifecycle columns
+-- owned by execution/reconciler.py::ensure_episode_schema.
 CREATE TABLE IF NOT EXISTS reconciliation_log (
-    recon_id      TEXT PRIMARY KEY,
-    ts            TEXT NOT NULL,
-    market        TEXT,
-    ledger_size   REAL,
-    exchange_size REAL,
-    delta_usd     REAL,
-    action        TEXT CHECK(action IN ('none', 'halted_strategy', 'paged')),
-    resolved_at   TEXT
+    recon_id        TEXT PRIMARY KEY,
+    ts              TEXT NOT NULL,
+    market          TEXT,
+    strategy_id     TEXT,
+    ledger_size     REAL,
+    exchange_size   REAL,
+    delta_usd       REAL,
+    action          TEXT CHECK(action IN ('none', 'halted_strategy', 'paged')),
+    resolved_at     TEXT,
+    resolution      TEXT,
+    paged_delta_usd REAL
 );
 
 -- Phase 3 Data Team (migration 13; KUBERA_V2_DESIGN.md §1 lines 700-742).
@@ -625,6 +632,38 @@ CREATE TABLE IF NOT EXISTS data_requests (
     created_at      TEXT,
     fulfilled_at    TEXT,
     failure_reason  TEXT
+);
+
+-- Data catalog + PIT listings (migration 14; adopted from the former lazy
+-- creation in datax/catalog.py::ensure_schema — that module documents
+-- migration 14 as the source of truth for these schemas). Mirrored here so
+-- a fresh init_ledger() carries them canonically, exactly as the
+-- migration-12/13 tables are mirrored above.
+CREATE TABLE IF NOT EXISTS data_catalog (
+    dataset_id      TEXT PRIMARY KEY,
+    name            TEXT,
+    description     TEXT,
+    source          TEXT,
+    asset_class     TEXT,
+    frequency       TEXT,
+    start_date      TEXT,
+    end_date        TEXT,
+    update_schedule TEXT,
+    duckdb_table    TEXT,
+    schema          TEXT,
+    row_count       INTEGER,
+    quality_score   REAL,
+    quality_notes   TEXT,
+    pit_verified    BOOLEAN,
+    last_qa_at      TEXT,
+    status          TEXT
+);
+CREATE TABLE IF NOT EXISTS listings (
+    market       TEXT NOT NULL,
+    venue        TEXT NOT NULL,
+    listed_at    TEXT NOT NULL,
+    delisted_at  TEXT,
+    PRIMARY KEY (market, venue, listed_at)
 );
 """
 
