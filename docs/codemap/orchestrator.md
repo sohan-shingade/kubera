@@ -1,5 +1,5 @@
 # codemap: orchestrator/
-generated from eed35fe by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 9aba912 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## orchestrator/__init__.py
 - `def _gen_id(prefix) -> str`
@@ -183,6 +183,7 @@ imports: orchestrator, orchestrator.ledger, orchestrator.scheduler
 
 ## orchestrator/migrations.py
 > Numbered migration runner + schema_version (P0.4).
+imports: execution.reconciler
 - `def _utcnow() -> str`
 - `def _table_columns(conn, table) -> set[str]`
 - `def _m001_flint_columns(conn) -> None` — strategies.{venue_paper_id, venue_live_id, last_paper_poll_ts};
@@ -198,6 +199,7 @@ imports: orchestrator, orchestrator.ledger, orchestrator.scheduler
 - `def _m011_paper_equity_funding(conn) -> None` — paper_equity.funding — per-bar signed funding cash flow (USD).
 - `def _m012_phase3_execution_tables(conn) -> None` — Phase 3 execution tables (migration 12, KUBERA_V2_DESIGN.md §2b lines 1222-1267).
 - `def _m013_data_requests(conn) -> None` — Phase 3 Data Team request pipeline (migration 13, KUBERA_V2_DESIGN.md
+- `def _m014_catalog_adoption_and_recon_strategy_id(conn) -> None` — Migration 14 (board #22), two parts:
 - `def _ensure_schema_version_table(conn) -> None`
 - `def current_version(conn) -> int` — Highest applied migration version, or 0 if none / table missing.
 - `def run_migrations(conn) -> list[int]` — Apply every migration with version > current max, each in its own
@@ -278,6 +280,8 @@ imports: orchestrator, orchestrator.ledger
 ## orchestrator/spend_breaker.py
 > P0.7 — hard spend breaker (KUBERA_V2_DESIGN.md §7 THROUGHPUT, audit H5).
 imports: orchestrator
+- `def _firm_root() -> Path` — Canonical firm root, resolved at call time (orchestrator.FIRM_ROOT —
+- `def _halt_file() -> Path`
 - `def _today_prefix() -> str`
 - `def _today_aggregates() -> tuple[float, int]` — (spend_today_usd, sessions_today) from the sessions table for today.
 - `def breaker_status() -> dict` — Snapshot of today's spend/session aggregates vs. the configured limits.

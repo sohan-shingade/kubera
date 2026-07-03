@@ -1,5 +1,5 @@
 # codemap: paper/
-generated from eed35fe by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 9aba912 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## paper/__init__.py
 > Kubera v2 Phase 2 paper trading (forward-sim) layer (KUBERA_V2_DESIGN.md §4).
