@@ -67,6 +67,7 @@ def test_real_mode_researcher_dispatch_does_not_use_v1_hardcoded_prompt(
 
     This test FAILS before the fix and passes after.
     """
+    import orchestrator
     import orchestrator.scheduler as sched
     import orchestrator.strategy_config as _sc
 
@@ -77,7 +78,12 @@ def test_real_mode_researcher_dispatch_does_not_use_v1_hardcoded_prompt(
     # Route tick() through SDK backend so _use_sdk = True.
     monkeypatch.setattr(_sc, "agent_backend", lambda: "sdk")
 
-    # Patch FIRM_ROOT so HALT file check uses a temp dir (no HALT file).
+    # Patch orchestrator.FIRM_ROOT (the canonical, call-time-resolved knob —
+    # see orchestrator/scheduler.py's _firm_root()) so the HALT file check uses
+    # a temp dir (no HALT file). Also patch the deprecated scheduler.FIRM_ROOT
+    # alias for good measure (mirrors tests/test_agent_tools.py's
+    # fresh_orchestrator fixture); scheduler.py itself no longer reads it.
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", tmp_path)
     monkeypatch.setattr(sched, "FIRM_ROOT", tmp_path)
 
     # Neutralize auto_promote and paper-tick (unrelated to the tested path).
@@ -138,6 +144,7 @@ def test_real_mode_researcher_dispatch_passes_researcher_v2_system_prompt(
     This test FAILS before the fix (no system_prompt kwarg at all) and passes
     after (system_prompt contains the v2 static prompt text).
     """
+    import orchestrator
     import orchestrator.scheduler as sched
     import orchestrator.strategy_config as _sc
 
@@ -146,6 +153,10 @@ def test_real_mode_researcher_dispatch_passes_researcher_v2_system_prompt(
     conn.close()
 
     monkeypatch.setattr(_sc, "agent_backend", lambda: "sdk")
+    # Patch orchestrator.FIRM_ROOT (canonical, call-time-resolved) so the HALT
+    # check uses a temp dir; scheduler.FIRM_ROOT is a deprecated alias no
+    # longer read internally, patched here too for belt-and-suspenders.
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", tmp_path)
     monkeypatch.setattr(sched, "FIRM_ROOT", tmp_path)
     monkeypatch.setattr(sched, "auto_promote", lambda: [])
     monkeypatch.setattr(sched, "tick_paper_trading", lambda mock_mode=False: 0)
@@ -208,6 +219,7 @@ def test_real_mode_researcher_dispatch_calls_build_dynamic_context(
     This test FAILS before the fix (build_dynamic_context is dead code in
     production) and passes after the wire is connected.
     """
+    import orchestrator
     import orchestrator.scheduler as sched
     import orchestrator.strategy_config as _sc
     import research.context as ctx
@@ -217,6 +229,10 @@ def test_real_mode_researcher_dispatch_calls_build_dynamic_context(
     conn.close()
 
     monkeypatch.setattr(_sc, "agent_backend", lambda: "sdk")
+    # Patch orchestrator.FIRM_ROOT (canonical, call-time-resolved) so the HALT
+    # check uses a temp dir; scheduler.FIRM_ROOT is a deprecated alias no
+    # longer read internally, patched here too for belt-and-suspenders.
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", tmp_path)
     monkeypatch.setattr(sched, "FIRM_ROOT", tmp_path)
     monkeypatch.setattr(sched, "auto_promote", lambda: [])
     monkeypatch.setattr(sched, "tick_paper_trading", lambda mock_mode=False: 0)

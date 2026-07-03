@@ -51,8 +51,22 @@ from orchestrator import strategy_config as _sc
 from orchestrator import galea_bridge as _galea
 from orchestrator import deadman as _deadman
 
+# DEPRECATED: not read internally anymore (see _firm_root() below). Kept only
+# because several tests monkeypatch this attribute directly; it is NOT the
+# source of truth — orchestrator.FIRM_ROOT is (P3, closing the wart #27
+# duality: two patchable globals meant tests patching only this one leaked to
+# the real firm/HALT). Patch orchestrator.FIRM_ROOT in new tests.
 FIRM_ROOT = ROOT / "firm"
-HALT_FILE = FIRM_ROOT / "HALT"
+
+
+def _firm_root() -> Path:
+    """Canonical firm root, resolved at call time from orchestrator.FIRM_ROOT
+    (mirrors orchestrator/spend_breaker.py's _firm_root() and ledger()'s
+    LEDGER_PATH call-time resolution). Monkeypatch orchestrator.FIRM_ROOT in
+    tests, never scheduler.FIRM_ROOT — the latter is a deprecated alias no
+    longer read by this module."""
+    import orchestrator
+    return orchestrator.FIRM_ROOT
 
 
 def log(msg: str) -> None:
@@ -596,7 +610,7 @@ def mock_run_tech() -> dict:
         wf = bt_oos * random.uniform(0.80, 1.00)
         corr = abs(sig["prior_art_check"]["correlation_to_existing_book_estimate"]) + random.uniform(-0.1, 0.1)
 
-        strat_dir = FIRM_ROOT / "strategies" / strat_id
+        strat_dir = _firm_root() / "strategies" / strat_id
         strat_dir.mkdir(parents=True, exist_ok=True)
         artifact = {
             "strategy_id": strat_id,
@@ -1009,7 +1023,7 @@ def real_run_tech(
             # signal (pre-A-1, no strategy_py_path) somehow reaches Tech, we
             # log it loudly and skip — there is no template fallback anymore.
             # The researcher must resubmit via the direct-code path.
-            strat_dir = FIRM_ROOT / "strategies" / strat_id
+            strat_dir = _firm_root() / "strategies" / strat_id
             strat_dir.mkdir(parents=True, exist_ok=True)
             strategy_py_path_raw = row["strategy_py_path"] if "strategy_py_path" in row.keys() else None
             if not strategy_py_path_raw or not Path(strategy_py_path_raw).exists():
@@ -1742,11 +1756,11 @@ def force_tick() -> dict:
 def tick(mock: bool = False, simulated_days_per_tick: int = 1,
          _galea_tick=None) -> dict:
     """One scheduler iteration. Returns a summary of what happened."""
-    # Resolve HALT file path dynamically so monkeypatched FIRM_ROOT is honored
-    # in tests. (Same call-time-resolution pattern as ledger.ledger() for LEDGER_PATH.)
-    import sys as _sys
-    _sched = _sys.modules[__name__]
-    _halt = _sched.FIRM_ROOT / "HALT"
+    # Resolve HALT file path dynamically from the canonical orchestrator.FIRM_ROOT
+    # (via _firm_root()) so a monkeypatched orchestrator.FIRM_ROOT is honored in
+    # tests. (Same call-time-resolution pattern as ledger.ledger() for LEDGER_PATH
+    # and orchestrator/spend_breaker.py's _firm_root().)
+    _halt = _firm_root() / "HALT"
     if _halt.exists():
         log("HALT file exists, skipping tick")
         return {"halted": True}

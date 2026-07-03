@@ -476,14 +476,19 @@ def test_market_data_price_lookup_raises_when_no_candles(tmp_path, monkeypatch):
 @pytest.fixture
 def temp_firm(tmp_path, monkeypatch):
     """Mirrors tests/test_scheduler_coordination.py's temp_firm fixture:
-    redirect the ledger AND scheduler.FIRM_ROOT to a temp tree with a real
-    kubera schema. NEVER touches firm/ledger.db."""
+    redirect the ledger AND the firm root to a temp tree with a real kubera
+    schema. NEVER touches firm/ledger.db. orchestrator.FIRM_ROOT is the
+    canonical, call-time-resolved knob (P3, closing the wart #27 duality);
+    scheduler.FIRM_ROOT is a deprecated alias no longer read internally,
+    patched here too for belt-and-suspenders."""
     ledger_mod = importlib.import_module("orchestrator.ledger")
     sched = importlib.import_module("orchestrator.scheduler")
+    orchestrator_mod = importlib.import_module("orchestrator")
     firm = tmp_path / "firm"
     firm.mkdir()
     db = firm / "ledger.db"
     monkeypatch.setattr(ledger_mod, "LEDGER_PATH", db)
+    monkeypatch.setattr(orchestrator_mod, "FIRM_ROOT", firm)
     monkeypatch.setattr(sched, "FIRM_ROOT", firm)
     ledger_mod.init_ledger(path=db, seed_rules=True)
     return db

@@ -32,20 +32,30 @@ def _ledger_mod():
     return importlib.import_module("orchestrator.ledger")
 
 
+def _orchestrator_mod():
+    return importlib.import_module("orchestrator")
+
+
 @pytest.fixture
 def temp_firm(tmp_path, monkeypatch):
-    """Redirect the ledger AND the scheduler's FIRM_ROOT to a temp tree, then
-    init a real kubera schema. Returns the temp ledger path.
+    """Redirect the ledger AND the firm root to a temp tree, then init a real
+    kubera schema. Returns the temp ledger path.
 
     Mirrors the call-time-resolution monkeypatch pattern used by the coordination
-    and scheduler suites (ledger.LEDGER_PATH + scheduler.FIRM_ROOT are both read
-    at call time, not bound at def time)."""
+    and scheduler suites (ledger.LEDGER_PATH + orchestrator.FIRM_ROOT are both
+    read at call time, not bound at def time). orchestrator.FIRM_ROOT is the
+    canonical knob (P3, closing the wart #27 duality) — orchestrator/scheduler.py
+    resolves it via _firm_root() at call time; scheduler.FIRM_ROOT is a
+    deprecated alias no longer read internally, patched here too for
+    belt-and-suspenders."""
     ledger = _ledger_mod()
     sched = _sched()
+    orchestrator = _orchestrator_mod()
     firm = tmp_path / "firm"
     firm.mkdir()
     db = firm / "ledger.db"
     monkeypatch.setattr(ledger, "LEDGER_PATH", db)
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm)
     monkeypatch.setattr(sched, "FIRM_ROOT", firm)
     ledger.init_ledger(path=db, seed_rules=True)
     # Register one researcher + qsd + tech so mock dispatch has agents to pick.
