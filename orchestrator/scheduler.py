@@ -927,6 +927,12 @@ def optimize_marginal_strategy(
 
 
 # ---------- Real tech dispatch (Flint bridge) ----------
+# Programming-error counter for real_run_tech's advisory optimize step
+# (board #26). Incremented whenever the step dies on a non-operational
+# exception; exposed at module level so tests and ops can watch it.
+OPTIMIZE_STEP_ERRORS = 0
+
+
 def real_run_tech(
     store_path: str = "./data/flint.duckdb",
     bt_window_override: Optional[tuple[str, str]] = None,
@@ -1085,7 +1091,7 @@ def real_run_tech(
             # `tech.optimize_suggestion`.
             try:
                 _bt_oos_for_opt = float(bt.get("oos_sharpe") or 0.0)
-                _opt_market = _fb._parse_market_from_universe(
+                _opt_market = flint_bridge._parse_market_from_universe(
                     signal["universe"]["specification"]
                 )
                 if _opt_market and 0.6 <= _bt_oos_for_opt <= 1.0:
@@ -1100,8 +1106,24 @@ def real_run_tech(
                             f"current={_bt_oos_for_opt:.2f} → "
                             f"best={_opt_result['best_sharpe']:.2f} "
                             f"params={_opt_result['best_params']}")
-            except Exception as _opt_e:
+            except (OSError, ValueError, TypeError, KeyError) as _opt_e:
+                # Operational failures: flint unreachable / strategy file
+                # unreadable (OSError covers URLError + ConnectionError +
+                # Timeout), or malformed external payloads (bt result /
+                # signal artifact). Advisory step — skip quietly, retry on
+                # a future signal.
                 log(f"real_run_tech: optimize step skipped for {strat_id}: {_opt_e}")
+            except Exception:
+                # Programming errors (NameError, AttributeError, ...) must be
+                # LOUD, not a one-line "skipped" note: the _fb NameError
+                # (board #26) hid in that log line while the optimize step
+                # silently never ran. Still swallowed after logging — the
+                # step is advisory and must not fail strategy production.
+                global OPTIMIZE_STEP_ERRORS
+                OPTIMIZE_STEP_ERRORS += 1
+                import traceback as _tb
+                log(f"real_run_tech: optimize step ERROR (programming defect "
+                    f"#{OPTIMIZE_STEP_ERRORS}) for {strat_id}:\n{_tb.format_exc()}")
 
             # 3b. Walk-forward (5 folds across the same window). Median
             # fold Sharpe becomes walk_forward_sharpe, replacing the

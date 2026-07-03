@@ -2747,6 +2747,157 @@ def test_real_run_tech_uses_walk_forward_for_promotion(tmp_path: Path, monkeypat
     )
 
 
+def _seed_marginal_band_signal(tmp_path: Path, monkeypatch, sig_id: str,
+                               researcher_id: str, oos_sharpe: float) -> None:
+    """Shared setup for the optimize-step tests (board #26): temp ledger +
+    one approved direct-code signal, run_backtest stubbed to return
+    `oos_sharpe` (pick a value inside the marginal band [0.6, 1.0] to drive
+    the optimize path), run_walk_forward stubbed, freshness gate open."""
+    import importlib
+    import sqlite3
+
+    ledger_path = tmp_path / "ledger.db"
+    firm_root = tmp_path / "firm"
+    firm_root.mkdir()
+    (firm_root / "signals").mkdir()
+    (firm_root / "strategies").mkdir()
+
+    ledger_mod = importlib.import_module("orchestrator.ledger")
+    monkeypatch.setattr(ledger_mod, "LEDGER_PATH", ledger_path)
+    monkeypatch.setattr("orchestrator.scheduler.FIRM_ROOT", firm_root)
+    import orchestrator
+    monkeypatch.setattr(orchestrator, "FIRM_ROOT", firm_root)
+
+    from orchestrator.ledger import init_ledger
+    init_ledger(ledger_path)
+    from orchestrator import register_agent
+    register_agent(researcher_id, role="researcher", daily_signal_quota=10)
+    monkeypatch.setattr("orchestrator.scheduler.fetch_data_freshness",
+                        lambda *a, **kw: None)
+
+    sig_dir = firm_root / "signals" / sig_id
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    strategy_py_path = sig_dir / "strategy.py"
+    strategy_py_path.write_text(_TEST_STRATEGY_PY_CODE)
+    signal_json_path = sig_dir / "signal.json"
+    signal_json_path.write_text(_json_dumps_minimal_signal(sig_id, researcher_id))
+
+    conn = sqlite3.connect(ledger_path)
+    conn.execute(
+        "INSERT INTO signals (signal_id, researcher_id, created_at, asset_class, "
+        "artifact_path, status, strategy_py_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (sig_id, researcher_id, "2026-07-02T00:00:00Z", "crypto_perps",
+         str(signal_json_path), "approved", str(strategy_py_path)),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_backtest",
+        lambda path, config: {
+            "oos_sharpe": oos_sharpe, "walk_forward_sharpe": None,
+            "max_drawdown_pct": -4.0, "turnover_annualized": 30.0,
+            "total_return_pct": 5.0, "trades_count": 20,
+            "correlation_to_live_book": None,
+            "oos_period": {"start": "2025-10-01", "end": "2026-04-15"},
+            "transaction_costs_bps": 5.0, "slippage_model": "FillPipeline",
+            "raw_flint_output_path": str(path) + ".raw",
+        },
+    )
+    monkeypatch.setattr(
+        "orchestrator.flint_bridge.run_walk_forward",
+        lambda path, config, n_folds=5: {
+            "folds": [{"start": "2024-01", "end": "2024-06",
+                       "sharpe": 0.5, "trades_count": 12}] * 3,
+            "median_sharpe": 0.5, "min_sharpe": 0.5, "mean_sharpe": 0.5,
+            "n_folds": 3, "windows_with_zero_trades": 0,
+        },
+    )
+
+
+def test_real_run_tech_optimize_step_actually_runs(tmp_path: Path, monkeypatch) -> None:
+    """Board #26 bug: the optimize-marginal step in real_run_tech referenced
+    `_fb` — an alias imported only inside _resolve_paper_config, never in
+    real_run_tech's scope — so EVERY optimize attempt died on
+    `NameError: name '_fb' is not defined`, swallowed by the step's broad
+    `except Exception` and logged as "optimize step skipped". The Optuna
+    marginal-Sharpe optimization had likely never executed in production.
+
+    Invariant restored: a backtest whose oos_sharpe lands in the marginal
+    band [0.6, 1.0] must actually invoke optimize_marginal_strategy with the
+    signal's market and the backtest Sharpe."""
+    sig_id = "sig_opt_runs_01"
+    _seed_marginal_band_signal(tmp_path, monkeypatch, sig_id,
+                               "researcher_opt_runs", oos_sharpe=0.7)
+
+    opt_calls: list[dict] = []
+
+    def _spy_optimize(code, market, current_sharpe, **kwargs):
+        opt_calls.append({"code": code, "market": market,
+                          "current_sharpe": current_sharpe})
+        return None  # "no improvement found" — the quiet path
+
+    monkeypatch.setattr("orchestrator.scheduler.optimize_marginal_strategy",
+                        _spy_optimize)
+
+    from orchestrator.scheduler import real_run_tech
+    result = real_run_tech(
+        store_path=str(tmp_path / "unused.duckdb"),
+        bt_window_override=("2025-10-01", "2026-04-15"),
+    )
+    assert len(result["produced"]) == 1, f"produce failed: {result}"
+
+    assert len(opt_calls) == 1, (
+        "optimize_marginal_strategy must be invoked for an in-band "
+        f"(0.6 <= 0.7 <= 1.0) backtest; got {len(opt_calls)} calls. "
+        "If 0, the optimize step died before reaching it (the _fb NameError "
+        "class of bug)."
+    )
+    assert opt_calls[0]["market"] == "SOL-PERP"
+    assert abs(opt_calls[0]["current_sharpe"] - 0.7) < 1e-9
+
+
+def test_real_run_tech_optimize_programming_error_is_loud(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Board #26, part 2: the optimize step's `except Exception` swallowed
+    programming errors (the _fb NameError hid for weeks as a one-line
+    "optimize step skipped" info log). Programming errors must now be LOUD:
+    ERROR-logged with the full traceback and counted in
+    scheduler.OPTIMIZE_STEP_ERRORS — while still not failing the signal
+    (the optimize step is advisory; strategy production must survive it)."""
+    import orchestrator.scheduler as sched
+
+    sig_id = "sig_opt_err_01"
+    _seed_marginal_band_signal(tmp_path, monkeypatch, sig_id,
+                               "researcher_opt_err", oos_sharpe=0.7)
+
+    def _broken_optimize(code, market, current_sharpe, **kwargs):
+        raise AttributeError("simulated programming defect in optimize step")
+
+    monkeypatch.setattr("orchestrator.scheduler.optimize_marginal_strategy",
+                        _broken_optimize)
+
+    errors_before = sched.OPTIMIZE_STEP_ERRORS
+    result = sched.real_run_tech(
+        store_path=str(tmp_path / "unused.duckdb"),
+        bt_window_override=("2025-10-01", "2026-04-15"),
+    )
+
+    # Advisory step: the signal must still produce a strategy.
+    assert len(result["produced"]) == 1, f"produce failed: {result}"
+    # Loud: counter incremented + traceback in the ERROR log.
+    assert sched.OPTIMIZE_STEP_ERRORS == errors_before + 1, (
+        "programming errors in the optimize step must increment "
+        "scheduler.OPTIMIZE_STEP_ERRORS"
+    )
+    out = capsys.readouterr().out
+    assert "ERROR" in out
+    assert "Traceback" in out, (
+        "programming errors in the optimize step must be logged with the "
+        "full traceback, not a one-line 'skipped' message"
+    )
+    assert "simulated programming defect" in out
+
+
 def test_real_run_tech_tests_survive_stale_ambient_flint_server(tmp_path: Path) -> None:
     """Regression guard for ambient-host coupling (predecessor stash-bisect +
     lead, item #21a): `real_run_tech`'s freshness gate calls
