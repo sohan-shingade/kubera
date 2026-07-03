@@ -4,6 +4,8 @@ Phased build of the autonomous quant firm. **Intent** (phase goals) is hand-writ
 
 Full design: `KUBERA_V2_DESIGN.md` §12. Per-phase acceptance: `docs/PHASE{n}_EXIT.md`.
 
+Tracking/regen commits must NOT carry a phase tag like `(P3)` — the commit counter matches every tagged subject, so a tagged regen commit immediately re-stales the ROADMAP it regenerated (see `scripts/progress.py::commit_count`).
+
 ## Phase intent
 
 - **P0 Foundation** — Billing/deadman/WAL/migrations, Agent SDK boundary, coordination, spans+spend breaker, seeds, market-data backfill.
@@ -16,7 +18,7 @@ Full design: `KUBERA_V2_DESIGN.md` §12. Per-phase acceptance: `docs/PHASE{n}_EX
 
 ## Status (derived — regenerate with `python scripts/progress.py`)
 
-Total tests collected: **1183**
+Total tests collected: **1184**
 
 | Phase | Title | Status | Exit criteria | Commits | Proof |
 | ----- | ----- | ------ | ------------- | ------- | ----- |
