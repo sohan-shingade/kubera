@@ -1,20 +1,22 @@
 # codemap: paper/
-generated from 5b38665 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 4e3040d by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## paper/__init__.py
 > Kubera v2 Phase 2 paper trading (forward-sim) layer (KUBERA_V2_DESIGN.md §4).
 
 ## paper/engine.py
 > paper.engine — paper trading forward-sim engine (KUBERA_V2_DESIGN.md §4).
-imports: gauntlet, risk
+imports: execution, execution.hl_client, execution.order_machine, execution.risk_wiring, gauntlet, risk
 - `class PaperFillSource(abc.ABC)` — Seam between the paper loop and the fill mechanism (§4).
     - `def simulate(self, positions, *, conn, execution_style, as_of=None) -> 'PaperSimResult'`
 - `class PaperSimResult()` — Per-bar forward-sim output for one strategy run.
 - `class SimFillSource(PaperFillSource)` — Forward-simulates fills against a market_data feed using the Phase-1
     - `def __init__(self, *, closes, funding=None, half_spread_bps=0.0, impact_bps=0.0)`
     - `def simulate(self, positions, *, conn, execution_style, as_of=None) -> PaperSimResult`
-- `class TestnetFillSource(PaperFillSource)` — Phase-3 stub: real HL testnet order placement.
-    - `def simulate(self, positions, *, conn, execution_style, as_of=None)`
+- `class TestnetCredentialsMissing(RuntimeError)` — No operator testnet credentials — TestnetFillSource refuses to
+- `class TestnetFillSource(PaperFillSource)` — Real HL TESTNET order placement behind the PaperFillSource seam
+    - `def __init__(self, *, strategy_id, capital_usd, price_lookup=None, sub_account=None, private_key=None, base_url=None, env=None)`
+    - `def simulate(self, positions, *, conn, execution_style, as_of=None) -> PaperSimResult`
 - `def _utcnow_iso() -> str`
 - `def _ms_to_iso(ms) -> str`
 - `def run_paper_tick(conn, *, strategy_id, positions, fill_source, execution_style, initial_capital_usd, as_of=None) -> PaperSimResult` — Run one paper forward-sim pass for `strategy_id` and persist results.

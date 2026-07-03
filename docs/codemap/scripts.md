@@ -1,5 +1,5 @@
 # codemap: scripts/
-generated from 5b38665 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 4e3040d by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## scripts/backfill_paper_fills_after_lock_fix.py
 > One-off backfill: re-ingest paper-trading fills from Flint after the
