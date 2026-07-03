@@ -1,5 +1,5 @@
 # codemap: execution/
-generated from ed137e4 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from f277518 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## execution/__init__.py
 > execution/ — Phase 3 live-trading execution layer (KUBERA_V2_DESIGN.md §2b).

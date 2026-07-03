@@ -1,5 +1,5 @@
 # codemap: orchestrator/
-generated from ed137e4 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from f277518 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## orchestrator/__init__.py
 - `def _gen_id(prefix) -> str`
@@ -25,9 +25,10 @@ generated from ed137e4 by scripts/codemap.py — regen after merges; if HEAD has
 
 ## orchestrator/agent_tools.py
 > P0.6 — typed researcher submit tool for the Agent SDK.
-imports: orchestrator, orchestrator.ledger, research.submit
+imports: datax.requests, orchestrator, orchestrator.ledger, research.submit
 - `async def submit_signal_tool(args) -> dict[str, Any]`
 - `async def submit_strategy_tool(args) -> dict[str, Any]`
+- `async def request_data_tool(args) -> dict[str, Any]`
 - `def _get_submit_session()`
 - `def reset_submit_session(session_id=None) -> None` — Start a fresh pre-flight session (call at the top of each researcher
 - `def build_researcher_mcp_server()` — Create the in-process SDK MCP server exposing the researcher submit
@@ -196,6 +197,7 @@ imports: orchestrator, orchestrator.ledger, orchestrator.scheduler
 - `def _m005_killed_sessions(conn) -> None` — killed_sessions table. (was apply_killed_sessions_migration)
 - `def _m011_paper_equity_funding(conn) -> None` — paper_equity.funding — per-bar signed funding cash flow (USD).
 - `def _m012_phase3_execution_tables(conn) -> None` — Phase 3 execution tables (migration 12, KUBERA_V2_DESIGN.md §2b lines 1222-1267).
+- `def _m013_data_requests(conn) -> None` — Phase 3 Data Team request pipeline (migration 13, KUBERA_V2_DESIGN.md
 - `def _ensure_schema_version_table(conn) -> None`
 - `def current_version(conn) -> int` — Highest applied migration version, or 0 if none / table missing.
 - `def run_migrations(conn) -> list[int]` — Apply every migration with version > current max, each in its own

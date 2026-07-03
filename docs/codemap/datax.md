@@ -1,5 +1,5 @@
 # codemap: datax/
-generated from ed137e4 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from f277518 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## datax/__init__.py
 > datax — Hyperliquid market-data backfill package (P0.8).
@@ -17,6 +17,17 @@ imports: datax, datax.store
 - `def register_dataset(conn, *, dataset_id, name, description, source, asset_class, frequency, start_date, end_date, update_schedule, duckdb_table, schema, row_count, quality_score=None, quality_notes=None, pit_verified=False, last_qa_at=None, status='active') -> None` — Upsert a data_catalog row by dataset_id. Re-registering the same
 - `def register_listing(conn, *, market, venue, listed_at, delisted_at=None) -> None` — Insert a PIT listings row. Re-adding the same (market, venue,
 
+## datax/data_agent.py
+> datax.data_agent — the Data Agent LLM role (P3-DAG-1 / E14).
+imports: orchestrator, orchestrator.ledger
+- `def build_data_agent_prompt(request) -> str` — Render the structured task text the Data Agent receives (design lines
+- `def _static_check(script_content) -> str | None` — Static validation only — the script is NEVER executed or imported
+- `def _reply(text) -> dict`
+- `async def register_etl_script_tool(args) -> dict[str, Any]`
+- `async def mark_request_unfulfillable_tool(args) -> dict[str, Any]`
+- `def build_data_agent_mcp_server()` — In-process SDK MCP server for the Data Agent session. Tools surface as
+- `def fulfill_data_request(request_id, *, max_turns=20, max_budget_usd=3.0, timeout_s=1200) -> dict` — Run one Data Agent session for one pending request (design §1: one
+
 ## datax/hl_api.py
 > datax.hl_api — thin Hyperliquid /info client.
 - `def info(payload) -> Any` — POST payload to HL /info, return parsed JSON.
@@ -32,6 +43,15 @@ imports: datax.store
 - `def run_qa(conn, coins=None, intervals=None) -> dict` — Run all QA checks. Returns report dict.
 - `def _parse_args() -> argparse.Namespace`
 - `def main() -> None`
+
+## datax/requests.py
+> datax.requests — the Data Team request pipeline (P3-DAG-1 / E14).
+- `def _now() -> str`
+- `def _gen_id() -> str`
+- `def _row_to_dict(row, cursor) -> dict`
+- `def submit_data_request(conn, *, dataset_name, description, required_columns, frequency, market, min_start_date, requested_by=None, strategy_id=None, ideal_start_date=None, source_hint=None, source_docs_url=None, alternative_sources=None, priority=1) -> dict` — File (or dedupe) a data request. Returns one of:
+- `def get_request(conn, request_id) -> dict | None` — Fetch one data_requests row as a dict, or None.
+- `def next_pending_request(conn) -> dict | None` — Highest-priority (then oldest) pending request, or None.
 
 ## datax/reservoir_backfill.py
 > Backfill 1h candles older than the HL API window from Hydromancer Reservoir.
