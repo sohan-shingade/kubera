@@ -319,23 +319,32 @@ found between the lazy runtime schema functions and the numbered migrations.
       ("Smoke test passed."). `python tests/test_flint_bridge.py` standalone
       runner — exit 0. `KUBERA_ALLOW_DESTRUCTIVE_SMOKE_TEST` was never set;
       `ANTHROPIC_API_KEY` was never touched.
-- [ ] **E19 fresh-eyes adversarial review** — independent reviewer agents over: order
+- [x] **E19 fresh-eyes adversarial review** — independent reviewer agents over: order
       state machine race conditions (crash between persist/send/ack — E2/E3), reconciler
       false-negatives and the halt-on-mismatch path (E8), full process-isolation
       sandbox escape (E12 — not just the AST layer), secrets unreachability from the
       sandboxed Data Agent runner and the strategy process (E12/E13), rate-limit budget
       exhaustion handling (E6), each deadman leg's failure mode independently (E7).
       Every real finding bug-looped (RED->GREEN) to zero. Board: P3-VERIFY (#19).
-      **Verifier note (P3):** no adversarial-review commits, findings, or bug-loop
-      evidence found in `git log` for any of the six listed surfaces. Not evidenced —
-      see "Verification failures" below.
+      **Verifier evidence (P3, re-checked after merge to main tip `3568a3e`):** the
+      "## Review gate (2026-07-02)" section below documents the Opus fresh-eyes
+      review — 6 findings (2 HIGH, 3 MED, 1 LOW), each with a fix commit; all four
+      fix hashes verified present in `git log`:
+      `f271f21` (#28 HIGH, idempotent fill application via `applied_fills` ledger +
+      migration 15), `96efea4` (#29 HIGH, `place_order` enforces strategy pause),
+      `4b86e30` (#30 MED, deadman heartbeat off the emergency reserve), `dfd689a`
+      (#31a/b/c, fail-loud exchange reads + atomic budget writes + loud expiry skip).
+      Spot-run scoped proof: `tests/test_risk_wiring.py` — 22 passed, including the
+      #28 HIGH replay-idempotency test
+      `test_on_fill_replay_of_applied_tid_is_idempotent_across_restart`. Six
+      additional lenses examined-and-cleared are listed in the review-gate section.
 - [ ] **E20 commit + roadmap** — clean commit series tagged `(P3)`; tracked tree
       clean; `python scripts/progress.py` regenerated (`docs/ROADMAP.md` shows P3 done)
       and `python scripts/progress.py --check` exits 0. Board: P3-VERIFY (#19).
       **Verifier note (P3):** `git status --short` clean; `python scripts/progress.py
       --check` exits 0 (ROADMAP.md is internally consistent with checked boxes at time
       of check). But `docs/ROADMAP.md` still shows P3 as `in progress` (not done) —
-      correctly so, since E10/E13/E16 (OPERATOR) and E19/E20 itself remain open. Per
+      correctly so, since E10/E13/E16 (OPERATOR) and E20 itself remain open. Per
       this doc's own definition ("Phase 3 is DONE when every box below is checked"),
       E20 cannot be true until those close. Not evidenced as complete — see
       "Verification failures" below. (Per this verifier's brief, `docs/ROADMAP.md`
@@ -401,19 +410,15 @@ is one concrete action and the box it unlocks.
 
 ## Verification failures
 
-- **E19 fresh-eyes adversarial review** — not evidenced. No commits, findings, or
-  bug-loop (RED->GREEN) evidence exist in `git log` for any of the six review
-  surfaces the box names (order-machine race conditions, reconciler
-  false-negatives, sandbox escape, secrets unreachability, rate-limit exhaustion,
-  deadman leg failure modes). This requires dispatching independent reviewer
-  agents against the E1-E13 code, which is out of scope for this verifier role
-  (verifier, not builder/reviewer) — flagged to team-lead to schedule.
+- ~~E19~~ **RESOLVED (2026-07-02, second pass):** initially listed here for lack of
+  evidence; the review gate has since landed (see "## Review gate (2026-07-02)"
+  below and E19's inline evidence — fix commits `f271f21`/`96efea4`/`4b86e30`/
+  `dfd689a` all verified in `git log`, scoped spot-run green). E19 is now ticked.
 - **E20 commit + roadmap** — not evidenced as complete. `git status --short` is
   clean and `python scripts/progress.py --check` exits 0, but `docs/ROADMAP.md`
-  still shows Phase 3 as `in progress` (2/20 at last regen), which is correct
-  given E10/E13/E16 (OPERATOR-gated) and E19 (not yet run) remain open. E20 can
-  only close after those do; this verifier did not regenerate `docs/ROADMAP.md`
-  per its brief (lead-only).
+  still shows Phase 3 as `in progress`, which is correct given E10/E13/E16
+  (OPERATOR-gated) remain open. E20 can only close after those do; this verifier
+  did not regenerate `docs/ROADMAP.md` per its brief (lead-only).
 
 ## Review gate (2026-07-02)
 
