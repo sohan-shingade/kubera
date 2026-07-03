@@ -306,6 +306,7 @@ def test_transition_illegal_does_not_mutate_row(conn):
 
 @pytest.mark.parametrize("current,new", [
     ("intent", "sent"),
+    ("intent", "not_found"),
     ("sent", "acked"),
     ("sent", "unknown"),
     ("acked", "filled"),
@@ -315,6 +316,7 @@ def test_transition_illegal_does_not_mutate_row(conn):
     ("partial", "cancelled"),
     ("unknown", "acked"),
     ("unknown", "not_found"),
+    ("not_found", "sent"),
 ])
 def test_transition_allows_design_edges(conn, current, new):
     conn.execute(
@@ -331,7 +333,6 @@ def test_transition_allows_design_edges(conn, current, new):
 @pytest.mark.parametrize("current,new", [
     ("filled", "sent"),
     ("cancelled", "sent"),
-    ("not_found", "sent"),
     ("intent", "acked"),
     ("acked", "sent"),
     ("unknown", "sent"),
@@ -444,3 +445,26 @@ def test_order_machine_never_imports_hyperliquid_directly():
 def test_exchange_client_protocol_defined_in_execution_init():
     execution_pkg = importlib.import_module("execution")
     assert hasattr(execution_pkg, "ExchangeClient")
+
+
+# ---------------------------------------------------------------------------
+# Module-level helpers reused by execution/resolver.py (P3-OSM-2)
+# ---------------------------------------------------------------------------
+
+def test_get_order_returns_row_as_dict(conn):
+    client = RecordingFakeClient(conn)
+    _place(conn, client)
+    pk = order_machine.compute_cloid_pk("strat1", 1)
+    row = order_machine.get_order(conn, pk)
+    assert row["cloid"] == pk
+    assert row["state"] == "acked"
+
+
+def test_get_order_returns_none_for_missing_cloid(conn):
+    assert order_machine.get_order(conn, "nonexistent") is None
+
+
+def test_to_hl_order_type_is_public():
+    assert order_machine.to_hl_order_type("limit") == {"limit": {"tif": "Gtc"}}
+    assert order_machine.to_hl_order_type("market") == {"limit": {"tif": "Ioc"}}
+    assert order_machine.to_hl_order_type("reduce_only_ioc") == {"limit": {"tif": "Ioc"}}

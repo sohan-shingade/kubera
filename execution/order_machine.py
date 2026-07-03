@@ -61,14 +61,23 @@ def compute_wire_cloid(cloid_pk: str) -> str:
 # ---------------------------------------------------------------------------
 
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
-    "intent": frozenset({"sent"}),
+    # intent->not_found and not_found->sent aren't drawn in the design's
+    # mermaid diagram (it only shows the happy intent->sent edge and leaves
+    # not_found as a leaf), but rule 1's prose requires both: a crash
+    # between persist and send leaves an `intent` row the startup resolver
+    # (execution/resolver.py, P3-OSM-2) confirms was never sent -> not_found;
+    # rule 1 also permits "(optionally) retry exactly once" from that
+    # confirmed-absent state, which needs not_found->sent to re-send under
+    # the same cloid. Same category of diagram/prose gap as sent->filled
+    # below.
+    "intent": frozenset({"sent", "not_found"}),
     "sent": frozenset({"acked", "unknown", "cancelled"}),
     "acked": frozenset({"filled", "partial", "cancelled"}),
     "partial": frozenset({"filled", "cancelled"}),
     "unknown": frozenset({"acked", "not_found"}),
     "filled": frozenset(),
     "cancelled": frozenset(),
-    "not_found": frozenset(),
+    "not_found": frozenset({"sent"}),
 }
 
 _UPDATABLE_FIELDS = frozenset({"exchange_oid", "filled_size", "avg_fill_px", "fees_paid"})
@@ -142,8 +151,89 @@ def classify_rejection(reason: str) -> str:
 _TIF_BY_ORDER_TYPE = {"limit": "Gtc", "market": "Ioc", "reduce_only_ioc": "Ioc"}
 
 
-def _to_hl_order_type(order_type: str) -> dict:
+def to_hl_order_type(order_type: str) -> dict:
+    """Map an orders.order_type enum value to the SDK's order-type dict.
+    Public so execution/resolver.py's retry-once path can build the same
+    shape without duplicating the TIF mapping."""
     return {"limit": {"tif": _TIF_BY_ORDER_TYPE[order_type]}}
+
+
+def get_order(conn: sqlite3.Connection, cloid: str) -> Optional[dict]:
+    """Fetch one orders row as a dict, or None if cloid doesn't exist.
+    Public so execution/resolver.py can read order state without going
+    through an OrderMachine instance."""
+    row = conn.execute("SELECT * FROM orders WHERE cloid = ?", (cloid,)).fetchone()
+    if row is None:
+        return None
+    cols = [c[1] for c in conn.execute("PRAGMA table_info(orders)")]
+    return dict(zip(cols, row))
+
+
+def apply_order_response(conn: sqlite3.Connection, cloid_pk: str, resp: dict) -> dict:
+    """Parse an exchange order-placement (or retry) response and apply the
+    resulting transition(s). Public so execution/resolver.py's retry-once
+    path shares this parsing/transition logic with OrderMachine.place_order
+    instead of duplicating it."""
+    if resp.get("status") == "err":
+        return apply_rejection(conn, cloid_pk, str(resp.get("response", "unknown error")))
+
+    statuses = resp.get("response", {}).get("data", {}).get("statuses", [])
+    entry = statuses[0] if statuses else {}
+
+    if "error" in entry:
+        return apply_rejection(conn, cloid_pk, str(entry["error"]))
+
+    if "resting" in entry:
+        oid = entry["resting"].get("oid")
+        transition(conn, cloid_pk, "acked", exchange_oid=str(oid) if oid is not None else None)
+        return get_order(conn, cloid_pk)
+
+    if "filled" in entry:
+        # The design's diagram has no sent->filled edge (only
+        # acked->filled) — an IOC/market order can fill in the same
+        # response that acks it, so route through `acked` first rather
+        # than widening ALLOWED_TRANSITIONS beyond the spec.
+        fill = entry["filled"]
+        oid = fill.get("oid")
+        avg_px = fill.get("avgPx")
+        transition(conn, cloid_pk, "acked", exchange_oid=str(oid) if oid is not None else None)
+        transition(
+            conn, cloid_pk, "filled",
+            filled_size=float(fill.get("totalSz", 0)),
+            avg_fill_px=float(avg_px) if avg_px is not None else None,
+        )
+        return get_order(conn, cloid_pk)
+
+    # Unrecognized response shape — can't tell if it's live or not.
+    _LOG.warning("order_machine: unrecognized response shape for cloid=%s: %r", cloid_pk, resp)
+    transition(conn, cloid_pk, "unknown")
+    return get_order(conn, cloid_pk)
+
+
+def apply_rejection(conn: sqlite3.Connection, cloid_pk: str, reason: str) -> dict:
+    """Classify + apply a definitive exchange-side rejection. Public for the
+    same reuse reason as apply_order_response."""
+    action = classify_rejection(reason)
+    # Definitive rejection: the order never entered the book, so unlike
+    # `unknown` there is nothing ambiguous left to resolve.
+    transition(conn, cloid_pk, "cancelled")
+
+    if action == "abort_alert":
+        alert("critical", "order rejected: insufficient margin",
+              f"cloid={cloid_pk} reason={reason!r} — order aborted, no retry")
+    elif action == "abort_reconcile":
+        alert("warning", "order rejected: reduce-only violation",
+              f"cloid={cloid_pk} reason={reason!r} — ledger position belief may be "
+              f"stale; reconciler should run")
+    elif action == "reprice_or_abort":
+        alert("warning", "order rejected: post-only would match",
+              f"cloid={cloid_pk} reason={reason!r} — caller must reprice or abort")
+    # fix_retry_once: routine, self-healing on the caller's retry — no page.
+
+    row = get_order(conn, cloid_pk)
+    row["rejection_action"] = action
+    row["rejection_reason"] = reason
+    return row
 
 
 class OrderMachine:
@@ -156,11 +246,7 @@ class OrderMachine:
         self._client = client
 
     def _get(self, cloid: str) -> Optional[dict]:
-        row = self._conn.execute("SELECT * FROM orders WHERE cloid = ?", (cloid,)).fetchone()
-        if row is None:
-            return None
-        cols = [c[1] for c in self._conn.execute("PRAGMA table_info(orders)")]
-        return dict(zip(cols, row))
+        return get_order(self._conn, cloid)
 
     def place_order(
         self,
@@ -203,7 +289,7 @@ class OrderMachine:
                 side == "buy",
                 size,
                 limit_px,
-                _to_hl_order_type(order_type),
+                to_hl_order_type(order_type),
                 reduce_only=effective_reduce_only,
                 cloid=wire_cloid,
             )
@@ -214,63 +300,4 @@ class OrderMachine:
             transition(self._conn, cloid_pk, "unknown")
             return self._get(cloid_pk)
 
-        return self._handle_response(cloid_pk, resp)
-
-    def _handle_response(self, cloid_pk: str, resp: dict) -> dict:
-        if resp.get("status") == "err":
-            return self._reject(cloid_pk, str(resp.get("response", "unknown error")))
-
-        statuses = resp.get("response", {}).get("data", {}).get("statuses", [])
-        entry = statuses[0] if statuses else {}
-
-        if "error" in entry:
-            return self._reject(cloid_pk, str(entry["error"]))
-
-        if "resting" in entry:
-            oid = entry["resting"].get("oid")
-            transition(self._conn, cloid_pk, "acked", exchange_oid=str(oid) if oid is not None else None)
-            return self._get(cloid_pk)
-
-        if "filled" in entry:
-            # The design's diagram has no sent->filled edge (only
-            # acked->filled) — an IOC/market order can fill in the same
-            # response that acks it, so route through `acked` first rather
-            # than widening ALLOWED_TRANSITIONS beyond the spec.
-            fill = entry["filled"]
-            oid = fill.get("oid")
-            avg_px = fill.get("avgPx")
-            transition(self._conn, cloid_pk, "acked", exchange_oid=str(oid) if oid is not None else None)
-            transition(
-                self._conn, cloid_pk, "filled",
-                filled_size=float(fill.get("totalSz", 0)),
-                avg_fill_px=float(avg_px) if avg_px is not None else None,
-            )
-            return self._get(cloid_pk)
-
-        # Unrecognized response shape — can't tell if it's live or not.
-        _LOG.warning("order_machine: unrecognized response shape for cloid=%s: %r", cloid_pk, resp)
-        transition(self._conn, cloid_pk, "unknown")
-        return self._get(cloid_pk)
-
-    def _reject(self, cloid_pk: str, reason: str) -> dict:
-        action = classify_rejection(reason)
-        # Definitive rejection: the order never entered the book, so unlike
-        # `unknown` there is nothing ambiguous left to resolve.
-        transition(self._conn, cloid_pk, "cancelled")
-
-        if action == "abort_alert":
-            alert("critical", "order rejected: insufficient margin",
-                  f"cloid={cloid_pk} reason={reason!r} — order aborted, no retry")
-        elif action == "abort_reconcile":
-            alert("warning", "order rejected: reduce-only violation",
-                  f"cloid={cloid_pk} reason={reason!r} — ledger position belief may be "
-                  f"stale; reconciler should run")
-        elif action == "reprice_or_abort":
-            alert("warning", "order rejected: post-only would match",
-                  f"cloid={cloid_pk} reason={reason!r} — caller must reprice or abort")
-        # fix_retry_once: routine, self-healing on the caller's retry — no page.
-
-        row = self._get(cloid_pk)
-        row["rejection_action"] = action
-        row["rejection_reason"] = reason
-        return row
+        return apply_order_response(self._conn, cloid_pk, resp)
