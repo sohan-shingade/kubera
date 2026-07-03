@@ -1,5 +1,5 @@
 # codemap: orchestrator/
-generated from 9aba912 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 5457f66 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## orchestrator/__init__.py
 - `def _gen_id(prefix) -> str`
@@ -200,6 +200,7 @@ imports: execution.reconciler
 - `def _m012_phase3_execution_tables(conn) -> None` — Phase 3 execution tables (migration 12, KUBERA_V2_DESIGN.md §2b lines 1222-1267).
 - `def _m013_data_requests(conn) -> None` — Phase 3 Data Team request pipeline (migration 13, KUBERA_V2_DESIGN.md
 - `def _m014_catalog_adoption_and_recon_strategy_id(conn) -> None` — Migration 14 (board #22), two parts:
+- `def _m015_applied_fills(conn) -> None` — Migration 15 (board #28): applied_fills — durable per-fill ledger so
 - `def _ensure_schema_version_table(conn) -> None`
 - `def current_version(conn) -> int` — Highest applied migration version, or 0 if none / table missing.
 - `def run_migrations(conn) -> list[int]` — Apply every migration with version > current max, each in its own

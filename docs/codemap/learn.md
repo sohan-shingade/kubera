@@ -1,5 +1,5 @@
 # codemap: learn/
-generated from 9aba912 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 5457f66 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## learn/__init__.py
 > Kubera v2 Phase 2 learn module (lesson extraction/decay/retrieval, §6).

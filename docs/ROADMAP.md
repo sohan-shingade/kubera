@@ -18,14 +18,14 @@ Tracking/regen commits must NOT carry a phase tag like `(P3)` — the commit cou
 
 ## Status (derived — regenerate with `python scripts/progress.py`)
 
-Total tests collected: **1199**
+Total tests collected: **1222**
 
 | Phase | Title | Status | Exit criteria | Commits | Proof |
 | ----- | ----- | ------ | ------------- | ------- | ----- |
 | P0 | Foundation | ✅ done | 11/11 | 4 | `docs/PHASE0_EXIT.md` |
 | P1 | Gauntlet + Risk | ✅ done | 15/15 | 5 | `docs/PHASE1_EXIT.md` |
 | P2 | Research Loop Live (paper) | ✅ done | 15/15 | 1 | `docs/PHASE2_EXIT.md` |
-| P3 | Execution Layer | 🔨 in progress | 15/20 | 27 | `docs/PHASE3_EXIT.md` |
+| P3 | Execution Layer | 🔨 in progress | 16/20 | 32 | `docs/PHASE3_EXIT.md` |
 | P4 | Learn + Registry | ⬜ planned | — | 0 | — |
 | P5 | Live Capital | ⬜ planned | — | 0 | — |
 

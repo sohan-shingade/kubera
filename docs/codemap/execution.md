@@ -1,5 +1,5 @@
 # codemap: execution/
-generated from 9aba912 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 5457f66 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## execution/__init__.py
 > execution/ — Phase 3 live-trading execution layer (KUBERA_V2_DESIGN.md §2b).
@@ -14,7 +14,9 @@ imports: execution.order_machine, execution.ratelimit, orchestrator.alerts, risk
 - `def _now_ms(now) -> int`
 - `class ScheduleCancelClient(Protocol)`
     - `def schedule_cancel(self, time_ms) -> object`
-- `def push_schedule_cancel(client, rate_limit, *, account, now, horizon_ms=SCHEDULE_CANCEL_HORIZON_MS) -> int` — Leg 1. Push HL's native scheduleCancel forward to now + horizon_ms.
+- `def push_schedule_cancel(client, rate_limit, *, account, now, horizon_ms=SCHEDULE_CANCEL_HORIZON_MS) -> int` — Leg 1 primitive. Push HL's native scheduleCancel forward to
+- `class ScheduleCancelHeartbeat()` — Leg 1 cadence gate (board #30): call `tick(now)` every scheduler tick;
+    - `def tick(self, now) -> Optional[int]`
 - `def _ride_limit_usd(conn) -> float`
 - `def positions_to_flatten(conn, positions, price_lookup) -> dict[str, float]` — Leg 3 position policy: filter `positions` (market -> signed size,
 - `class DeadmanFlattener()` — Drives risk.breakers.DegradedModeState through the leg-3 flatten
@@ -49,6 +51,7 @@ imports: execution, orchestrator.alerts
 - `def compute_cloid_pk(strategy_id, intent_seq) -> str` — orders.cloid PK: full SHA256(strategy_id || intent_seq) hex (64 chars).
 - `def compute_wire_cloid(cloid_pk) -> str` — Exchange-facing cloid: first 16 bytes (32 hex chars) of the PK, 0x-prefixed.
 - `class IllegalTransition(RuntimeError)` — Raised when a state transition is not in ALLOWED_TRANSITIONS.
+- `class StrategyPaused(RuntimeError)` — place_order refused: the strategy is stage='paused' (board #29).
 - `def _now_iso() -> str`
 - `def transition(conn, cloid, new_state, **fields) -> None` — Move `cloid`'s order row to `new_state`, validated against
 - `def classify_rejection(reason) -> str` — Map an exchange rejection reason to a §2b rule-3 action. Unrecognized
@@ -59,7 +62,7 @@ imports: execution, orchestrator.alerts
 - `class OrderMachine()` — Places and tracks orders through the §2b lifecycle against a single
     - `def __init__(self, conn, client) -> None`
     - `def _get(self, cloid) -> Optional[dict]`
-    - `def place_order(self, *, strategy_id, intent_seq, market, side, order_type, size, limit_px, reduce_only=False) -> dict` — Idempotent: replaying the same (strategy_id, intent_seq) returns
+    - `def place_order(self, *, strategy_id, intent_seq, market, side, order_type, size, limit_px, reduce_only=False, emergency=False) -> dict` — Idempotent: replaying the same (strategy_id, intent_seq) returns
 
 ## execution/ratelimit.py
 > Rate-limit budget manager (execution/ratelimit.py, P3-RLB).
@@ -69,6 +72,7 @@ imports: orchestrator.alerts
 - `def cancel_budget(base) -> int`
 - `class TradingBudgetExhausted(Exception)` — spend() would exceed the normal (non-reserve) trading budget.
 - `class ReserveExhausted(Exception)` — reserve_spend() would exceed the reserved cancel headroom.
+- `class HeartbeatBudgetExhausted(Exception)` — spend(bucket='heartbeat') would exceed HEARTBEAT_ALLOCATION.
 - `class AccountBudget()`
     - `def base_budget(self) -> int`
     - `def cancel_budget(self) -> int`
@@ -85,6 +89,7 @@ imports: orchestrator.alerts
     - `def save(self, budget) -> None`
 - `class RateLimitManager()` — Facade combining persistence with per-account budget objects — the
     - `def __init__(self, conn) -> None`
+    - `def _mutate(self, account, fn) -> None` — BEGIN IMMEDIATE -> load -> fn(budget) -> save (which commits).
     - `def record_volume(self, account, usd) -> None`
     - `def spend(self, account, n=1, bucket='trading') -> None`
     - `def reserve_spend(self, account, n=1, kind='cancel') -> None`
@@ -101,6 +106,7 @@ imports: orchestrator.alerts, risk
 - `def _open_episode(conn, strategy_id, market, has_strategy_col) -> sqlite3.Row | None` — The unresolved episode row for this key, or None. Keyed on
 - `def _drift_threshold(conn) -> float`
 - `def ledger_position_sizes(conn, strategy_id) -> dict[str, float]` — Ledger belief: net signed position size per market, summed from the
+- `class ExchangeStateUnreadable(RuntimeError)` — user_state() returned a payload that cannot be read as position
 - `def exchange_position_sizes(hl_client, address) -> dict[str, float]` — Parse HLClient.user_state() into {market: signed_size} (long
 - `class ReconciliationResult()`
 - `def _halt_strategy(conn, strategy_id, reason) -> None` — Halt new orders for a strategy — same mechanism as the operator
