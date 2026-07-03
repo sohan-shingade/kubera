@@ -130,27 +130,30 @@ class TestPushScheduleCancel:
         assert t2 > t1
         assert client.schedule_cancel_calls == [t1, t2]
 
-    def test_spends_from_reserve_not_trading_budget(self, rate_limit):
+    def test_spends_from_heartbeat_never_trading_or_reserve(self, rate_limit):
         """A crash-death scenario means the deadman itself must never be
-        starved by normal order flow burning the trading budget — leg 1
-        spends exclusively from the reserved cancel headroom."""
+        starved by normal order flow burning the trading budget — and
+        (board #30) routine pushes must not drain the emergency cancel
+        reserve either: leg 1 charges the dedicated heartbeat allocation."""
         client = FakeExchangeClient()
         now = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
 
         deadman.push_schedule_cancel(client, rate_limit, account="acct1", now=now)
 
         status = rate_limit.status("acct1")
-        assert status.reserve_spent == 1
+        assert status.heartbeat_spent == 1
+        assert status.reserve_spent == 0
         assert status.requests_spent == 0
 
-    def test_reserve_exhaustion_propagates(self, rate_limit):
-        """If the reserve itself is exhausted, push_schedule_cancel must
-        raise rather than silently skip — a silent skip would mean the
-        exchange-side deadman quietly stops advancing."""
-        # Drain the tiny default reserve capacity for a zero-volume account.
+    def test_both_budgets_exhausted_propagates(self, rate_limit):
+        """If the heartbeat allocation AND its reserve fallback are both
+        exhausted, push_schedule_cancel must raise rather than silently
+        skip — a silent skip would mean the exchange-side deadman quietly
+        stops advancing."""
+        rate_limit.spend("acct1", n=ratelimit_mod.HEARTBEAT_ALLOCATION,
+                         bucket="heartbeat")
         status = rate_limit.status("acct1")
-        capacity = status.reserve_capacity
-        rate_limit.reserve_spend("acct1", n=capacity, kind="cancel")
+        rate_limit.reserve_spend("acct1", n=status.reserve_capacity, kind="cancel")
 
         client = FakeExchangeClient()
         now = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
@@ -383,3 +386,74 @@ class TestFlattenerPauseExemption:
         assert len(placed) == 1
         assert client.order_calls[0]["reduce_only"] is True
         assert client.order_calls[0]["is_buy"] is False
+
+
+# ---------------------------------------------------------------------------
+# Board #30: routine leg-1 heartbeats must not drain the emergency cancel
+# reserve. push-near-expiry cadence (re-push only when less than half the
+# horizon remains) + a dedicated heartbeat allocation in ratelimit;
+# reserve_spend stays exclusively for breaker/flatten/emergency actions.
+# ---------------------------------------------------------------------------
+
+class TestScheduleCancelHeartbeat:
+    def test_seven_days_of_minute_ticks_leave_reserve_untouched(self, rate_limit):
+        """The review scenario: ~10k reserve for a zero-volume account died
+        in ~a week of every-tick reserve-charged pushes, after which
+        ReserveExhausted killed leg 1 AND the leg-3 flatten. 7 days of 1-min
+        ticks must leave reserve capacity fully intact, pushing ~every
+        5 minutes (half the 10-min horizon), not every tick."""
+        client = FakeExchangeClient()
+        hb = deadman.ScheduleCancelHeartbeat(
+            client=client, rate_limit=rate_limit, account="acct1")
+        start = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
+
+        minutes = 7 * 24 * 60
+        pushes = 0
+        for minute in range(minutes):
+            if hb.tick(start + timedelta(minutes=minute)) is not None:
+                pushes += 1
+
+        status = rate_limit.status("acct1")
+        assert status.reserve_spent == 0            # reserve untouched
+        assert status.requests_spent == 0           # trading budget untouched
+        assert status.reserve_capacity == 10_000    # zero-volume account intact
+        # 10-min horizon, re-push when <= half remains -> every 5 minutes.
+        assert pushes == minutes // 5
+        assert status.heartbeat_spent == pushes
+
+    def test_tick_pushes_immediately_when_never_pushed(self, rate_limit):
+        client = FakeExchangeClient()
+        hb = deadman.ScheduleCancelHeartbeat(
+            client=client, rate_limit=rate_limit, account="acct1")
+        now = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
+        target = hb.tick(now)
+        expected = int(now.timestamp() * 1000) + deadman.SCHEDULE_CANCEL_HORIZON_MS
+        assert target == expected
+        assert client.schedule_cancel_calls == [expected]
+
+    def test_tick_skips_while_horizon_ample_then_repushes(self, rate_limit):
+        client = FakeExchangeClient()
+        hb = deadman.ScheduleCancelHeartbeat(
+            client=client, rate_limit=rate_limit, account="acct1")
+        now = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
+        hb.tick(now)
+        # 4 minutes later: >5 min of the 10-min horizon remains -> no push.
+        assert hb.tick(now + timedelta(minutes=4)) is None
+        # 5 minutes later: half the window remains -> re-push.
+        assert hb.tick(now + timedelta(minutes=5)) is not None
+        assert len(client.schedule_cancel_calls) == 2
+
+    def test_heartbeat_exhaustion_falls_back_to_reserve(self, rate_limit):
+        """Emergency path: if the heartbeat allocation is somehow exhausted,
+        the push draws from the reserve rather than letting the venue-side
+        deadman quietly stop advancing."""
+        rate_limit.spend("acct1", n=ratelimit_mod.HEARTBEAT_ALLOCATION,
+                         bucket="heartbeat")
+        client = FakeExchangeClient()
+        now = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
+
+        deadman.push_schedule_cancel(client, rate_limit, account="acct1", now=now)
+
+        status = rate_limit.status("acct1")
+        assert status.reserve_spent == 1
+        assert len(client.schedule_cancel_calls) == 1

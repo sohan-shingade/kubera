@@ -342,3 +342,72 @@ def test_manager_info_bucket_spend_persists_separately(conn):
     status = mgr.status("0xabc")
     assert status.info_requests == 30_000
     assert status.requests_spent == 0
+
+
+# ---------------------------------------------------------------------------
+# Heartbeat bucket (board #30): routine deadman leg-1 scheduleCancel pushes
+# charge a small dedicated allocation — NEVER the emergency cancel reserve
+# (reserve_spend stays exclusively for breaker/flatten/emergency actions)
+# and never the normal trading budget.
+# ---------------------------------------------------------------------------
+
+def test_heartbeat_bucket_never_touches_trading_or_reserve():
+    from execution.ratelimit import AccountBudget
+
+    b = AccountBudget(account="0xabc")
+    b.spend(3, bucket="heartbeat")
+    assert b.heartbeat_spent == 3
+    assert b.requests_spent == 0
+    assert b.reserve_spent == 0
+
+
+def test_heartbeat_bucket_gated_by_its_own_allocation():
+    from execution.ratelimit import (
+        AccountBudget, HEARTBEAT_ALLOCATION, HeartbeatBudgetExhausted)
+
+    b = AccountBudget(account="0xabc")
+    b.spend(HEARTBEAT_ALLOCATION, bucket="heartbeat")
+    with pytest.raises(HeartbeatBudgetExhausted):
+        b.spend(1, bucket="heartbeat")
+    assert b.heartbeat_spent == HEARTBEAT_ALLOCATION  # no partial overspend
+    assert b.requests_spent == 0
+
+
+def test_heartbeat_spend_persists_across_reload(conn):
+    from execution.ratelimit import RateLimitManager
+
+    RateLimitManager(conn).spend("0xabc", 7, bucket="heartbeat")
+    status = RateLimitManager(conn).status("0xabc")
+    assert status.heartbeat_spent == 7
+    assert status.requests_spent == 0
+    assert status.reserve_spent == 0
+
+
+def test_apply_schema_adds_heartbeat_column_to_pre_existing_table(conn):
+    """DBs created before the heartbeat bucket (no heartbeat_spent column)
+    must be upgraded in place by apply_schema — column-guarded ALTER."""
+    from execution.ratelimit import apply_schema
+
+    conn.execute(
+        """
+        CREATE TABLE rate_limit_budget (
+            account            TEXT PRIMARY KEY,
+            requests_spent     INTEGER NOT NULL DEFAULT 0,
+            reserve_spent      INTEGER NOT NULL DEFAULT 0,
+            volume_earned_usd  REAL NOT NULL DEFAULT 0,
+            info_requests      INTEGER NOT NULL DEFAULT 0,
+            alerted            INTEGER NOT NULL DEFAULT 0,
+            updated_at         TEXT
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO rate_limit_budget (account, requests_spent) VALUES ('0xold', 5)")
+    conn.commit()
+    apply_schema(conn)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(rate_limit_budget)")}
+    assert "heartbeat_spent" in cols
+    row = conn.execute(
+        "SELECT requests_spent, heartbeat_spent FROM rate_limit_budget "
+        "WHERE account='0xold'").fetchone()
+    assert row == (5, 0)  # existing rows survive, default 0

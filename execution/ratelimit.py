@@ -41,6 +41,15 @@ VOLUME_PER_REQUEST_USD = 1.0
 CANCEL_RESERVE_CAP = 100_000
 BURN_ALERT_THRESHOLD = 0.5
 
+# Board #30: dedicated allocation for the deadman leg-1 scheduleCancel
+# heartbeat (execution/deadman.py). Routine pushes charge THIS bucket —
+# never the emergency cancel reserve (which reserve_spend keeps exclusively
+# for breaker/flatten/emergency actions) and never the trading budget. At
+# the push-near-expiry cadence (~every 5 min) 10k covers ~34 days of
+# uptime; exhaustion falls back to the reserve (deadman.push_schedule_cancel)
+# rather than letting the venue-side deadman quietly stop advancing.
+HEARTBEAT_ALLOCATION = 10_000
+
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -62,6 +71,10 @@ class ReserveExhausted(Exception):
     """reserve_spend() would exceed the reserved cancel headroom."""
 
 
+class HeartbeatBudgetExhausted(Exception):
+    """spend(bucket='heartbeat') would exceed HEARTBEAT_ALLOCATION."""
+
+
 @dataclass
 class AccountBudget:
     account: str
@@ -69,6 +82,7 @@ class AccountBudget:
     reserve_spent: int = 0
     volume_earned_usd: float = 0.0
     info_requests: int = 0
+    heartbeat_spent: int = 0
     alerted: bool = False
 
     @property
@@ -95,9 +109,21 @@ class AccountBudget:
 
     def spend(self, n: int = 1, bucket: str = "trading") -> None:
         """Normal order-flow spend. bucket='info' is market-data traffic:
-        tracked for observability only, never checked against base_budget."""
+        tracked for observability only, never checked against base_budget.
+        bucket='heartbeat' is the deadman leg-1 scheduleCancel allocation
+        (board #30): gated at HEARTBEAT_ALLOCATION, structurally separate
+        from both the trading budget and the emergency cancel reserve."""
         if bucket == "info":
             self.info_requests += n
+            return
+        if bucket == "heartbeat":
+            if self.heartbeat_spent + n > HEARTBEAT_ALLOCATION:
+                raise HeartbeatBudgetExhausted(
+                    f"{self.account}: spend({n}, bucket='heartbeat') would "
+                    f"exceed HEARTBEAT_ALLOCATION={HEARTBEAT_ALLOCATION} "
+                    f"(heartbeat_spent={self.heartbeat_spent})"
+                )
+            self.heartbeat_spent += n
             return
         if self.requests_spent + n > self.base_budget:
             raise TradingBudgetExhausted(
@@ -138,6 +164,7 @@ CREATE TABLE IF NOT EXISTS rate_limit_budget (
     reserve_spent      INTEGER NOT NULL DEFAULT 0,
     volume_earned_usd  REAL NOT NULL DEFAULT 0,
     info_requests      INTEGER NOT NULL DEFAULT 0,
+    heartbeat_spent    INTEGER NOT NULL DEFAULT 0,
     alerted            INTEGER NOT NULL DEFAULT 0,
     updated_at         TEXT
 )
@@ -146,8 +173,15 @@ CREATE TABLE IF NOT EXISTS rate_limit_budget (
 
 def apply_schema(conn: sqlite3.Connection) -> None:
     """Idempotent CREATE TABLE. exec-core's migration body should call this
-    (or replicate SCHEMA_SQL) at the agreed migration version."""
+    (or replicate SCHEMA_SQL) at the agreed migration version. Tables
+    created before the heartbeat bucket (board #30) gain heartbeat_spent via
+    a column-guarded ALTER."""
     conn.execute(SCHEMA_SQL)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(rate_limit_budget)")}
+    if "heartbeat_spent" not in cols:
+        conn.execute(
+            "ALTER TABLE rate_limit_budget ADD COLUMN "
+            "heartbeat_spent INTEGER NOT NULL DEFAULT 0")
     conn.commit()
 
 
@@ -161,7 +195,8 @@ class RateLimitStore:
     def load(self, account: str) -> AccountBudget:
         row = self._conn.execute(
             "SELECT account, requests_spent, reserve_spent, volume_earned_usd, "
-            "info_requests, alerted FROM rate_limit_budget WHERE account = ?",
+            "info_requests, heartbeat_spent, alerted "
+            "FROM rate_limit_budget WHERE account = ?",
             (account,),
         ).fetchone()
         if row is None:
@@ -172,7 +207,8 @@ class RateLimitStore:
             reserve_spent=row[2],
             volume_earned_usd=row[3],
             info_requests=row[4],
-            alerted=bool(row[5]),
+            heartbeat_spent=row[5],
+            alerted=bool(row[6]),
         )
 
     def save(self, budget: AccountBudget) -> None:
@@ -180,20 +216,21 @@ class RateLimitStore:
             """
             INSERT INTO rate_limit_budget
                 (account, requests_spent, reserve_spent, volume_earned_usd,
-                 info_requests, alerted, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                 info_requests, heartbeat_spent, alerted, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(account) DO UPDATE SET
                 requests_spent=excluded.requests_spent,
                 reserve_spent=excluded.reserve_spent,
                 volume_earned_usd=excluded.volume_earned_usd,
                 info_requests=excluded.info_requests,
+                heartbeat_spent=excluded.heartbeat_spent,
                 alerted=excluded.alerted,
                 updated_at=excluded.updated_at
             """,
             (
                 budget.account, budget.requests_spent, budget.reserve_spent,
                 budget.volume_earned_usd, budget.info_requests,
-                int(budget.alerted), _utcnow(),
+                budget.heartbeat_spent, int(budget.alerted), _utcnow(),
             ),
         )
         self._conn.commit()

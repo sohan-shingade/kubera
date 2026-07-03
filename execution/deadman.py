@@ -16,11 +16,17 @@ ping alerts a sleeping human while leveraged positions ride unmanaged"):
     degraded-mode loop (§2 Layer 3 breaker priority 3, "venue outage")
     flattens via reduce-only IOC orders (`DeadmanFlattener.tick`).
 
-Both legs spend EXCLUSIVELY from execution.ratelimit's reserved cancel
-headroom (`reserve_spend`) — never the normal trading budget (`spend`).
-That split is the entire point of the reserve (§2b Rate-Limit Budget
-Manager): a chatty order manager burning the trading budget must never be
-able to starve the deadman itself.
+Budget split (board #30): the emergency cancel reserve (`reserve_spend`)
+is EXCLUSIVELY for breaker/flatten/emergency actions — leg 3's flatten
+orders and the emergency fallback push. Routine leg-1 heartbeat pushes
+charge ratelimit's dedicated heartbeat allocation (`spend(bucket=
+'heartbeat')`) instead: a ~10k reserve charged one push per 1-min tick
+died in ~a week of uptime, after which ReserveExhausted killed leg 1 AND
+leg 3. Neither path ever touches the normal trading budget — a chatty
+order manager burning the trading budget must never be able to starve the
+deadman itself. `ScheduleCancelHeartbeat` additionally pushes only when
+less than half the horizon remains (~every 5 min for the 10-min default),
+not every tick.
 
 risk.breakers.DegradedModeState already tracks enter/exit + the
 critical/info alert on transition (Phase 1); its docstring calls out that
@@ -39,7 +45,7 @@ from datetime import datetime
 from typing import Callable, Optional, Protocol
 
 from execution.order_machine import OrderMachine
-from execution.ratelimit import RateLimitManager
+from execution.ratelimit import HeartbeatBudgetExhausted, RateLimitManager
 from orchestrator.alerts import alert
 from risk.breakers import DegradedModeState
 
@@ -78,19 +84,58 @@ def push_schedule_cancel(
     now: datetime,
     horizon_ms: int = SCHEDULE_CANCEL_HORIZON_MS,
 ) -> int:
-    """Leg 1. Push HL's native scheduleCancel forward to now + horizon_ms.
+    """Leg 1 primitive. Push HL's native scheduleCancel forward to
+    now + horizon_ms, unconditionally. Prefer `ScheduleCancelHeartbeat.tick`
+    for the routine cadence — it only calls this when the horizon is
+    actually running low (board #30).
 
-    Call on every scheduler tick (or WS heartbeat) while the process is
-    alive. Spends from the reserved cancel headroom, never the normal
-    trading budget (`RateLimitManager.reserve_spend` raises
-    `ReserveExhausted` rather than silently skipping — a silent skip would
-    mean the exchange-side deadman quietly stops advancing). Returns the
-    target_ms pushed to.
+    Budget: charges ratelimit's dedicated heartbeat allocation, never the
+    normal trading budget. If the heartbeat allocation is somehow exhausted
+    it falls back to the emergency cancel reserve rather than letting the
+    venue-side deadman quietly stop advancing (`reserve_spend` raises
+    `ReserveExhausted` only when BOTH are gone — never a silent skip).
+    Returns the target_ms pushed to.
     """
     target_ms = _now_ms(now) + horizon_ms
-    rate_limit.reserve_spend(account, kind="schedule_cancel")
+    try:
+        rate_limit.spend(account, bucket="heartbeat")
+    except HeartbeatBudgetExhausted:
+        alert(
+            "warning",
+            "deadman leg 1: heartbeat allocation exhausted",
+            f"account={account} — scheduleCancel push falling back to the "
+            "emergency cancel reserve; investigate the push cadence",
+        )
+        rate_limit.reserve_spend(account, kind="schedule_cancel")
     client.schedule_cancel(target_ms)
     return target_ms
+
+
+@dataclass
+class ScheduleCancelHeartbeat:
+    """Leg 1 cadence gate (board #30): call `tick(now)` every scheduler tick;
+    it re-pushes scheduleCancel only when less than half the horizon remains
+    (T+10min default -> a push roughly every 5 minutes), tracking the last
+    pushed target internally. `now` is injected per house style. Returns the
+    new target_ms when a push happened, None when skipped."""
+
+    client: ScheduleCancelClient
+    rate_limit: RateLimitManager
+    account: str
+    horizon_ms: int = SCHEDULE_CANCEL_HORIZON_MS
+    _last_target_ms: Optional[int] = field(default=None, repr=False)
+
+    def tick(self, now: datetime) -> Optional[int]:
+        now_ms = _now_ms(now)
+        if (self._last_target_ms is not None
+                and self._last_target_ms - now_ms > self.horizon_ms // 2):
+            return None  # more than half the window remains — nothing to do
+        target = push_schedule_cancel(
+            self.client, self.rate_limit,
+            account=self.account, now=now, horizon_ms=self.horizon_ms,
+        )
+        self._last_target_ms = target
+        return target
 
 
 # ---------------------------------------------------------------------------
