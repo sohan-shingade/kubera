@@ -160,10 +160,15 @@ def test_paper_fill_source_is_abstract():
         paper_engine.PaperFillSource()  # type: ignore[abstract]
 
 
-def test_testnet_fill_source_raises_not_implemented():
-    src = paper_engine.TestnetFillSource()
-    with pytest.raises(NotImplementedError, match="Phase-3"):
-        src.simulate(pd.DataFrame(), conn=None, execution_style="taker")
+def test_testnet_fill_source_is_config_gated():
+    # Phase 3 (P3-TFS, #11): the stub is now real — construction without
+    # operator testnet credentials raises clearly, so the loop stays on
+    # SimFillSource. Full coverage: tests/test_testnet_fill_source.py.
+    with pytest.raises(paper_engine.TestnetCredentialsMissing,
+                       match="SimFillSource"):
+        paper_engine.TestnetFillSource(
+            strategy_id="s", capital_usd=100.0,
+            price_lookup=lambda m: 1.0, env={})
 
 
 def test_sim_fill_source_is_a_paper_fill_source():

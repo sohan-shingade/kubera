@@ -3,9 +3,10 @@
 SCOPE (docs/PHASE2_EXIT.md E8, 2026-06-13 decision)
 ---------------------------------------------------
 Paper trading is a **deterministic forward-sim** behind a `PaperFillSource`
-seam. Real HL testnet order placement is deferred to Phase 3 (needs the order
-state machine + reconciler + an operator mainnet deposit for the faucet, D-7).
-The sim buffer is honestly labeled as sim, never faked as testnet.
+seam. Real HL testnet order placement was deferred to Phase 3 and has now
+landed here as TestnetFillSource (P3-TFS, board #11; still gated on the
+operator mainnet deposit for the faucet, D-7). The sim buffer is honestly
+labeled as sim, never faked as testnet.
 
   - PaperFillSource (ABC): the seam. `simulate()` turns target weights into a
     per-bar fill/PnL/equity result.
@@ -14,8 +15,10 @@ The sim buffer is honestly labeled as sim, never faked as testnet.
     verbatim from gauntlet/engine.py** — there is NO duplicated cost math here,
     so the paper result reconciles with the gauntlet backtest to 1e-9 (same
     code path, same fee_schedule fee, no drift).
-  - TestnetFillSource: a Phase-3 stub that raises NotImplementedError. Phase 3
-    swaps the fill source with no loop rewrite.
+  - TestnetFillSource: the Phase-3 real-venue source (P3-TFS, board #11) —
+    places REAL orders on HL testnet through execution.order_machine +
+    execution.hl_client, config-gated on operator credentials. Swapped in
+    behind the same seam with no loop rewrite.
 
 run_paper_tick runs the forward-sim loop for one strategy:
     signal (target weights) -> SimFillSource.simulate (fills paying
@@ -35,6 +38,7 @@ is opened against firm/ledger.db; tests pass temp connections.
 from __future__ import annotations
 
 import abc
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -64,7 +68,7 @@ class PaperFillSource(abc.ABC):
 
     `simulate` turns a frame of target portfolio weights into a per-bar
     result (net/gross returns, equity, fills, positions). SimFillSource
-    forward-sims; TestnetFillSource (Phase 3) hits the real testnet.
+    forward-sims; TestnetFillSource hits the real testnet.
     """
 
     @abc.abstractmethod
@@ -173,22 +177,264 @@ class SimFillSource(PaperFillSource):
         )
 
 
-class TestnetFillSource(PaperFillSource):
-    """Phase-3 stub: real HL testnet order placement.
+class TestnetCredentialsMissing(RuntimeError):
+    """No operator testnet credentials — TestnetFillSource refuses to
+    construct. The paper loop stays on SimFillSource (honestly labeled sim);
+    testnet is NEVER silently faked (PHASE2_EXIT scope decision)."""
 
-    Deferred per docs/PHASE2_EXIT.md (needs the order state machine +
-    reconciler AND an operator mainnet deposit to unlock the testnet faucet,
-    D-7 — neither autonomous). Phase 3 implements `simulate` against the live
-    testnet with no paper-loop rewrite.
+
+# The secret name is shared with orchestrator/secrets.py REQUIRED_SECRETS —
+# one credential, one source of truth.
+TESTNET_PRIVATE_KEY_ENV = "HL_AGENT_PRIVATE_KEY"
+
+# §4 fill-model: a taker order is an IOC *marketable limit* that crosses the
+# real book — the venue's book decides the fill price (never mark/oracle);
+# this buffer only caps how far past the reference price we may cross.
+TAKER_CROSS_BUFFER = 0.005
+
+# Below this |delta| notional a rebalance is skipped (mirrors
+# risk/sizing.py round_to_executable's min_order_notional default).
+MIN_ORDER_NOTIONAL_USD = 10.0
+
+
+class TestnetFillSource(PaperFillSource):
+    """Real HL TESTNET order placement behind the PaperFillSource seam
+    (PHASE3_EXIT.md E10, board #11; design §4 "Paper Trading = Testnet API").
+
+    Routes every paper rebalance through the REAL execution stack:
+    execution.order_machine.OrderMachine (cloid persisted before send, full
+    §2b lifecycle, rule-3 rejection taxonomy) over execution.hl_client
+    .HLClient against the HL testnet — real order lifecycle, real
+    rejections, real rate-limit semantics (execution/ratelimit.py budget is
+    spent per order), zero capital.
+
+    Config gate: construction requires an operator testnet credential
+    (`private_key` arg or the HL_AGENT_PRIVATE_KEY env/`env` entry — the
+    same secret orchestrator/secrets.py loads). Missing -> raises
+    TestnetCredentialsMissing so the loop stays on SimFillSource; a mainnet
+    base_url is refused outright (paper trading is zero-capital by
+    definition). Prerequisite (operator, not code): the testnet faucet
+    needs a mainnet micro-deposit first (impl-plan D-7).
+
+    §4 fill semantics — delegated to the real venue, per the fill-model
+    table: market/taker = IOC marketable limit crossing the live book
+    (fills at real best bid/ask, never at mark/oracle — TAKER_CROSS_BUFFER
+    only caps the cross); limit/maker = resting GTC that fills only when
+    the book actually trades through the level (real queue, no
+    queue-position credit needed — the venue IS the model). Fees are the
+    venue's real charges (superseding the fee_schedule *model* the sim
+    source applies); funding accrues venue-side into account value.
+
+    simulate() semantics per tick: take the LAST row of `positions` (the
+    current desired book), diff it against the venue's live position truth
+    (execution.reconciler.exchange_position_sizes — exchange truth, never
+    ledger belief), place one order per material delta, then snapshot venue
+    account value. Returns a SINGLE-BAR PaperSimResult: equity_curve is the
+    venue's accountValue / capital_usd (venue truth in USD once
+    run_paper_tick multiplies capital back in), so `capital_usd` should be
+    the sub-account's initial testnet funding. Longitudinal metrics (Sharpe,
+    drawdown, funding bleed) are computed downstream by feed_l2_monitors
+    from the ACCUMULATED paper_equity rows — a one-tick snapshot honestly
+    reports 0.0 for them rather than fabricating statistics. Real fills are
+    persisted to paper_fills with is_mock=0 and the venue's fill price *by
+    this source*; on a single-bar grid run_paper_tick's own delta-based
+    fill/position persistence is structurally a no-op (held weights shift
+    to zero), so nothing is double-written. A strategy paused (e.g. by the
+    reconciler halt) places nothing — snapshot only.
     """
 
-    def simulate(self, positions, *, conn, execution_style, as_of=None):
-        raise NotImplementedError(
-            "TestnetFillSource is a Phase-3 stub — real HL testnet order "
-            "placement needs the order state machine + reconciler and an "
-            "operator mainnet deposit for the faucet (D-7). Use SimFillSource "
-            "for Phase-2 paper trading (deterministic forward-sim)."
+    def __init__(
+        self,
+        *,
+        strategy_id: str,
+        capital_usd: float,
+        price_lookup=None,
+        sub_account: str | None = None,
+        private_key: str | None = None,
+        base_url: str | None = None,
+        env=None,
+    ):
+        source_env = os.environ if env is None else env
+        key = private_key or source_env.get(TESTNET_PRIVATE_KEY_ENV)
+        if not key:
+            raise TestnetCredentialsMissing(
+                f"TestnetFillSource needs an operator testnet credential: "
+                f"pass private_key= or set {TESTNET_PRIVATE_KEY_ENV} "
+                f"(see orchestrator/secrets.py; the faucet needs a mainnet "
+                f"micro-deposit first, impl-plan D-7). Without it the paper "
+                f"loop stays on SimFillSource — testnet is never faked."
+            )
+
+        # Heavy SDK imports stay local: the sim path must not pay them.
+        from hyperliquid.utils.constants import TESTNET_API_URL
+        from execution.hl_client import HLClient
+
+        if base_url is None:
+            base_url = TESTNET_API_URL
+        if base_url != TESTNET_API_URL:
+            raise ValueError(
+                f"TestnetFillSource trades HL testnet ONLY (got base_url="
+                f"{base_url!r}). Paper trading is zero-capital; mainnet "
+                f"placement is Phase 5's human-gated live path."
+            )
+
+        if price_lookup is None:
+            from execution.risk_wiring import _market_data_price_lookup
+            price_lookup = _market_data_price_lookup
+
+        self._strategy_id = strategy_id
+        self._capital_usd = float(capital_usd)
+        self._price_lookup = price_lookup
+        self._sub_account = sub_account
+        self._client = HLClient(key, base_url, account_address=sub_account)
+        self._seq = 0  # intra-ms intent_seq disambiguator (deadman precedent)
+
+    def simulate(
+        self,
+        positions: pd.DataFrame,
+        *,
+        conn,
+        execution_style: str,
+        as_of: str | None = None,
+    ) -> PaperSimResult:
+        from execution import ratelimit as _ratelimit
+        from execution import reconciler as _reconciler
+        from execution.order_machine import OrderMachine
+
+        if as_of is not None:
+            dt = datetime.fromisoformat(as_of)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = datetime.now(timezone.utc)
+        t_ms = int(dt.timestamp() * 1000)
+
+        account = self._sub_account or self._client.address
+
+        # Reconciler-halted (or operator-paused) strategies place nothing —
+        # the same stage='paused' gate `kub strategy pause` uses.
+        stage_row = conn.execute(
+            "SELECT stage FROM strategies WHERE strategy_id = ?",
+            (self._strategy_id,),
+        ).fetchone()
+        paused = stage_row is not None and stage_row["stage"] == "paused"
+
+        coins = [str(c) for c in positions.columns]
+        if len(positions) > 0:
+            last = positions.ffill().iloc[-1].fillna(0.0)
+            weights = {c: float(last[c]) for c in coins}
+        else:
+            weights = {c: 0.0 for c in coins}
+
+        n_trades = 0
+        total_fees = 0.0
+        turnover_usd = 0.0
+
+        if not paused:
+            machine = OrderMachine(conn, self._client)
+            rate_limit = _ratelimit.RateLimitManager(conn)
+            current = _reconciler.exchange_position_sizes(
+                self._client, account)
+
+            placed: list[dict] = []
+            for coin in sorted(set(coins) | set(current)):
+                price = float(self._price_lookup(coin))
+                target_sz = (
+                    weights.get(coin, 0.0) * self._capital_usd / price)
+                delta = target_sz - current.get(coin, 0.0)
+                if abs(delta) * price < MIN_ORDER_NOTIONAL_USD:
+                    continue
+                is_buy = delta > 0
+                if execution_style == "maker":
+                    # §4: resting limit — fills only when the book trades
+                    # through the level.
+                    order_type, limit_px = "limit", price
+                else:
+                    # §4: market = IOC marketable limit crossing the book.
+                    order_type = "market"
+                    limit_px = price * (
+                        1 + TAKER_CROSS_BUFFER if is_buy
+                        else 1 - TAKER_CROSS_BUFFER)
+                # Normal order flow spends the TRADING budget (never the
+                # breaker/deadman cancel reserve).
+                rate_limit.spend(account)
+                self._seq += 1
+                placed.append(machine.place_order(
+                    strategy_id=self._strategy_id,
+                    intent_seq=t_ms * 1000 + self._seq,
+                    market=coin,
+                    side="buy" if is_buy else "sell",
+                    order_type=order_type,
+                    size=abs(delta),
+                    limit_px=limit_px,
+                ))
+
+            # Persist REAL fills (venue price, is_mock=0) + earn volume.
+            ts_iso = _ms_to_iso(t_ms)
+            for row in placed:
+                filled_sz = float(row.get("filled_size") or 0.0)
+                if row.get("state") not in ("filled", "partial") \
+                        or filled_sz <= 0:
+                    continue
+                px = float(row.get("avg_fill_px") or 0.0)
+                notional = filled_sz * px
+                conn.execute(
+                    "INSERT INTO paper_fills (strategy_id, instrument, "
+                    "side, size, fill_price, filled_at, "
+                    "pnl_contribution_usd, is_mock) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                    (self._strategy_id, row["market"], row["side"],
+                     notional, px, ts_iso, 0.0),
+                )
+                n_trades += 1
+                total_fees += float(row.get("fees_paid") or 0.0)
+                turnover_usd += notional
+                rate_limit.record_volume(account, notional)
+
+            # Venue-truth positions after placement -> paper_positions
+            # (signed USD notional, matching the sim source's convention).
+            now_iso = _utcnow_iso()
+            for coin, sz in _reconciler.exchange_position_sizes(
+                    self._client, account).items():
+                conn.execute(
+                    "INSERT OR REPLACE INTO paper_positions "
+                    "(strategy_id, instrument, size, avg_price, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (self._strategy_id, coin,
+                     sz * float(self._price_lookup(coin)), 0.0, now_iso),
+                )
+
+        # Venue-truth equity snapshot (info query — non-trading budget).
+        state = self._client.user_state(account) or {}
+        try:
+            account_value = float(
+                (state.get("marginSummary") or {})["accountValue"])
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError(
+                "TestnetFillSource: venue user_state carried no readable "
+                "marginSummary.accountValue — refusing to fabricate an "
+                "equity number for the paper record."
+            )
+
+        index = pd.Index([t_ms])
+        zero = pd.Series([0.0], index=index)
+        result = PaperSimResult(
+            net_returns=zero,
+            gross_returns=zero.copy(),
+            equity_curve=pd.Series(
+                [account_value / self._capital_usd], index=index),
+            final_weights=pd.Series(weights, dtype=float),
+            n_trades=n_trades,
+            turnover=turnover_usd / self._capital_usd,
+            total_fees=total_fees,
+            total_funding=0.0,  # accrues venue-side into accountValue
+            annualized_cost_drag=0.0,
+            max_drawdown=0.0,   # longitudinal: feed_l2_monitors owns it
+            sharpe=0.0,         # longitudinal: feed_l2_monitors owns it
+            funding_returns=zero.copy(),
         )
+        conn.commit()
+        return result
 
 
 # ---------------------------------------------------------------------------
