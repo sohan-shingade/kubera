@@ -1,5 +1,5 @@
 # codemap: scripts/
-generated from a86549e by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 5b38665 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## scripts/backfill_paper_fills_after_lock_fix.py
 > One-off backfill: re-ingest paper-trading fills from Flint after the
@@ -72,9 +72,10 @@ imports: gauntlet, orchestrator
 
 ## scripts/gen_data_inventory.py
 > Regenerates the HL-native market-data inventory block in
-imports: datax
+imports: datax, orchestrator.ledger
 - `def _iso_date(ms) -> str`
 - `def render(md_conn) -> str` — Render the HL-native backtest-fill data table from market_data.db.
+- `def _render_data_agent_datasets() -> list[str]` — Data-Agent-fulfilled datasets from the ledger's data_catalog
 - `def regenerate(md_conn, prompt_path=None) -> None` — Insert-or-replace the generated block in prompt_path.
 - `def main() -> None`
 

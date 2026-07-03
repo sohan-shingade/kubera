@@ -1,5 +1,5 @@
 # codemap: orchestrator/
-generated from a86549e by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 5b38665 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## orchestrator/__init__.py
 - `def _gen_id(prefix) -> str`

@@ -1,5 +1,5 @@
 # codemap: datax/
-generated from a86549e by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from 5b38665 by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## datax/__init__.py
 > datax — Hyperliquid market-data backfill package (P0.8).
@@ -28,6 +28,15 @@ imports: orchestrator, orchestrator.ledger
 - `def build_data_agent_mcp_server()` — In-process SDK MCP server for the Data Agent session. Tools surface as
 - `def fulfill_data_request(request_id, *, max_turns=20, max_budget_usd=3.0, timeout_s=1200) -> dict` — Run one Data Agent session for one pending request (design §1: one
 
+## datax/etl_runner.py
+> datax.etl_runner — deterministic ETL runner gated by Data QA (P3-DAG-2 / E15).
+imports: datax, datax.qa, orchestrator, orchestrator.ledger, research.sandbox, scripts
+- `def _now_iso() -> str`
+- `def _load_rows_into_store(dataset_name, required_columns, rows) -> None` — Create (if absent) and upsert the dataset table in the time-series
+- `def _fail(conn, request_id, reason) -> dict`
+- `def run_etl_request(request_id, *, allowed_hosts=None, timeout=300.0) -> dict` — Execute one registered ETL script deterministically and gate the
+- `def due_for_refresh(conn, now_ms=None) -> list[str]` — request_ids of 'available' Data-Agent datasets whose catalog
+
 ## datax/hl_api.py
 > datax.hl_api — thin Hyperliquid /info client.
 - `def info(payload) -> Any` — POST payload to HL /info, return parsed JSON.
@@ -40,6 +49,8 @@ imports: orchestrator, orchestrator.ledger
 imports: datax.store
 - `def _is_hard_failure(result) -> bool`
 - `def _check_candles(conn, coin, interval) -> dict` — Run all candle checks for one (coin, interval) pair.
+- `def _to_ms(value) -> int | None` — Normalize a datetime cell to UTC epoch-ms: int/float ms, or ISO-8601.
+- `def qa_dataset(rows, *, required_columns, frequency, now_ms=None) -> dict` — Deterministic QA gate for a Data-Agent ETL result, run BEFORE any
 - `def run_qa(conn, coins=None, intervals=None) -> dict` — Run all QA checks. Returns report dict.
 - `def _parse_args() -> argparse.Namespace`
 - `def main() -> None`
