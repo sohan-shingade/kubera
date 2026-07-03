@@ -1,5 +1,5 @@
 # codemap: execution/
-generated from 4e3040d by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from eed35fe by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## execution/__init__.py
 > execution/ — Phase 3 live-trading execution layer (KUBERA_V2_DESIGN.md §2b).
@@ -96,6 +96,9 @@ imports: orchestrator.alerts, risk
 - `class ExchangeClient(Protocol)` — Duck-typed subset of execution.hl_client.HLClient this module needs —
     - `def user_state(self, address=None) -> dict`
 - `def _utcnow_iso() -> str`
+- `def _log_columns(conn) -> set[str]`
+- `def ensure_episode_schema(conn) -> None` — Idempotent, non-destructive: add the episode-lifecycle columns this
+- `def _open_episode(conn, strategy_id, market, has_strategy_col) -> sqlite3.Row | None` — The unresolved episode row for this key, or None. Keyed on
 - `def _drift_threshold(conn) -> float`
 - `def ledger_position_sizes(conn, strategy_id) -> dict[str, float]` — Ledger belief: net signed position size per market, summed from the
 - `def exchange_position_sizes(hl_client, address) -> dict[str, float]` — Parse HLClient.user_state() into {market: signed_size} (long
@@ -120,7 +123,7 @@ imports: execution.order_machine, orchestrator.alerts
 
 ## execution/risk_wiring.py
 > execution.risk_wiring — event-driven risk wiring (P3-EDR, board task #10).
-imports: datax, execution, risk
+imports: datax, execution, orchestrator.alerts, risk
 - `def _utcnow() -> datetime`
 - `class PortfolioSnapshot()` — Portfolio-wide breaker inputs this module does NOT compute — no live
 - `def fire_breakers(conn, decision, now, *, coord=None) -> list[str]` — Log + durably publish a composed breaker Decision.
@@ -128,10 +131,11 @@ imports: datax, execution, risk
 - `def _read_drawdowns(conn) -> dict[str, float]` — strategy_id -> current_dd, read from drawdown_tracker (written by
 - `def _order_row_by_exchange_oid(conn, exchange_oid)`
 - `class RiskEventWiring()` — Binds WSListener's five hooks to Phase-1 risk checks + durable
-    - `def __init__(self, conn, *, halt_file, portfolio_snapshot_fn, coord=None, clock=_utcnow) -> None`
+    - `def __init__(self, conn, *, halt_file, portfolio_snapshot_fn, coord=None, clock=_utcnow, liq_positions_fn=None, liq_price_lookup=None, liq_atr_lookup=None) -> None`
     - `def _price_age_seconds(self, now) -> dict[str, float]`
     - `def _assemble_inputs(self, now) -> 'breakers.BreakerInputs'`
     - `def _check(self) -> 'breakers.Decision'`
+    - `def _check_liquidation(self) -> None` — Per-event liquidation-distance check (board #25, §2 L2): every
     - `def on_price_update(self, data) -> None` — allMids body: {"mids": {coin: price_str, ...}}. Records a
     - `def on_fill(self, fill) -> None` — Every fill: best-effort orders-table update (matched by
     - `def on_order_update(self, update) -> None` — Deliberately does NOT mutate order state: impl-plan D-4 —
@@ -140,6 +144,7 @@ imports: datax, execution, risk
     - `def _apply_fill_to_orders(self, fill) -> None`
 - `def _unconfigured_hl_client_factory(sub_account)` — Placeholder hl_client_factory for run_ops_cron_tick(). Raises clearly
 - `def _market_data_price_lookup(market) -> float` — Most recent close price for `market` from firm/market_data.db.
+- `def _market_data_atr_lookup(market) -> Optional[float]` — 24h ATR for `market` from firm/market_data.db via
 - `def run_ops_cron_tick(conn, *, now=None) -> dict` — Scheduler-tick-loop wiring for execution.reconciler.run_ops_cron
 
 ## execution/ws_listener.py

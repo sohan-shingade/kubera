@@ -1,5 +1,5 @@
 # codemap: risk/
-generated from 4e3040d by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
+generated from eed35fe by scripts/codemap.py — regen after merges; if HEAD has moved far past this hash, regenerate before trusting.
 
 ## risk/__init__.py
 > Kubera v2 risk engine — monitors, breakers, sizing, allocator (Phase 1).
@@ -39,6 +39,12 @@ imports: orchestrator.alerts
 - `def mark_resolved(conn, event_id, now, resolution) -> None` — Stamp resolved_at + resolution on a circuit_breaker_log row.
 - `def _held_for(since, now, seconds) -> bool`
 - `def check_recovery(state, inputs, now, thresholds, human_ack=False) -> RecoveryResult` — Per-breaker recovery decision. Human-gated recoveries NEVER auto-resume:
+
+## risk/liquidation.py
+> risk.liquidation — liquidation-distance monitor (board #25).
+- `def liquidation_price(*, entry_price, position_size, isolated_margin, max_leverage) -> float` — Deterministic isolated-margin liquidation price (formula + source in
+- `def atr_24h(conn, market, *, interval='1h', now=None) -> Optional[float]` — 24h ATR from the market-data store (datax candles schema): simple
+- `def check_liquidation_distance(positions, *, price_lookup, atr_lookup, atr_multiple=DEFAULT_ATR_MULTIPLE) -> list[dict]` — §2 L2 check. `positions` are injected isolated positions, one dict
 
 ## risk/liveness.py
 > risk.liveness — economic-liveness alerts (P3-ELA, KUBERA_V2_IMPL_PLAN.md D-8).
