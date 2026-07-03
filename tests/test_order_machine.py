@@ -468,3 +468,92 @@ def test_to_hl_order_type_is_public():
     assert order_machine.to_hl_order_type("limit") == {"limit": {"tif": "Gtc"}}
     assert order_machine.to_hl_order_type("market") == {"limit": {"tif": "Ioc"}}
     assert order_machine.to_hl_order_type("reduce_only_ioc") == {"limit": {"tif": "Ioc"}}
+
+
+# ---------------------------------------------------------------------------
+# Halt enforcement at the chokepoint (board #29): place_order refuses when
+# the strategy is stage='paused' — the reconciler's drift-halt was advisory
+# (TestnetFillSource's own pre-check was the only reader). emergency=True is
+# the deadman/degraded reduce-only exemption.
+# ---------------------------------------------------------------------------
+
+def _make_strategy(conn, strategy_id="strat1", *, stage):
+    conn.execute(
+        "INSERT INTO agents (agent_id, role, created_at) VALUES "
+        "('agent1', 'researcher', '2026-01-01T00:00:00Z')")
+    conn.execute(
+        "INSERT INTO signals (signal_id, researcher_id, created_at, "
+        "asset_class, artifact_path, status) VALUES ('sig1', 'agent1', "
+        "'2026-01-01T00:00:00Z', 'crypto', '/tmp/x.py', 'approved')")
+    conn.execute(
+        "INSERT INTO strategies (strategy_id, parent_signal_id, stage, "
+        "artifact_path, created_at) VALUES (?, 'sig1', ?, '/tmp/s.py', "
+        "'2026-01-01T00:00:00Z')",
+        (strategy_id, stage),
+    )
+    conn.commit()
+
+
+def test_place_order_refuses_when_strategy_paused(conn):
+    _make_strategy(conn, "strat1", stage="paused")
+    client = RecordingFakeClient(conn)
+    machine = order_machine.OrderMachine(conn, client)
+    with pytest.raises(order_machine.StrategyPaused):
+        machine.place_order(
+            strategy_id="strat1", intent_seq=1, market="BTC-PERP",
+            side="buy", order_type="limit", size=1.0, limit_px=50000.0,
+        )
+    # Refused BEFORE any persistence or send: no intent row, no client call.
+    assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+    assert client.order_calls == []
+
+
+def test_place_order_emergency_reduce_only_exempts_pause(conn):
+    """The deadman/degraded flatten path must still work on a paused
+    strategy — that is exactly when it runs."""
+    _make_strategy(conn, "strat1", stage="paused")
+    client = RecordingFakeClient(conn)
+    machine = order_machine.OrderMachine(conn, client)
+    row = machine.place_order(
+        strategy_id="strat1", intent_seq=1, market="BTC-PERP",
+        side="sell", order_type="reduce_only_ioc", size=1.0,
+        limit_px=50000.0, reduce_only=True, emergency=True,
+    )
+    assert row["state"] == "acked"
+    assert len(client.order_calls) == 1
+    assert client.order_calls[0]["reduce_only"] is True
+
+
+def test_place_order_emergency_requires_reduce_only(conn):
+    """emergency=True is reserved for the reduce-only flatten path — it must
+    never become a general pause bypass for risk-increasing orders."""
+    _make_strategy(conn, "strat1", stage="paused")
+    client = RecordingFakeClient(conn)
+    machine = order_machine.OrderMachine(conn, client)
+    with pytest.raises(ValueError):
+        machine.place_order(
+            strategy_id="strat1", intent_seq=1, market="BTC-PERP",
+            side="buy", order_type="limit", size=1.0, limit_px=50000.0,
+            emergency=True,
+        )
+    assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+    assert client.order_calls == []
+
+
+def test_place_order_non_paused_stage_places_normally(conn):
+    _make_strategy(conn, "strat1", stage="live_real")
+    client = RecordingFakeClient(conn)
+    machine, row = _place(conn, client)[0], None
+    row = machine.place_order(
+        strategy_id="strat1", intent_seq=2, market="BTC-PERP",
+        side="buy", order_type="limit", size=1.0, limit_px=50000.0,
+    )
+    assert row["state"] == "acked"
+
+
+def test_place_order_no_strategies_row_places_normally(conn):
+    """Orders for a strategy_id with no strategies row (e.g. pre-registration
+    test flows) are not treated as paused."""
+    client = RecordingFakeClient(conn)
+    _, row = _place(conn, client)
+    assert row["state"] == "acked"

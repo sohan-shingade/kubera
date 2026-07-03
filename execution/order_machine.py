@@ -87,6 +87,19 @@ class IllegalTransition(RuntimeError):
     """Raised when a state transition is not in ALLOWED_TRANSITIONS."""
 
 
+class StrategyPaused(RuntimeError):
+    """place_order refused: the strategy is stage='paused' (board #29).
+
+    'paused' is the halt mechanism shared by the reconciler's drift-halt
+    (execution/reconciler.py::_halt_strategy) and the operator's
+    `kub strategy pause`. Before this exception the halt was advisory at the
+    order chokepoint — only paper/engine.py's TestnetFillSource checked it
+    (belt); place_order enforcing it is the suspenders. The only exemption
+    is emergency=True, reserved for the reduce-only deadman/degraded flatten
+    path (execution/deadman.py), which must keep working on a paused
+    strategy — that is exactly when it runs."""
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -259,17 +272,41 @@ class OrderMachine:
         size: float,
         limit_px: Optional[float],
         reduce_only: bool = False,
+        emergency: bool = False,
     ) -> dict:
         """Idempotent: replaying the same (strategy_id, intent_seq) returns
         the existing row without persisting or sending again (rule 1's
-        idempotent-cloid guarantee)."""
+        idempotent-cloid guarantee).
+
+        Refuses (StrategyPaused) when the strategy's stage is 'paused' —
+        the reconciler drift-halt / operator-pause chokepoint (board #29).
+        emergency=True exempts the reduce-only deadman/degraded flatten
+        path ONLY; it is a ValueError on any non-reduce-only order."""
         if limit_px is None:
             raise ValueError("place_order: limit_px is required (HL orders are always priced)")
+
+        effective_reduce_only = reduce_only or order_type == "reduce_only_ioc"
+        if emergency and not effective_reduce_only:
+            raise ValueError(
+                "place_order: emergency=True is reserved for the reduce-only "
+                "deadman/degraded flatten path — it never exempts a "
+                "risk-increasing order from a strategy pause")
 
         cloid_pk = compute_cloid_pk(strategy_id, intent_seq)
         existing = self._get(cloid_pk)
         if existing is not None:
             return existing
+
+        if not emergency:
+            stage_row = self._conn.execute(
+                "SELECT stage FROM strategies WHERE strategy_id = ?",
+                (strategy_id,),
+            ).fetchone()
+            if stage_row is not None and stage_row[0] == "paused":
+                raise StrategyPaused(
+                    f"place_order: strategy {strategy_id!r} is stage='paused' "
+                    "(reconciler drift-halt or operator pause) — refusing to "
+                    "place; deadman reduce-only flatten may pass emergency=True")
 
         now = _now_iso()
         self._conn.execute(
@@ -282,7 +319,6 @@ class OrderMachine:
         transition(self._conn, cloid_pk, "sent")
 
         wire_cloid = compute_wire_cloid(cloid_pk)
-        effective_reduce_only = reduce_only or order_type == "reduce_only_ioc"
         try:
             resp = self._client.order(
                 market,

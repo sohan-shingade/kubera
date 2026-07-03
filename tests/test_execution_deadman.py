@@ -342,3 +342,44 @@ class TestDeadmanFlattener:
         assert len(placed) == 2
         cloids = {row["cloid"] for row in placed}
         assert len(cloids) == 2  # distinct idempotent cloids, no collision
+
+
+# ---------------------------------------------------------------------------
+# Board #29: the deadman flatten path must survive a strategy pause — it is
+# the emergency exemption to order_machine's StrategyPaused chokepoint, and
+# a paused strategy (reconciler drift-halt) is exactly when it runs.
+# ---------------------------------------------------------------------------
+
+class TestFlattenerPauseExemption:
+    def _paused_strategy(self, conn, strategy_id="strat1"):
+        conn.execute(
+            "INSERT INTO agents (agent_id, role, created_at) VALUES "
+            "('agent1', 'researcher', '2026-01-01T00:00:00Z')")
+        conn.execute(
+            "INSERT INTO signals (signal_id, researcher_id, created_at, "
+            "asset_class, artifact_path, status) VALUES ('sig1', 'agent1', "
+            "'2026-01-01T00:00:00Z', 'crypto', '/tmp/x.py', 'approved')")
+        conn.execute(
+            "INSERT INTO strategies (strategy_id, parent_signal_id, stage, "
+            "artifact_path, created_at) VALUES (?, 'sig1', 'paused', "
+            "'/tmp/s.py', '2026-01-01T00:00:00Z')",
+            (strategy_id,),
+        )
+        conn.commit()
+
+    def test_flatten_still_places_when_strategy_paused(self, conn, rate_limit):
+        self._paused_strategy(conn)
+        client = FakeExchangeClient()
+        om = order_machine_mod.OrderMachine(conn, client)
+        flattener = deadman.DeadmanFlattener(
+            conn=conn, order_machine=om, rate_limit=rate_limit,
+            account="acct1", strategy_id="strat1",
+        )
+        now = datetime(2026, 7, 2, 12, 0, 0, tzinfo=timezone.utc)
+
+        placed = flattener.tick(
+            now, {"BTC-PERP": 0.02}, _price_lookup({"BTC-PERP": 40_000.0}))
+
+        assert len(placed) == 1
+        assert client.order_calls[0]["reduce_only"] is True
+        assert client.order_calls[0]["is_buy"] is False

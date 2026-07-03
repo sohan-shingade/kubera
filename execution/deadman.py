@@ -185,6 +185,10 @@ class DeadmanFlattener:
                 size=abs(size),
                 limit_px=price_lookup(market),
                 reduce_only=True,
+                # Board #29: exempt from order_machine's StrategyPaused
+                # chokepoint — a paused strategy (reconciler drift-halt) is
+                # exactly when this reduce-only flatten must still run.
+                emergency=True,
             )
             placed.append(row)
         return placed
