@@ -66,9 +66,42 @@ def render(md_conn: sqlite3.Connection) -> str:
         c_window = f"{_iso_date(c['mn'])} → {_iso_date(c['mx'])}" if c["n"] else "-"
         f_window = f"{_iso_date(f['mn'])} → {_iso_date(f['mx'])}" if f["n"] else "-"
         lines.append(f"| {market} | {c['n']} | {c_window} | {f['n']} | {f_window} |")
+    lines.extend(_render_data_agent_datasets())
     lines.append("")
     lines.append(END)
     return "\n".join(lines)
+
+
+def _render_data_agent_datasets() -> list[str]:
+    """Data-Agent-fulfilled datasets from the ledger's data_catalog
+    (P3-DAG-2 / E15): rendered inside the same generated block so a QA-passed
+    dataset reaches the researcher's NEXT assembled prompt. Reads the ledger
+    at call time (honors a monkeypatched LEDGER_PATH); tolerates a missing
+    catalog table (pre-P3 ledgers)."""
+    from orchestrator.ledger import ledger
+
+    try:
+        with ledger() as conn:
+            rows = conn.execute(
+                "SELECT name, frequency, start_date, end_date, row_count, "
+                "quality_score FROM data_catalog WHERE status='active' "
+                "ORDER BY name").fetchall()
+    except sqlite3.OperationalError:
+        return []
+    if not rows:
+        return []
+    lines = [
+        "",
+        "### Data-Agent datasets (data_catalog, QA-passed)",
+        "",
+        "| Dataset | Frequency | Window | Rows | Quality |",
+        "|---|---|---|---|---|",
+    ]
+    for name, freq, start, end, n, q in rows:
+        window = f"{(start or '?')[:10]} → {(end or '?')[:10]}"
+        quality = f"{q:.2f}" if q is not None else "-"
+        lines.append(f"| {name} | {freq} | {window} | {n} | {quality} |")
+    return lines
 
 
 def regenerate(md_conn: sqlite3.Connection, prompt_path: Path | None = None) -> None:

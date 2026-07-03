@@ -88,8 +88,10 @@ def build_data_agent_prompt(request: dict) -> str:
         "1. Write a Python ETL script and submit it via the "
         "register_etl_script tool. It will be committed to "
         f"scripts/download_{request['dataset_name']}.py.",
-        "2. The script must produce a DuckDB table named "
-        f"{request['dataset_name']} with EXACTLY the columns above.",
+        "2. The script must define etl(params) -> list[dict], returning rows "
+        "with EXACTLY the columns above (datetime values as UTC epoch-ms or "
+        f"ISO-8601); the runner loads them into the {request['dataset_name']} "
+        "table.",
         "3. You NEVER execute the script — the deterministic runner does, "
         "inside the sandbox (no secrets in env, egress limited to "
         "whitelisted data hosts).",

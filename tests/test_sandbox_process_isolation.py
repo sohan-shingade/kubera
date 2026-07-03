@@ -139,15 +139,15 @@ def test_network_egress_blocked_for_strategy_mode(sandbox, scratch):
 
 def test_data_agent_fetch_url_rejects_non_whitelisted_host(sandbox, scratch):
     """fetch_url() must reject a host outside the allowlist BEFORE attempting
-    any network I/O (no live network call in this test)."""
+    any network I/O (no live network call in this test). Probe uses the
+    data_agent execution contract (etl(params) — P3-DAG-2)."""
     probe = textwrap.dedent("""
-        def generate_signal(market_data):
+        def etl(params):
             fetch_url("http://evil.example.org/data")
-            return [0.0] * len(market_data["BTC"])
+            return []
         """)
-    md = {"BTC": [1.0, 2.0, 3.0]}
     result = sandbox.run_in_sandbox(
-        probe, md, str(scratch),
+        probe, {}, str(scratch),
         mode="data_agent", allowed_hosts=["api.example.com"])
     assert "error" in result
     assert "evil.example.org" in result["error"] or "not in the" in result["error"]
