@@ -1,0 +1,38 @@
+{
+  "WIF-PERP": {
+    "oos_sharpe": 0.26724824174195677,
+    "is_sharpe": null,
+    "sharpe": null,
+    "trades_count": 118,
+    "total_return": null,
+    "max_drawdown": null,
+    "turnover_annualized": 17.166188067237588
+  },
+  "BONK-PERP": {
+    "oos_sharpe": 0.21933994832983805,
+    "is_sharpe": null,
+    "sharpe": null,
+    "trades_count": 125,
+    "total_return": null,
+    "max_drawdown": null,
+    "turnover_annualized": 18.42713763346224
+  },
+  "INJ-PERP": {
+    "oos_sharpe": 0.3006061785939915,
+    "is_sharpe": null,
+    "sharpe": null,
+    "trades_count": 118,
+    "total_return": null,
+    "max_drawdown": null,
+    "turnover_annualized": 21.145344271165712
+  },
+  "TIA-PERP": {
+    "oos_sharpe": -0.6131770809946835,
+    "is_sharpe": null,
+    "sharpe": null,
+    "trades_count": 119,
+    "total_return": null,
+    "max_drawdown": null,
+    "turnover_annualized": 21.88286977515614
+  }
+}

@@ -1,0 +1,18 @@
+{
+ "oos_sharpe": 1.2765854706418975,
+ "oos_sharpe_gross": 1.4128470868282745,
+ "risk_free_rate_annual": 0.05,
+ "walk_forward_sharpe": null,
+ "max_drawdown_pct": -29.383300752144265,
+ "turnover_annualized": 28.074866628884497,
+ "total_return_pct": 89.21122126824825,
+ "trades_count": 177,
+ "correlation_to_live_book": null,
+ "oos_period": {
+  "start": "2023-11-01",
+  "end": "2025-03-31"
+ },
+ "transaction_costs_bps": 5.0,
+ "slippage_model": "FillPipeline (latency + impact + partial)",
+ "raw_flint_output_path": "firm/research/_scratch/so_altidx_build/raw_is/backtest_raw_1781222193.json"
+}

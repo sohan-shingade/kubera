@@ -1,0 +1,66 @@
+{
+  "signal_id": "sig_xrpearlywk21",
+  "created_at": "2026-06-21T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "XRP-PERP on Hyperliquid (Pyth-priced perpetual). Single-market execution.",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "XRP-PERP HL 24h volume routinely > $200M (one of the deepest alt perps); sized at gross_frac 0.30 to hold full-window drawdown at the ~20% execution rail."
+  },
+  "economic_hypothesis": {
+    "claim": "XRP-PERP carries a recurring early-week reversal — a Monday up-leg (weekend retail bid carried into the Monday US session) and a Tuesday give-back — captured as a dollar-neutral-over-the-week long-Mon / short-Tue calendar pair.",
+    "mechanism": "XRP's marginal flow is the most retail- and US-payments-skewed of the perp majors (XRP Army, ETF/legal-headline retail cohort, US brokerage on-ramps). Weekend retail order flow is thin-book but sticky and recurring; it accumulates over Saturday/Sunday and is carried into the deepest Monday US liquidity window, lifting the perp through Monday (full-history Monday open-to-close mean ~+0.86%/day). By Tuesday that weekend-built inventory is unwound by market-makers and treasury desks into still-thin books, producing a consistent Tuesday give-back (Tue mean ~-0.52%/day). Both legs are scheduled on the operational calendar, not on price, so the pattern recurs on the clock rather than being arbitraged into the prior session. Shorting Tuesday harvests the give-back and removes most of the long-only beta; Tuesday is also the only weekday absent from the firm's existing calendar book.",
+    "why_persists": "Behavioral and capacity-limited: retail weekend ordering is a recurring, calendar-locked behavior insensitive to a few-tens-of-bp weekly drift, and the offsetting MM/treasury unwind is a small-edge operation. A real arb cannot warehouse XRP at size to flatten the drift without taking unwanted directional/funding risk across the weekend, so the premium recurs rather than being competed away.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "Once per day at 00:00 UTC: if UTC-weekday==Mon -> target +gross_frac; if ==Tue -> target -gross_frac; else flat. Rebalance to target via market_order, fixed 24h hold per leg. gross_frac=0.30 of equity.",
+    "lookback_window": "0 (fixed weekly calendar clock; no price lookback)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_short",
+    "transformations": [
+      "fixed UTC weekday clock (Mon long, Tue short)",
+      "single daily 00:00 rebalance",
+      "gross_frac 0.30 sizing for drawdown control"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth XRP-PERP hourly candles (cached, 2023-11-01 -> present)",
+      "Hyperliquid XRP-PERP funding (cached, include_funding=True)"
+    ],
+    "history_required": "2.4y hourly (2023-11-01 -> present)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.650,
+    "out_of_sample_sharpe": 0.727,
+    "observations": 871,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-21"
+    },
+    "max_drawdown_pct": -20.4,
+    "turnover_annualized": 55.0,
+    "regime_stability_notes": "rf-adj net Sharpe (gf0.30, include_funding=True): full-window 0.727; 1st-half (2023-11-01->2025-03-25) 0.650; 2nd-half true-OOS (2025-03-26->2026-03-21) 0.926 — both halves positive and the RECENT half is the stronger one, so this is not a one-regime fit and there is no decay (contrast the tiaasymsh rejection, whose IS half went net-negative). Bit-identical oos_sharpe across fresh bridge runs (deterministic calendar, rank-free, no fill noise). 248 trades, turnover 55x, dd -20.4% (sized at the ~20% rail via gross_frac=0.30; gross IR is 1.054, so the rf=5% adjustment is the only thing between 1.05 and 0.73 — not a fragile gross edge). DUP DISCLOSURE: Tuesday is the only weekday NOT already in the firm's calendar book (Wed/Thu midweek, Fri/Sat/Sun weekly-cal, Mon BTC-weekstart). MEASURED weekly-pnl correlation of this Mon-L/Tue-S rule vs booked structures: vs BTC Monday-weekstart-long = 0.18, vs BTC midweek (Wed-L/Thu-S) = -0.02, vs DOGE weekly-cal (Fri+Sat L/Thu+Sun S) = 0.05 — all well below the ~0.5 dup bar. The Monday leg shares a calendar day with the booked BTC weekstart long but the realized pnl overlap is only 0.18 because XRP's retail-driven Monday move is idiosyncratic to XRP, not a BTC-beta echo. Reviewer should measure realized correlation to the live book before booking."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 6,
+    "academic_references": [
+      "Heston & Sadka (2008) day-of-week / seasonality in the cross-section",
+      "Firm prior art: BtcMidWeekBid, EthMidWeekBid, WifMidWeekCal, BnbMidWeekCal, alt weekend Fri+Sat/Thu+Sun calendar book, BtcMondayWeekstartLong"
+    ],
+    "correlation_to_existing_book_estimate": 0.18
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 0
+  },
+  "status": "submitted"
+}

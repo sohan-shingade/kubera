@@ -1,0 +1,66 @@
+{
+  "signal_id": "sig_seimidwk0621",
+  "created_at": "2026-06-21T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "SEI-PERP on Hyperliquid (Pyth-priced perpetual). Single-market execution.",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "SEI-PERP HL is a liquid L1 perp with 24h volume routinely in the tens of $M; sized at gross_frac 0.42 to hold drawdown just under the ~20% execution rail."
+  },
+  "economic_hypothesis": {
+    "claim": "SEI-PERP carries the same recurring mid-week calendar drift documented panel-wide across Pyth alt-perps — a Wednesday up-leg and a Thursday give-back — captured as a dollar-neutral-over-the-week long-Wed / short-Thu pair on an unbooked market.",
+    "mechanism": "SEI's marginal flow follows the broad alt-perp operating-week cycle: market-makers and Asia-centric desks rebuild inventory after thin weekend books, and programmatic/institutional re-risking lands Monday->Wednesday, bidding the perp up through Wednesday's main liquidity window (full-history Wed open-to-close mean is positive and both-halves stable). By Thursday that operational deployment is complete and the same inventory is reduced ahead of thin weekend books, producing a consistent Thursday give-back. Both legs are scheduled on the operational calendar, not on price, so the pattern recurs on the clock rather than being arbitraged into the prior session. Shorting Thursday harvests the give-back and removes most of the long-only beta, leaving a dollar-neutral-over-the-week calendar bet on the SEI inventory cycle.",
+    "why_persists": "Behavioral/operational and capacity-limited: the MM and desk inventory cycle is calendar-locked to the operating week, not to price, and is behaviorally sticky. A real arb cannot warehouse SEI at size to flatten a few-tens-of-bp weekly drift without taking unwanted directional/funding risk across the weekend, so the premium recurs rather than being competed away.",
+    "expected_capacity_usd": 3000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "Once per day at 00:00 UTC: if UTC-weekday==Wed -> target +gross_frac; if ==Thu -> target -gross_frac; else flat. Rebalance to target via market_order, fixed 24h hold per leg. gross_frac=0.42 of equity.",
+    "lookback_window": "0 (fixed weekly calendar clock; no price lookback)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_short",
+    "transformations": [
+      "fixed UTC weekday clock",
+      "single daily 00:00 rebalance",
+      "gross_frac 0.42 sizing for drawdown control"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth SEI-PERP hourly candles (cached, 2023-11-01 -> present)",
+      "Hyperliquid SEI-PERP funding (cached, include_funding=True)"
+    ],
+    "history_required": "2.4y hourly (2023-11-01 -> present)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.075,
+    "out_of_sample_sharpe": 1.139,
+    "observations": 873,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-23"
+    },
+    "max_drawdown_pct": -19.79,
+    "turnover_annualized": 64.4,
+    "regime_stability_notes": "rf-adj net Sharpe (gf0.42, include_funding=True): full-window 1.139; 1st-half (2023-11-01->2025-01-10) 1.075; 2nd-half true-OOS (2025-01-11->2026-03-23) 1.294 — both halves positive and the RECENT half is the stronger one, so this is not a one-regime fit and there is no decay (contrast the tiaasymsh rejection, whose IS half went net-negative). Bit-identical oos_sharpe across 3 fresh bridge runs (deterministic calendar, rank-free, no fill noise). 250 trades, turnover 64.4x, dd -19.79% (sized just under the ~20% rail via gross_frac=0.42; un-levered gf0.75 run was -33.6% dd). DUP-RISK DISCLOSURE: this is the same Wed-long/Thu-short structure as the booked WifMidWeek/BnbMidWeek/LinkMidWeek and the firm's BTC/ETH midweek-bid book. MEASURED weekly-pnl correlation of this SEI rule vs the booked midweek instances: SEI-vs-WIF 0.452, SEI-vs-BNB 0.493, SEI-vs-LINK 0.624. The WIF/BNB comparables (0.45-0.49) sit at/below the ~0.5 at which WifMidWeek and BnbMidWeek were themselves booked; LINK at 0.62 is the high one and the saturation risk. The driver (broad alt-L1 MM inventory cycle on SEI) is the same family premium, mechanistically distinct only in the underlying name. Reviewer should measure realized correlation to the live book before booking; if the midweek family is deemed saturated this is a legitimate dup-reject."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 11,
+    "academic_references": [
+      "Heston & Sadka (2008) day-of-week / seasonality in the cross-section",
+      "Firm prior art: BtcMidWeekBid, EthMidWeekBid, WifMidWeekCal, BnbMidWeekCal, LinkMidWeekCal, alt weekend Fri+Sat/Thu+Sun calendar book"
+    ],
+    "correlation_to_existing_book_estimate": 0.49
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 0
+  },
+  "status": "submitted"
+}

@@ -1,0 +1,68 @@
+{
+  "signal_id": "sig_ethclvrev621",
+  "created_at": "2026-06-20T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "ETH-PERP on Hyperliquid (Pyth-priced perpetual), single market",
+    "venues": [
+      "hyperliquid"
+    ],
+    "instrument_count_estimate": 1,
+    "liquidity_filter": "ETH-PERP is the second-deepest Hyperliquid perp (24h notional in the billions); HLP depth and spot-DCA flow are ample at the proposed $5M capacity; no filter needed"
+  },
+  "economic_hypothesis": {
+    "claim": "An ETH-PERP UTC day that closes near the LOW of its high-low range (low close-location-value) is followed by reversion: go LONG after a low-CLV day and hold until a high-CLV day, earning a liquidity-provision premium that is net-positive after fees and funding.",
+    "mechanism": "Close-location-value, CLV = (close - low) / (high - low), measures where in the day's range price settled. A day pinned near its low (CLV < 0.25) reflects impatient and forced taker selling -- levered-long liquidations on the Hyperliquid liquidation engine, stop runs, and risk-off de-grossing -- that overshoots the genuine clearing level into the thin part of the book at session end. The marginal seller is price-insensitive (must exit), so the print is a liquidity event, not information. The counterparties who absorb it are passive spot-DCA bids (continuous calendar buyers of ETH) and the Hyperliquid HLP vault plus Wintermute-style market-makers, who are compensated for warehousing the inventory by buying the overshoot and being repaid as price mean-reverts over the following day(s). This is Nagel's (2012) liquidity-provision-premium mechanism: the return to providing liquidity rises precisely when impatient takers demand immediacy at the close. We stay long through the reversion and exit only when a high-CLV day (CLV > 0.75, i.e. late chasing into the close) signals the impatient-demand cohort has flipped to the buy side and the premium is exhausted. This is a pre-registered transfer of the firm's APPROVED BTC instance (sig_btcclvrev613, BtcCloseLocationReversion) to ETH; identical frozen thresholds (enter 0.25 / exit 0.75).",
+    "why_persists": "Behavioral/structural and capacity-constrained. The impatient sellers (liquidated longs, stop-outs) are forced and price-insensitive, so the overshoot recurs every time leverage flushes; it cannot be arbitraged away by the forced sellers themselves. The liquidity-provision premium is the rent paid to balance-sheet providers (HLP, MMs) willing to warehouse end-of-day inventory risk, and that risk-bearing capacity is finite -- when it is scarce the premium is largest. Passive spot-DCA demand is structural calendar flow, not opportunistic, so it does not compete the rent away. The edge is small per event and dollar-capacity-limited, which keeps sophisticated capital from fully closing it.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 365
+  },
+  "signal_construction": {
+    "formula": "Aggregate candles into UTC daily bars internally. For each completed day d: CLV_d = (close_d - low_d) / (high_d - low_d). Long-only hysteresis state machine: if flat and CLV_d < 0.25 -> BUY (open full-NAV long on the first bar of day d+1); if long and CLV_d > 0.75 -> SELL (flatten). Hold continuously between entry and exit. Decision uses only the completed prior day's CLV, so the rule is resolution-agnostic and reproduces at hourly resolution.",
+    "lookback_window": "1 UTC day (prior completed daily bar)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_only",
+    "transformations": [
+      "intra-day aggregation of fed candles into UTC daily OHLC",
+      "close-location-value of the completed prior day",
+      "enter<0.25 / exit>0.75 hysteresis (long-only)"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly candles, ETH-PERP, 2023-11-01 to 2026-03-15 (in store, ~20.6k hourly rows; aggregated to UTC daily internally)",
+      "Hyperliquid funding rates, ETH-PERP (applied by bridge, include_funding=True; ETH long pays funding -- a net drag, accounted for)"
+    ],
+    "history_required": "2023-11-01 to 2026-03-15 (hourly)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.378,
+    "out_of_sample_sharpe": 0.362,
+    "observations": 20640,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-15"
+    },
+    "max_drawdown_pct": -38.82,
+    "turnover_annualized": 55.62,
+    "regime_stability_notes": "Headline out_of_sample_sharpe 0.362 is the SINGLE full-window bridge run 2023-11-01..2026-03-15 (rf-adj net, rf=5%; gross IR 0.491; 112 trades; turnover 55.6x; dd -38.8%; +49.6% total; deployment fraction 0.46). end held >=90d before today (2026-06-20). PRE-REGISTERED, frozen mechanism+thresholds (enter0.25/exit0.75) transferred verbatim from APPROVED sig_btcclvrev613. HONEST 50/50 IS/OOS SPLIT (same strategy.py, bridge): in-sample 2023-11-01..2025-03-15 net 0.378 / gross 0.485 / 71 trades / dd -38.8%; TRUE post-IS holdout 2025-03-15..2026-03-15 (run once, params frozen, market pre-registered) net 0.358 / gross 0.512 / 41 trades / dd -29.6%. NO sign flip, the edge is STABLE across both halves (0.38 -> 0.36) -- not an overfit, but it does NOT strengthen out-of-sample either. PRE-REGISTERED VARIANTS (3, no further search): primary (0.25/0.75) is the center peak; both neighbors are WORSE -- (0.20/0.80) full net -0.32 / OOS -0.39, (0.30/0.70) full net 0.27 / OOS -0.02 -- so the primary is not a noise spike on a ridge, it sits at a local max with degrading neighbors. KNOWN WEAKNESSES, disclosed bluntly: (1) full-window net 0.362 sits BELOW the firm's 0.5 soft accept bar (it clears the 0.3 hard floor but is a marginal, honest-mediocrity submission, NOT a clear pass). The BTC parent is stronger (BTC CLV OOS ~0.44 hourly); the ETH transfer reproduces the mechanism but at lower magnitude. The forward-looking holdout (0.36) does NOT improve on the headline, unlike the dogeasym precedent where holdout strengthened to 0.86 -- so this should be judged on its honest ~0.36, not a rosier forward number. (2) dd -38.8% exceeds the 20% rail; this is full-NAV unscaled sizing, viable-resize toward the 20% rail roughly halves notional (and thins the already-marginal Sharpe). (3) OOS-half trade count 41 is below the 50 floor (full-window 112 is fine); the OOS Sharpe estimate is correspondingly wide-CI. (4) ETH long pays funding ($1558 funding + $1460 fees vs $4962 net pnl), so funding is a real drag here (opposite of the DOGE-short carry tailwind); the gross-to-net gap (0.49 -> 0.36) is mostly funding+fees. Costs honestly account for ~38% of gross pnl. REPRODUCIBILITY: 3 fresh-process bridge re-runs bit-identical (net 0.361610, gross 0.490567, 112 trades, dd -38.8223, turn 55.6202).",
+    "deployment_fraction": 0.46
+  },
+  "prior_art_check": {
+    "related_signals_tried": 3,
+    "academic_references": [
+      "Nagel, S. (2012). Evaporating Liquidity. Review of Financial Studies 25(7).",
+      "Nagel, S. (2012) liquidity-provision-premium framework; reversal-as-liquidity-rent.",
+      "Internal: sig_btcclvrev613 (APPROVED BTC close-location-value reversion, the parent mechanism)."
+    ],
+    "correlation_to_existing_book_estimate": 0.2
+  },
+  "cost_budget": {
+    "tokens_used": 55000,
+    "compute_seconds": 420
+  },
+  "status": "submitted"
+}

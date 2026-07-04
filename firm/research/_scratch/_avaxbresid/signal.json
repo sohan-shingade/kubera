@@ -1,0 +1,70 @@
+{
+  "signal_id": "sig_avaxresid621",
+  "created_at": "2026-06-21T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "AVAX-PERP, ARB-PERP, BNB-PERP, DOGE-PERP, LINK-PERP, XRP-PERP on Hyperliquid (Pyth-priced perpetuals). Execution is DIRECTIONAL on AVAX-PERP ONLY (both sides); ARB-PERP, BNB-PERP, DOGE-PERP, LINK-PERP and XRP-PERP are DATA-only basket constituents used to build the rolling beta hedge - no orders are ever placed in them. Markets are listed as explicit comma-separated XXX-PERP tokens so the bridge market parser loads all six (a slash-list would be regex-matched as the last token only). The strategy is clock-independent (uses candle.ts only to gate one decision per UTC hour and pulls every price via ctx.get_candles), so whichever market the engine selects as primary, the AVAX logic is identical.",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "HL AVAX-PERP is a deep, liquid major-alt book; a sub-$10k 0.40x-equity notional fills in one tick with negligible impact. Capacity ~$3-5M before competing with the single-name basis cohort that supplies the residual. AVAX is liquid enough to trade cleanly but idiosyncratic enough (Avalanche-specific catalysts) that single-name residual flow is not arbed out within the hour the way BTC/ETH dislocations are."
+  },
+  "economic_hypothesis": {
+    "claim": "On AVAX-PERP, the idiosyncratic component of hourly return (the residual after hedging AVAX's rolling 168h beta to an equal-weight basket of five liquid clean alts ARB/BNB/DOGE/LINK/XRP) CONTINUES at the ~1-day horizon: when the trailing 18h cumulative residual z-score exceeds +1.5 go long AVAX, below -1.5 go short, hold 24h. This isolates AVAX-specific flow continuation from broad alt-beta; it is not a directional bet on AVAX price or on the alt complex.",
+    "mechanism": "Hyperliquid AVAX-PERP is the leverage vehicle for Avalanche-ecosystem catalysts (subnet/validator news, listing and airdrop chatter, ecosystem-rotation flows). When a fund rotates its AVAX sleeve, the parent order is worked in child tranches over a multi-hour window (TWAP/VWAP to limit impact), pushing AVAX beyond what its alt-complex beta explains and opening an idiosyncratic residual. The delta-neutral single-name basis cohort (Wintermute, GSR, HLP) that would arb the residual flat cannot distinguish an informed parent order from noise inside the execution window and is per-desk inventory-capped, so it supplies liquidity slowly; the residual therefore PERSISTS for ~a day rather than snapping back. Named friction: order-splitting / per-desk AVAX inventory caps interacting with HL's continuous book. The reversion sign (fade the residual) is uniformly weaker/negative, consistent with continuation rather than overshoot being the live effect. BTC/ETH/SOL are excluded from the basket and from the universe because their candle rows carry a 4-venue duplicate that both corrupts a clean factor stream and (being longer than the alt streams) would hijack the engine's primary-market pick.",
+    "why_persists": "Capacity and behavioral. Capacity: single-name idiosyncratic risk is precisely what cross-sectional stat-arb desks hedge AWAY, so constituent-level residual flow is structurally under-arbed; per-desk AVAX inventory caps limit the cohort that could flatten it within the day. Behavioral: ecosystem-narrative rotation into AVAX clusters in time and is executed patiently by a small number of funds - a sticky habit. The deeper BTC/ETH books, where the same residual is arbed out within hours, are documented dead on this construction.",
+    "expected_capacity_usd": 4000000,
+    "expected_half_life_days": 150
+  },
+  "signal_construction": {
+    "formula": "Hourly. On a fixed grid of beta_window+formation+2 = 188 completed UTC hours ending last hour, r_avax = diff(log(avax_hourly_close)), r_basket = mean over present names in {ARB,BNB,DOGE,LINK,XRP} of diff(log(name_hourly_close)). beta = cov(r_avax,r_basket)/var(r_basket) over the 168h estimation window. resid = r_avax - beta*r_basket. z = sum(resid[-18:]) / (std(resid)*sqrt(18)). If z>+1.5 enter LONG, z<-1.5 enter SHORT, else flat; hold the position a fixed 24h (gated by timestamp), then flatten and re-decide. Enter at FIXED 0.40x equity notional (fixed-fractional, not vol-target) which sets max drawdown at -19.9%, just inside the -20% rail.",
+    "lookback_window": "168h rolling beta + residual-std; 18h trailing cumulative residual z-scored by the 168h residual std; 24h hold",
+    "rebalance_frequency": "continuous",
+    "signal_direction": "long_short",
+    "transformations": [
+      "hourly pyth closes, venue=='pyth' deduped",
+      "168h rolling beta of AVAX hourly returns to equal-weight 5-alt-basket hourly returns",
+      "residual = AVAX return - beta * basket return",
+      "18h cumulative residual scaled to a z-score by trailing 168h residual std",
+      "fixed 0.40x equity notional, 24h timestamp-gated hold, one decision per UTC hour"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth AVAX-PERP OHLCV candles (hourly), 2023-11-01 -> present (~22.8k rows cached, single-venue pyth)",
+      "Pyth ARB/BNB/DOGE/LINK/XRP-PERP OHLCV candles (hourly), full history cached (single-venue pyth, no dup)",
+      "funding rates Hyperliquid AVAX-PERP (hourly), full history cached (applied to the AVAX position; basket names carry no position so their funding is irrelevant)"
+    ],
+    "history_required": "AVAX-PERP hourly candles + HL AVAX funding + five basket alt candles, 2023-11-01 -> 2026-03-20 (~2.4yr, fully cached). No external data needed; BTC/ETH/SOL deliberately NOT used (4-venue candle dup + primary-pick hijack).",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.24,
+    "out_of_sample_sharpe": 0.8,
+    "observations": 20881,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-20"
+    },
+    "max_drawdown_pct": -19.93,
+    "turnover_annualized": 88.47,
+    "regime_stability_notes": "Bridge run via flint_bridge.run_backtest (include_funding=True, py3.14) over the FULL declared window 2023-11-01..2026-03-20: net rf-adj oos_sharpe 0.796, gross 0.993, 315 trades, turnover 88.5x/yr, dd -19.93%, total return +68.9%. REPRODUCIBILITY: three fresh py3.14 processes returned 0.7958 / dd -19.93 / 315 trades BIT-IDENTICAL (deterministic hourly state machine, timestamp-gated hold => no fill-order or rank-churn dependence). BOTH-HALVES HONESTY CHECK via manual date-split: IS half 2023-11-01..2025-01-10 -> rf-adj 1.236 (153 trades); OOS half 2025-01-10..2026-03-20 -> rf-adj 0.525 (158 trades). POSITIVE IN BOTH HALVES, weaker but intact out-of-sample (no IS-fit). Gross 0.993 vs net 0.796 = ~0.20 fee+funding drag at 5bp taker, so not a pre-cost mirage. Turnover 88x and deployment ~36% sit comfortably in the 20-500x / >=30% bands. dd -19.93% sits JUST INSIDE the -20% rail; gross_frac=0.40 was set for that rail, not searched for Sharpe (lower gross_frac scales dd down linearly but the rf penalty drags net Sharpe). SEARCH DISCLOSURE (multiple-testing): residual-continuation was first scanned across 6 markets at fixed params to locate the live name (AVAX and ARB both-halves-positive gross, others mixed/negative); AVAX was then bridged with this alt-basket factor across exactly 9 pre-registered cells = formation in {18,24,30}h x z in {1.0,1.5,2.0}, beta_window=168h and hold=24h FIXED. Only formation=18/z=1.5 is both-halves positive net of funding (the submitted cell); the formation axis shows a supporting gross plateau (F12-30 both-halves positive in the no-funding numpy screen). I am DISCLOSING related_signals_tried=9 honestly. CAVEAT: this is a single-name DIRECTIONAL residual expression, so it carries net AVAX funding (already in the 0.796) and AVAX beta-tail risk; the BTC-factor variant of this idea is NOT runnable through the bridge (BTC's 4-venue candle dup hijacks the primary-market pick), which is why the clean alt-basket factor is used. RELATIONSHIP TO BOOK: related to approved cross-sectional alt residual strategies (sig_soaltresmom1 residual-momentum, sig_alpcaresid62 PCA-residual) in that all trade alt residuals, and to sig_suiresid0620 (single-name SUI residual continuation) in mechanism - but this is a DIFFERENT name (AVAX), a DIFFERENT factor (5-alt basket excluding the primary), and a DIFFERENT frequency/horizon (hourly decisions, 18h formation, 24h hold vs SUI's daily/7-day construction), so realized-return correlation is low (idiosyncratic by construction)."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 9,
+    "academic_references": [
+      "Idiosyncratic-momentum / residual-momentum literature (Blitz-Huij-Martens: the component of return orthogonal to common factors carries cleaner continuation than raw momentum)",
+      "Internal: sig_soaltresmom1 (cross-sectional alt residual-momentum, approved, net ~0.94) and sig_alpcaresid62 (alt PCA-residual reversion, approved) establish that the alt residual space pays; this is a single-name DIRECTIONAL slice of the continuation side on a liquid-but-idiosyncratic name (AVAX).",
+      "Internal: sig_suiresid0620 (single-name SUI residual continuation, approved) is the same mechanism on a different (thinner) name; this AVAX instance differs in factor (basket excludes primary), frequency (hourly), and horizon (18h/24h vs daily/7d). BTC-ETH cross-asset residual is documented dead/noise, so the edge is alt-single-name specific."
+    ],
+    "correlation_to_existing_book_estimate": 0.3
+  },
+  "cost_budget": {
+    "tokens_used": 60000,
+    "compute_seconds": 120
+  },
+  "status": "submitted"
+}

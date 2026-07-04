@@ -1,0 +1,67 @@
+{
+  "signal_id": "sig_wifbnkrv630a",
+  "created_at": "2026-06-30T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "WIF-PERP / BONK-PERP relative-value pair on Hyperliquid (Pyth-priced perpetuals); dollar-neutral two-leg book",
+    "instrument_count_estimate": 2,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "WIF (dogwifhat) and BONK are the two most-liquid Solana-memecoin HL perps (24h volume > $40M each); two-leg notional kept small (gross 18% of equity, 9% per leg) so each leg clears at top-of-book depth even in a memecoin vol spike"
+  },
+  "economic_hypothesis": {
+    "claim": "WIF and BONK, the two dominant Solana-ecosystem memecoins, share a Solana retail/degen risk-appetite factor; idiosyncratic single-name flow transiently pushes one leg off that shared factor and the relative price reverts, so fading the WIF/BONK log-spread when it is >1.5 trailing-sigma divergent earns memecoin sector relative-value carry.",
+    "mechanism": "WIF (dogwifhat) and BONK are the liquid mid-cap expression of 'Solana memecoin risk': they co-move on Solana TVL/price beta, degen risk-on/off rotation, KOL-attention waves and shared launchpad/airdrop cycles, and the same rotation flow treats them as substitutes within the Solana-meme basket. A single-name event on one leg only -- a fresh tier-1 exchange listing, a celebrity/KOL tweet, a launchpad or staking event, a single-name unlock -- transiently dislocates that leg from the shared memecoin factor. The participant who would close the gap is a memecoin relative-value / market-making desk, but it is acutely capacity-constrained here: memecoin perp borrow is scarce and expensive, realized vol is enormous, and levered MMs refuse to warehouse the single-name basis overnight across the event, so the spread re-converges over hours-to-days rather than instantly. We trade the divergence (z-scored log-spread with a rolling hedge ratio), not the price level, and hold each leg in equal notional so market beta and the perpetual funding tax net across the two legs.",
+    "why_persists": "Capacity + behavioral. The convergence trade requires warehousing single-name memecoin basis (scarce/expensive borrow, extreme idiosyncratic vol, unlock risk) that levered MMs avoid, so the marginal arbitrageur is balance-sheet-limited and cannot instantly flatten the dislocation; and retail/degen flow behaviorally over-rotates between the two Solana-meme substitutes on narrative/attention spikes, repeatedly re-opening the gap. Being dollar-neutral, the edge is not competed away by the directional momentum/funding crowd that dominates single-name memecoin flow.",
+    "expected_capacity_usd": 1000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "Every hour: beta = cov(log WIF, log BONK)/var(log BONK) over trailing 168h; spread_t = log(WIF_t) - beta*log(BONK_t); z = (spread_t - mean_168h(spread)) / std_168h(spread). Entry (flat -> on): z>=+1.5 => SHORT WIF / LONG BONK; z<=-1.5 => LONG WIF / SHORT BONK. Exit (on -> flat): |z|<=0.5 (hysteresis). Each leg = 9% of equity notional (gross 18%).",
+    "lookback_window": "168h",
+    "rebalance_frequency": "continuous",
+    "signal_direction": "market_neutral",
+    "transformations": [
+      "rolling 168h OLS hedge ratio (cov/var) -- trailing only, no full-sample fit",
+      "trailing 168h z-score of the log-spread -- trailing only, no look-ahead",
+      "hysteresis bands (enter |z|>=1.5, exit |z|<=0.5) for deterministic fills",
+      "equal-notional two legs -> dollar-neutral, funding/beta-neutral by construction"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth perp candles (WIF-PERP, BONK-PERP), hourly, via Flint store -- both pyth-only, no multi-venue duplicate-candle corruption",
+      "Hyperliquid funding rates (WIF-PERP, BONK-PERP), hourly -- applied as the per-leg funding tax in the bridge"
+    ],
+    "history_required": "2.16y hourly (2024-02-01 -> 2026-03-30); WIF history starts 2024-01-31, BONK earlier -- both legs pre-cached in data/flint.duckdb",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.327,
+    "out_of_sample_sharpe": 1.304,
+    "observations": 783,
+    "sample_period": {
+      "start": "2024-02-01",
+      "end": "2026-03-30"
+    },
+    "max_drawdown_pct": -7.8,
+    "turnover_annualized": 53.8,
+    "regime_stability_notes": "Headline out_of_sample_sharpe (1.304) is the bridge rf-adjusted Sharpe over the FULL window 2024-02-01 -> 2026-03-30 (gross IR 1.55, 783 trades, dd -7.8%, turnover 54x), reproduced 1.304 on a second bridge run off the final strategy.py. Date-split halves are BOTH strongly net-positive AND gross-positive with no regime flip: IS half (2024-02-01 -> 2025-03-01) net 1.327 / gross 1.521 (299 trades), OOS half (2025-03-01 -> 2026-03-30) net 0.726 / gross 1.098 (487 trades, dd -10.6%). The recent (OOS) half is the conservative anchor at 0.73 net -- still clearly above the 0.5 promotion bar, both gross halves positive, so this is mild decay (1.33 -> 0.73), NOT an IS-fit and NOT a flip. dd -7.8% sits well clear of both the 0.15 kill-switch and 0.20 circuit-breaker. SELECTION DISCIPLINE: WIF/BONK was chosen a-priori as the highest hourly-return-correlation (0.699) Solana-memecoin pair among fresh, non-leg-sharing candidates -- selected on structural co-movement, NOT on backtest Sharpe (the numpy pre-screen was uninformative/negative, so no cherry-picking on outcome was possible). Params are the FORM's canonical 168h/z1.5/z0.5/gross0.18 (identical to the approved INJ/TIA and AVAX/RENDER cells); they were NOT re-optimized on WIF/BONK, so there is no per-pair hill-climbing. Caveat: in a sustained single-name structural decoupling (one Solana memecoin permanently outgrowing the other) the spread trends rather than reverts; the 168h trailing hedge ratio re-anchors but with lag -- the dominant memecoin failure mode and the reason gross_frac is held to 0.18."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 7,
+    "academic_references": [
+      "Gatev, Goetzmann & Rouwenhorst (2006), 'Pairs Trading: Performance of a Relative-Value Arbitrage Rule'",
+      "Avellaneda & Lee (2010), 'Statistical Arbitrage in the US Equities Market'"
+    ],
+    "correlation_to_existing_book_estimate": 0.2
+  },
+  "cost_budget": {
+    "tokens_used": 80000,
+    "compute_seconds": 600.0
+  },
+  "status": "submitted"
+}

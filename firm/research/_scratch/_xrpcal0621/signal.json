@@ -1,0 +1,66 @@
+{
+  "signal_id": "sig_linkmidwk621",
+  "created_at": "2026-06-21T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "LINK-PERP on Hyperliquid (Pyth-priced perpetual). Single-market execution.",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "LINK-PERP HL 24h volume routinely > $100M (top-tier alt perp); sized at gross_frac 0.50 to hold full-window drawdown under the ~20% execution rail (-18.6%)."
+  },
+  "economic_hypothesis": {
+    "claim": "LINK-PERP carries a recurring mid-week calendar drift — a Wednesday up-leg and a Thursday give-back — captured as a dollar-neutral-over-the-week long-Wed / short-Thu pair; the same structure is robust across the entire alt panel, which is evidence the effect is structural rather than a single-market noise fit.",
+    "mechanism": "LINK's marginal flow comes from Chainlink-ecosystem treasuries, DeFi-integration desks that warehouse LINK as oracle/collateral inventory, and the alt-rotation cohort. Weekend books are thin, so market-makers rebuild inventory and programmatic/institutional deployment lands Monday->Wednesday, bidding the perp up through Wednesday's main liquidity window (full-history Wed open-to-close mean ~+1.0%/day in-sample). By Thursday that operational re-risking is complete and the same inventory is trimmed ahead of thin weekend books, producing a consistent Thursday give-back. Both legs are scheduled on the operational calendar, not on price, so the pattern recurs on the clock rather than being arbitraged into the prior session. Shorting Thursday harvests the give-back and strips most of the long-only beta, leaving a near-dollar-neutral weekly calendar bet.",
+    "why_persists": "Behavioral/operational and capacity-limited: the alt treasury + MM inventory cycle is calendar-locked to the operating week and behaviorally sticky. An arb cannot warehouse LINK at size to flatten a few-tens-of-bp weekly drift without taking unwanted directional/funding risk across the thin weekend, so the premium recurs rather than being competed away. The cross-panel breadth (the same Wed/Thu sign holds on ~all liquid alts) is itself the signature of a structural calendar friction, not a mined cell.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "Once per day at 00:00 UTC: if UTC-weekday==Wed -> target +gross_frac; if ==Thu -> target -gross_frac; else flat. Rebalance to target via market_order, fixed 24h hold per leg. gross_frac=0.50 of equity.",
+    "lookback_window": "0 (fixed weekly calendar clock; no price lookback)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_short",
+    "transformations": [
+      "fixed UTC weekday clock",
+      "single daily 00:00 rebalance",
+      "gross_frac 0.50 sizing for drawdown control"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth LINK-PERP hourly candles (cached, 2023-11-01 -> present)",
+      "Hyperliquid LINK-PERP funding (cached, include_funding=True)"
+    ],
+    "history_required": "2.4y hourly (2023-11-01 -> present)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.938,
+    "out_of_sample_sharpe": 1.197,
+    "observations": 871,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-21"
+    },
+    "max_drawdown_pct": -18.63,
+    "turnover_annualized": 70.0,
+    "regime_stability_notes": "rf-adj net Sharpe (gf0.50, include_funding=True): full-window 1.197; 1st-half IS (2023-11-01->2025-05-01) 0.938; 2nd-half true-OOS (2025-05-01->2026-03-21) 1.721 — both halves positive and the RECENT half is the STRONGER one, so this is not a one-regime fit and there is no decay (contrast the tiaasymsh rejection, whose IS half went net-negative; and contrast the LINK Wed/Tue cell I also tested, which had IS net 1.94 but OOS net 0.05 = pure regime luck and was discarded). Bit-identical oos_sharpe across 3 fresh bridge runs (deterministic calendar, rank-free, no fill noise). 250 trades full / 93 trades OOS, turnover 70x, dd -18.6% (sized under the ~20% rail via gross_frac=0.50). DUP-RISK DISCLOSURE (the key risk on this submission): this is the SAME Wed-long/Thu-short structure as the just-approved BnbMidWeekCal and WifMidWeekCal. MEASURED weekly-pnl correlation of the LINK rule to the booked comparables: LINK-vs-BNB = 0.543, LINK-vs-WIF = 0.501. Both sit AT/just above the ~0.5 line at which WifMidWeek (0.46 to its comparable) was booked — so this is a borderline duplicate and the reviewer should measure realized correlation to the live book and may reasonably reject as duplicate_of_live if the midweek sub-family is deemed saturated. The case FOR booking it anyway: (1) LINK has NO calendar strategy in the book today (not a same-market dup), (2) the LINK driver (oracle/DeFi-collateral treasury cycle) is mechanistically distinct from BNB (exchange treasury) and WIF (meme retail), (3) it is the STRONGEST fresh midweek instance (OOS net 1.72 vs BNB 1.03), and (4) the effect's breadth across the whole alt panel argues it is a real structural premium with room for a diversifying instance. Honest call: strong edge, borderline-dup; submitting with full disclosure for the reviewer to adjudicate."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 9,
+    "academic_references": [
+      "Heston & Sadka (2008) day-of-week / seasonality in the cross-section",
+      "Firm prior art: BtcMidWeekBid, EthMidWeekBid, BnbMidWeekCal, WifMidWeekCal, alt weekend Fri+Sat/Thu+Sun calendar book; this session also screened the Wed-long/Thu-short structure across the full 16-alt panel (both-halves-positive on ~all) and tested LINK Wed/Tue (OOS-dead)."
+    ],
+    "correlation_to_existing_book_estimate": 0.54
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 0
+  },
+  "status": "submitted"
+}

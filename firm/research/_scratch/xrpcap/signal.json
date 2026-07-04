@@ -1,0 +1,69 @@
+{
+  "signal_id": "sig_xrpcapbounce",
+  "created_at": "2026-06-13T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "XRP-PERP on Hyperliquid (Pyth-priced perpetual), single market",
+    "venues": [
+      "hyperliquid"
+    ],
+    "instrument_count_estimate": 1,
+    "liquidity_filter": "XRP-PERP is among the deepest perps on Hyperliquid; no filter needed at the proposed $5M capacity"
+  },
+  "economic_hypothesis": {
+    "claim": "When XRP-PERP's trailing 168h realized variance is dominated by DOWN-moves (downside semivariance share > 0.65), forward multi-day returns are positive: a post-capitulation risk premium accrues to whoever holds long through and just after the liquidation-driven flush in this retail-heavy market.",
+    "mechanism": "Forced de-leveraging concentrates realized variance in down bars: Hyperliquid's liquidation engine market-sells into declines, so during levered-long flushes the downside share of variance spikes while long inventory is force-cleared. XRP is the most retail / headline-driven major perp (legal-news and listing-driven crowds), so these flushes overshoot fair value more than in BTC/ETH. Once the cascade has run, the marginal forced seller is gone and market makers (HLP vault and Wintermute-class desks) re-price the inventory risk premium upward, producing positive drift over the following days. The signal is the COMPOSITION of variance (share from down moves), not its level and not the return itself, so it is orthogonal to vol-level and to the momentum/reversal-conditioning families already tested dead on alts. The symmetric upside-dominated short leg was pre-registered and is dead on this store; only the long post-capitulation leg pays.",
+    "why_persists": "Capital constraints bind hardest exactly when the signal fires: buying after a liquidation cascade means posting margin into a margin spiral, prop desks cut gross at that moment, and retail fear keeps marginal buyers out until the rebound is visible. The premium is compensation for catching the falling-knife regime, which is behaviorally and balance-sheet costly precisely when it is most profitable.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 365
+  },
+  "signal_construction": {
+    "formula": "r_t = hourly log close returns of XRP-PERP; share_t = sum(r^2 | r<0) / sum(r^2) over trailing 168 hours (downside share of realized variance). On each bar, if share_t > 0.65 ARM a long for the next 72 hours (re-arm resets the timer); hold long 1.0x equity while the timer is active, flat otherwise (timed exit, no stop). Long-only.",
+    "lookback_window": "168 hours (downside semivariance window)",
+    "rebalance_frequency": "continuous",
+    "signal_direction": "long_only",
+    "transformations": [
+      "hourly log returns",
+      "rolling downside semivariance share (168h)",
+      "threshold gate at 0.65",
+      "72h timed hold after each trigger (re-arming)"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly candles, XRP-PERP, 2023-11-01 to 2026-06-10 (in store; backtest capped at 2026-03-15 for the 90d OOS rule)",
+      "Hyperliquid funding rates, XRP-PERP (applied by bridge, include_funding=True)"
+    ],
+    "history_required": "2023-11-01 to 2026-03-15 (hourly)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.491,
+    "out_of_sample_sharpe": 0.515,
+    "observations": 8761,
+    "sample_period": {
+      "start": "2025-03-15",
+      "end": "2026-03-15"
+    },
+    "max_drawdown_pct": -37.5,
+    "turnover_annualized": 31.7,
+    "regime_stability_notes": "Prereg: firm/research/_scratch/so_2026-06-13_xrpcap_prereg.md (variant grid + OOS window frozen before bridge confirmation). HEADLINE = the TRUE post-IS holdout, run once after variant selection was frozen: window 2025-03-15..2026-03-15, include_funding=True, net rf-adj (rf=5%) 0.515 / gross 0.638 / 14 trades / turnover 31.7x / dd -37.5% / +19.4% / win 50% / PF 1.56. This IS prelim_backtest.json; 2 fresh-process re-runs bit-identical (0.5152625066, 14 trades). IS half (2023-11-01..2025-03-15): net 1.491 / 24 trades / dd -27.6%. Full window (2023-11-01..2026-03-15): net 1.135 / gross 1.237 / 38 trades / turnover 22.7x / dd -37.5% / +216%. IS 1.49 -> true-OOS 0.515: meaningful decay but NO sign flip and OOS clears the 0.5 bar; direction pre-registered, not flipped. THREE KNOWN WEAKNESSES, disclosed not hidden: (1) DRAWDOWN -37.5% exceeds the 0.20 risk rail. This strategy is structurally caught between the dd rail and the turnover>=20 density floor: de-levering to bring dd to 20% (~0.53x) leaves net Sharpe ~unchanged (IR is leverage-invariant; only the small rf/vol term moves) but drops turnover below 20 -> trips the turnover<20 AND trades<50 density floor. Submitted at gross_frac=1.0 where density clears (turnover 22.7x full / 31.7x OOS); recommend the firm apply a per-strategy notional cap / risk-overlay rather than forcing the dd-vs-density choice. Vol-targeted sizing was tested and REJECTED in-house: it fixes dd+turnover but kills the OOS edge (net -0.02) because it sizes down exactly during the capitulation the signal is buying. (2) Same risk-premium FAMILY as the approved sig_btcsemivarl6 (BTC downside-semivariance long) -- this is a deliberate XRP sleeve, different market, est. corr ~0.30; distinguishing value is deployment ~25% of bars (vs BTC ~6%, which missed the 30% guidance). (3) 14 OOS trades -> wide Sharpe CI; full window has 38. MULTIPLE TESTING: market selected by screening the 11-name liquid alt basket for this mechanism (most names dead/sparse; XRP most robust) -- disclosed; per-signal XRP variant count = 13 (W{168,336} x thr{0.60,0.65,0.70} x H{none,72,168}); IS annualized t-stat ~1.75, below a strict Bonferroni n=13 threshold -- treat the point estimate accordingly. Costs: fees $189 + funding $64 = ~13% of OOS gross pnl.",
+    "deployment_fraction": 0.25
+  },
+  "prior_art_check": {
+    "related_signals_tried": 13,
+    "academic_references": [
+      "Barndorff-Nielsen, O.E., Kinnebrock, S., Shephard, N. (2010). Measuring downside risk - realised semivariance. In Volatility and Time Series Econometrics.",
+      "Bollerslev, T., Li, S.Z., Zhao, B. (2020). Good Volatility, Bad Volatility, and the Cross Section of Stock Returns. JFQA 55(3).",
+      "Nagel, S. (2012). Evaporating Liquidity. Review of Financial Studies 25(7) - reversal premium as compensation for liquidity provision after forced selling."
+    ],
+    "correlation_to_existing_book_estimate": 0.30
+  },
+  "cost_budget": {
+    "tokens_used": 115000,
+    "compute_seconds": 820
+  },
+  "status": "submitted"
+}

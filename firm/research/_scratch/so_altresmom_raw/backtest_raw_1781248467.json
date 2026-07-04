@@ -1,0 +1,23 @@
+{
+  "total_pnl": 4830.196700566319,
+  "win_rate": 0.5517241379310345,
+  "max_drawdown": 0.09804424767232657,
+  "sharpe_ratio": 1.4247103590342205,
+  "total_trades": 116,
+  "winning_trades": 64,
+  "losing_trades": 52,
+  "total_fees": 133.19743077400287,
+  "funding_paid": 131.58042155961311,
+  "equity_curve_len": 13850,
+  "warnings": [
+    "All candles have zero volume (Pyth price-only data). Volume-dependent indicators (VWAP, volume breakout) will be unreliable."
+  ],
+  "metrics_extended": {
+    "sortino_ratio": 2.0692499799797823,
+    "calmar_ratio": 2.8893557436432133,
+    "turnover_annualized": 11.369218815089285,
+    "annualized_return_pct": 28.328471014321455,
+    "annualized_volatility_pct": 18.740615163334272,
+    "profit_factor": 1.6661739172597334
+  }
+}

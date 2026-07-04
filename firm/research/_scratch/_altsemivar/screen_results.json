@@ -1,0 +1,42 @@
+{
+ "BNB_0.55": {
+  "oos_sharpe": 0.560506030962343,
+  "oos_sharpe_gross": 0.6895538448999838,
+  "is_sharpe": null,
+  "trades_count": 96,
+  "max_drawdown_pct": -39.644050797787386,
+  "turnover_annualized": 88.42578669903368,
+  "total_return_pct": 57.565272920929544,
+  "deployment_fraction": null
+ },
+ "BNB_0.6": {
+  "oos_sharpe": -0.3648801953473911,
+  "oos_sharpe_gross": -0.1911477263789105,
+  "is_sharpe": null,
+  "trades_count": 43,
+  "max_drawdown_pct": -43.41340020902039,
+  "turnover_annualized": 46.55079600392016,
+  "total_return_pct": -20.438369280878234,
+  "deployment_fraction": null
+ },
+ "DOGE_0.55": {
+  "oos_sharpe": -0.48827910687837794,
+  "oos_sharpe_gross": -0.40209182949664823,
+  "is_sharpe": null,
+  "trades_count": 66,
+  "max_drawdown_pct": -73.78665245621555,
+  "turnover_annualized": 105.39908444809011,
+  "total_return_pct": -61.41548594736644,
+  "deployment_fraction": null
+ },
+ "DOGE_0.6": {
+  "oos_sharpe": 0.3852186388961153,
+  "oos_sharpe_gross": 0.502607766171714,
+  "is_sharpe": null,
+  "trades_count": 49,
+  "max_drawdown_pct": -38.22898648870346,
+  "turnover_annualized": 34.1918729912428,
+  "total_return_pct": 33.950985039897,
+  "deployment_fraction": null
+ }
+}

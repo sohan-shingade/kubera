@@ -1,0 +1,54 @@
+{
+  "signal_id": "sig_alvgfade0630",
+  "created_at": "2026-06-30T12:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "LINK-PERP on Hyperliquid (Pyth-priced perpetual)",
+    "instrument_count_estimate": 1,
+    "venues": ["hyperliquid"],
+    "liquidity_filter": "LINK-PERP is a top-tier liquid alt perp; 24h volume routinely > $100M across HL/CEX. Single-market, max position ~0.28x equity at $10k base, well inside top-of-book depth."
+  },
+  "economic_hypothesis": {
+    "claim": "When LINK realized vol is in its high-vol regime (>=70th pctile of trailing 720h), a 3h directional price thrust (|z|>1.5) is forced/liquidation-driven and mean-reverts over the next 24h; fade it.",
+    "mechanism": "In high-vol regimes, leveraged retail and trend CTAs get liquidated in clusters; their forced market orders sweep resting stops above swing highs / below lows, spiking LINK beyond where informed flow would take it. There is no follow-through demand once the stop/liquidation cascade completes, so the inventory liquidity providers (market makers, basis desks) accumulate during the sweep is unwound back toward the pre-spike level over ~24h. The vol-regime gate is the load-bearing piece: in CALM regimes the same z-thrust is informative drift and fading it loses money. Restricting the fade to the high-vol regime isolates the mechanically-forced thrusts from the informed ones. LINK is specifically suited because its breakouts get absorbed rather than extended (the desk's LINK breakout-continuation strategies repeatedly died on 'breaks absorbed') -- the flip side of an absorbed breakout is a reversion.",
+    "why_persists": "Behavioral + capacity. Stop-placement at obvious swing levels and over-leverage in volatile regimes are persistent retail behaviors that recur every stress episode. The reversion window is short (~24h) and per-event size is modest, so the largest basis desks do not fully arbitrage it away -- it is capacity-limited liquidity provision into forced flow, not a free lunch. It only pays in a specific regime, which deters always-on capital.",
+    "expected_capacity_usd": 3000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "rets = diff(log(close)); cur_vol = std(rets[-168:]); vol_series = rolling_std(rets[-(720+168):], 168); gate = cur_vol >= percentile(vol_series, 70); thrust = sum(rets[-3:]); z = thrust / (cur_vol*sqrt(3)); if gate and z>1.5: SHORT; elif gate and z<-1.5: LONG; hold 24h then close.",
+    "lookback_window": "vol 168h, regime 720h, thrust 3h, hold 24h",
+    "rebalance_frequency": "event_driven",
+    "signal_direction": "long_short",
+    "transformations": ["log returns", "realized-vol z-score of thrust", "trailing-720h vol percentile regime gate (trailing-only, no look-ahead)"]
+  },
+  "data_requirements": {
+    "sources": ["Pyth LINK-PERP hourly candles (data/flint.duckdb, venue=pyth, 2023-11-01 -> 2026-06)"],
+    "history_required": "2.4y hourly (need 720+168 bar warmup before first trade; full IS+OOS span 2023-11-01 -> 2026-03-31)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.257,
+    "out_of_sample_sharpe": 0.797,
+    "observations": 21145,
+    "sample_period": {"start": "2023-11-01", "end": "2026-03-31"},
+    "max_drawdown_pct": -18.14,
+    "turnover_annualized": 30.26,
+    "regime_stability_notes": "All numbers are from orchestrator.flint_bridge.run_backtest on this exact strategy.py, net of 5bp taker fees, no funding (pure price + realized-vol), rf=5%. Canonical full-window run (2023-11-01 -> 2026-03-31): rf-adj Sharpe +0.797, gross IR +1.141, max dd -18.14% (inside the 20% circuit breaker), turnover 30x/yr, 166 trades, win-rate 58.4%, total return +45.4%. ROBUSTNESS / date-split (bridge re-run, halves): IS half 2023-11-01->2025-01-15 rf-adj +0.257 (gross +0.602, 82 trades); OOS half 2025-01-16->2026-03-31 rf-adj +0.900 (gross +1.297, 74 trades). BOTH halves gross-positive, NO sign flip -- the IS-half rf-adj is weak (0.257) because lower realized vol in the earlier regime makes the rf/vol drag larger, but the gross IR is positive in both. CROSS-MARKET GENERALIZATION (the multiple-testing antidote): the SAME config family (vol-gate p70/720h, z1.5, H24, vol_lb168) was screened on LINK/AVAX/XRP/BNB; the z1.5/H24 corner was both-halves positive on LINK, AVAX and XRP independently in a numpy screen, dead on BNB -- generalization across 3 independent markets argues the edge is regime structure, not a LINK-specific fit. SELECTION CAVEAT: thrust_lb=6 (the other pre-registered variant) is dead in the bridge (rf-adj -0.137), so this is the better of 2 pre-registered LINK variants. The gate is load-bearing: ungated LINK z-reversion is a noise island (~1.0 IS / -1.1 OOS across the param grid). This is the seihvrev (SEI) / injrevn (INJ) reversion FAMILY applied to LINK -- same 'vol/overreaction-gated alt reversion' mechanism, independent market."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 8,
+    "academic_references": [
+      "Da, Engelberg & Gao (2011) on attention-driven overreaction and reversal",
+      "Nagel (2012) 'Evaporating Liquidity' -- reversal returns as compensation for liquidity provision, concentrated in high-volatility states",
+      "Internal: sig_seihvrev0629 (SEI high-vol-gated reversion, approved) and sig_injrevn0628y (INJ overreaction reversion, approved) -- same family, different markets"
+    ],
+    "correlation_to_existing_book_estimate": 0.35
+  },
+  "cost_budget": {
+    "tokens_used": 60000,
+    "compute_seconds": 240
+  }
+}

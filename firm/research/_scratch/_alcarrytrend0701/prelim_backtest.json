@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.43983933481812276,
+  "oos_sharpe_gross": 0.9082558696756784,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -13.156918361781662,
+  "turnover_annualized": 36.5137579395493,
+  "total_return_pct": 24.65323399394579,
+  "trades_count": 244,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2023-11-01",
+    "end": "2026-04-01"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_alcarrytrend0701/raw/backtest_raw_1782892126.json"
+}

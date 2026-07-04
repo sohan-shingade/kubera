@@ -1,0 +1,132 @@
+[
+  {
+    "mkt": "SOL-PERP",
+    "enter": 0.25,
+    "exit": 0.75,
+    "full": {
+      "net": -0.844,
+      "gross": -0.76,
+      "trades": 22,
+      "turn": 129.1,
+      "dd": -35.8,
+      "ret": -21.5
+    },
+    "is": {
+      "err": "OOS window too short: got 0 candles in [2023-11-01, 2025-08-31] for SOL-PERP@3600s; need >=60 to satisfy strategy.schema.json oos_observatio"
+    },
+    "oos": {
+      "net": -0.844,
+      "gross": -0.76,
+      "trades": 22,
+      "turn": 129.1,
+      "dd": -35.8,
+      "ret": -21.5
+    }
+  },
+  {
+    "mkt": "SOL-PERP",
+    "enter": 0.2,
+    "exit": 0.8,
+    "full": {
+      "net": -1.593,
+      "gross": -1.511,
+      "trades": 21,
+      "turn": 134.4,
+      "dd": -45.9,
+      "ret": -34.6
+    },
+    "is": {
+      "err": "OOS window too short: got 0 candles in [2023-11-01, 2025-08-31] for SOL-PERP@3600s; need >=60 to satisfy strategy.schema.json oos_observatio"
+    },
+    "oos": {
+      "net": -1.593,
+      "gross": -1.511,
+      "trades": 21,
+      "turn": 134.4,
+      "dd": -45.9,
+      "ret": -34.6
+    }
+  },
+  {
+    "mkt": "SOL-PERP",
+    "enter": 0.3,
+    "exit": 0.7,
+    "full": {
+      "net": -0.806,
+      "gross": -0.724,
+      "trades": 26,
+      "turn": 151.0,
+      "dd": -38.1,
+      "ret": -21.3
+    },
+    "is": {
+      "err": "OOS window too short: got 0 candles in [2023-11-01, 2025-08-31] for SOL-PERP@3600s; need >=60 to satisfy strategy.schema.json oos_observatio"
+    },
+    "oos": {
+      "net": -0.806,
+      "gross": -0.724,
+      "trades": 26,
+      "turn": 151.0,
+      "dd": -38.1,
+      "ret": -21.3
+    }
+  },
+  {
+    "mkt": "ETH-PERP",
+    "enter": 0.25,
+    "exit": 0.75,
+    "full": {
+      "net": 0.444,
+      "gross": 0.573,
+      "trades": 112,
+      "turn": 52.7,
+      "dd": -37.0,
+      "ret": 67.4
+    },
+    "is": {
+      "net": 0.741,
+      "gross": 0.847,
+      "trades": 91,
+      "turn": 78.8,
+      "dd": -37.0,
+      "ret": 69.3
+    },
+    "oos": {
+      "net": -0.081,
+      "gross": 0.107,
+      "trades": 21,
+      "turn": 23.3,
+      "dd": -29.0,
+      "ret": -1.1
+    }
+  },
+  {
+    "mkt": "BNB-PERP",
+    "enter": 0.25,
+    "exit": 0.75,
+    "full": {
+      "net": 0.673,
+      "gross": 0.802,
+      "trades": 107,
+      "turn": 80.0,
+      "dd": -29.3,
+      "ret": 74.7
+    },
+    "is": {
+      "net": 0.941,
+      "gross": 1.069,
+      "trades": 83,
+      "turn": 71.0,
+      "dd": -25.3,
+      "ret": 86.8
+    },
+    "oos": {
+      "net": -0.185,
+      "gross": -0.052,
+      "trades": 24,
+      "turn": 94.5,
+      "dd": -29.3,
+      "ret": -4.7
+    }
+  }
+]

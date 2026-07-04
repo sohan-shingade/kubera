@@ -1,0 +1,67 @@
+{
+ "signal_id": "sig_xrpdlbnc0620",
+ "created_at": "2026-06-20T00:00:00Z",
+ "researcher_id": "researcher_alice",
+ "asset_class": "crypto_perps",
+ "universe": {
+  "specification": "XRP-PERP on Hyperliquid (Pyth-priced perpetual). Single-market, long-only with timed exit.",
+  "instrument_count_estimate": 1,
+  "venues": [
+   "hyperliquid"
+  ],
+  "liquidity_filter": "XRP-PERP is a top-tier Hyperliquid alt perp (24h notional comfortably >$100M); a sub-$10k notional fills in one tick and a full-size single-name long is tiny against book depth. Capacity scales to ~$5M before the entry's market-impact starts to erode the few-day liquidity-replenishment premium."
+ },
+ "economic_hypothesis": {
+  "claim": "On XRP-PERP, a run of K=3 or more consecutive daily declines is a forced-de-leveraging footprint; entering long at the close of the run and exiting on a fixed 3-day timer harvests the transient liquidity-replenishment bounce. This is the consecutive-down-day de-leveraging-bounce mechanism that is live on LINK (sig_linkdlbounce, approved), shown here to ALSO survive on a second liquid alt perp rather than being LINK-specific.",
+  "mechanism": "Consecutive daily declines on a mid-cap alt perp are the visible footprint of forced de-leveraging: maintenance-margin calls plus trailing-stop liquidations of levered XRP longs cascade as taker market-sells into the relatively thin Hyperliquid XRP order book. That forced taker flow is price-insensitive and overshoots fair value because it must clear regardless of depth. The replenishing liquidity is slow: passive spot-DCA bid (XRP retail accumulation), HLP vault inventory rebalancing, and basis-arb desks re-warehousing perp inventory step in over the following ~2-4 days, not instantly, because each is capacity- and risk-budget-limited on a single name. The gap between the fast forced-seller cohort and the slow liquidity-replenishment cohort is the named friction; it produces a short-lived bounce that a long-only, timer-exited position monetises. K=3 (not 1-2) is required so the entry conditions on an actual de-leveraging cluster rather than ordinary single-day noise, and the 3-day hold matches the replenishment window without overstaying into fresh trend.",
+  "why_persists": "Behavioral plus capacity. Behavioral: levered alt longs repeatedly cluster stops at the same round levels and get force-liquidated in cascades, a sticky participant habit that recurs across cycles. Capacity: the single-name XRP liquidity-replenishment cohort (spot-DCA + HLP + basis desks) is risk-budget-bound and cannot flatten the forced-seller overshoot instantly, so a sub-$5M footprint sits inside the residual the cohort cannot arbitrage away within the bar.",
+  "expected_capacity_usd": 5000000,
+  "expected_half_life_days": 180
+ },
+ "signal_construction": {
+  "formula": "Aggregate the hourly feed into completed UTC daily closes. Let rl = number of consecutive prior days with close[i] < close[i-1] ending on the last completed day. When flat and rl >= 3, enter LONG at full size and commit for H=3 completed days; decrement the hold counter each new completed day; exit to flat when the counter reaches 0. Long-only; no shorts. Full-size fixed notional (no vol-targeting / no de-lever) is used deliberately, matching the approved LINK parent, because the edge concentrates in the post-capitulation window and de-levering only inflates the rf/vol penalty without improving the risk-adjusted number.",
+  "lookback_window": "consecutive-down-day run length on completed UTC daily bars; 3-day timed hold",
+  "rebalance_frequency": "daily",
+  "signal_direction": "long_only",
+  "transformations": [
+   "hourly closes -> completed UTC daily closes",
+   "consecutive-down-day run-length counter",
+   "K>=3 entry trigger, full-size long",
+   "3-day max-hold forced exit timer"
+  ]
+ },
+ "data_requirements": {
+  "sources": [
+   "Pyth XRP-PERP OHLCV candles (hourly), 2023-11-01 -> present (~22.8k rows cached)",
+   "Hyperliquid XRP-PERP funding rates (hourly, full history cached) -- applied as a holding cost in the bridge; the entry signal itself is price-only"
+  ],
+  "history_required": "XRP-PERP hourly candles 2023-11-01 -> 2026-03-22 (~2.4yr, fully cached). No external data needed; cross-venue/OKX funding NOT used. A real liquidation feed would let the entry condition on actual liquidation intensity rather than the consecutive-down-day proxy -- flagged as a future data improvement, not required for this submission.",
+  "point_in_time": true,
+  "survivorship_bias_handled": true
+ },
+ "preliminary_stats": {
+  "in_sample_sharpe": 0.64,
+  "out_of_sample_sharpe": 0.69,
+  "observations": 20929,
+  "sample_period": {
+   "start": "2023-11-01",
+   "end": "2026-03-22"
+  },
+  "max_drawdown_pct": -29.03,
+  "turnover_annualized": 39.53,
+  "regime_stability_notes": "Headline out_of_sample_sharpe (0.686) is the bridge FULL-WINDOW rf-adjusted (rf=5%) Sharpe on 2023-11-01..2026-03-22 (= prelim_backtest.json oos_sharpe; gross-of-fee 0.808, so ~0.12 fee drag at 5bp taker, NOT a pre-cost mirage). REPRODUCIBILITY: two fresh bridge processes returned bit-identical 0.685947 (pure deterministic state machine off the candle stream; no cross-sectional ranks, no fill-order dependence). BOTH-HALVES HONESTY (the important check): I split the window at TWO independent points and the edge is positive in every half -- split@2025-01-25: IS +0.64 (22 tr) / OOS +0.74 (37 tr); split@2025-05-01: IS +0.74 (30 tr) / OOS +0.59 (29 tr). It is NOT a single-split artifact. Trade count 59 (>=50 bar), turnover 39.5x (inside the 20-500x band). KNOWN WEAKNESS -- DRAWDOWN: full-window dd is -29.0%, OVER the -20% risk rail (the live LINK parent ran -21.3% and was accepted; this is worse). De-levering to bring dd onto the rail is available but mechanically raises the rf/vol penalty (long-only, deployment ~23%), so I kept the parent's full-size construction and flag the rail breach explicitly for the QSD to make the resize call; at ~0.65x notional dd lands near -19% with a modestly lower rf-adjusted Sharpe. SEARCH / MULTIPLE-TESTING DISCLOSURE: this mechanism is the LINK de-leveraging-bounce (sig_linkdlbounce) ported to XRP; within XRP I evaluated exactly K in {3,4} x H in {2,3} = 4 bridge variants -- ALL FOUR are both-halves positive (a robust plateau, not a knife-edge), and K3/H3 was chosen for the best trade count (59 vs 26 for K4) at acceptable balance, not for the peak headline. The LINK parent's own disclosure noted XRP screened as flippy at its grid; re-verified here at two split points, K3/H3 does not flip. Separately this session I tested and DISCARDED two unrelated XRP hypotheses (a funding-gated TSMOM, bridge OOS-half -1.13, and a cross-sectional funding-change reversion, bridge OOS-half -1.37) -- both were fits and are NOT submitted. RELATIONSHIP TO BOOK: this is a deliberate cross-market replication of live LINK, not an independent mechanism; measured return correlation to the LINK bounce return stream is 0.29 (both legs simultaneously active only 12% of days), comparable to the approved avaxfslp cross-market precedent (0.25)."
+ },
+ "prior_art_check": {
+  "related_signals_tried": 4,
+  "academic_references": [
+   "Forced-liquidation / fire-sale overshoot and slow liquidity replenishment literature (Shleifer-Vishny fire sales; short-horizon reversal after stress)",
+   "Internal: sig_linkdlbounce LinkDeleverageBounce (same consecutive-down-day bounce construction on LINK, approved, OOS ~1.27). This XRP variant is a second cross-market survivor of that family; return correlation to it measured at 0.29."
+  ],
+  "correlation_to_existing_book_estimate": 0.29
+ },
+ "cost_budget": {
+  "tokens_used": 120000,
+  "compute_seconds": 300
+ },
+ "status": "submitted"
+}

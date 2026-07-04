@@ -1,0 +1,170 @@
+[
+  {
+    "variant": "PYTH-f336",
+    "full": {
+      "label": "full",
+      "oos_sharpe": -0.5084938681062132,
+      "gross": -0.10179963219768323,
+      "trades": 141,
+      "turnover": 13.2,
+      "ret_pct": -4.6,
+      "maxdd_pct": -24.9,
+      "period": {
+        "start": "2023-11-20",
+        "end": "2026-03-28"
+      }
+    },
+    "IS": {
+      "label": "IS",
+      "oos_sharpe": -0.21031949380151924,
+      "gross": 0.1939077538358511,
+      "trades": 88,
+      "turnover": 13.4,
+      "ret_pct": 2.1,
+      "maxdd_pct": -11.6,
+      "period": {
+        "start": "2023-11-20",
+        "end": "2025-03-01"
+      }
+    },
+    "OOS": {
+      "label": "OOS",
+      "oos_sharpe": -1.134477976171187,
+      "gross": -0.7249588928357643,
+      "trades": 65,
+      "turnover": 14.0,
+      "ret_pct": -9.8,
+      "maxdd_pct": -21.4,
+      "period": {
+        "start": "2025-03-01",
+        "end": "2026-03-28"
+      }
+    }
+  },
+  {
+    "variant": "PYTH-f168",
+    "full": {
+      "label": "full",
+      "oos_sharpe": -0.7164661001770558,
+      "gross": -0.33835920361770067,
+      "trades": 268,
+      "turnover": 26.5,
+      "ret_pct": -11.8,
+      "maxdd_pct": -23.7,
+      "period": {
+        "start": "2023-11-20",
+        "end": "2026-03-28"
+      }
+    },
+    "IS": {
+      "label": "IS",
+      "oos_sharpe": -0.7294653595635907,
+      "gross": -0.3456644077559537,
+      "trades": 156,
+      "turnover": 26.3,
+      "ret_pct": -6.6,
+      "maxdd_pct": -16.5,
+      "period": {
+        "start": "2023-11-20",
+        "end": "2025-03-01"
+      }
+    },
+    "OOS": {
+      "label": "OOS",
+      "oos_sharpe": -0.3271885088367532,
+      "gross": 0.0403006734747475,
+      "trades": 118,
+      "turnover": 26.1,
+      "ret_pct": -0.4,
+      "maxdd_pct": -14.4,
+      "period": {
+        "start": "2025-03-01",
+        "end": "2026-03-28"
+      }
+    }
+  },
+  {
+    "variant": "JUP-f336",
+    "full": {
+      "label": "full",
+      "oos_sharpe": -0.2077630514053417,
+      "gross": 0.1585141648120226,
+      "trades": 170,
+      "turnover": 15.9,
+      "ret_pct": 2.7,
+      "maxdd_pct": -24.2,
+      "period": {
+        "start": "2024-01-31",
+        "end": "2026-03-28"
+      }
+    },
+    "IS": {
+      "label": "IS",
+      "oos_sharpe": -0.8088843805741245,
+      "gross": -0.47666769810280835,
+      "trades": 109,
+      "turnover": 22.2,
+      "ret_pct": -8.6,
+      "maxdd_pct": -24.2,
+      "period": {
+        "start": "2024-01-31",
+        "end": "2025-03-01"
+      }
+    },
+    "OOS": {
+      "label": "OOS",
+      "oos_sharpe": 0.6756632195915315,
+      "gross": 1.0941933764238168,
+      "trades": 56,
+      "turnover": 10.4,
+      "ret_pct": 14.2,
+      "maxdd_pct": -7.7,
+      "period": {
+        "start": "2025-03-01",
+        "end": "2026-03-28"
+      }
+    }
+  },
+  {
+    "variant": "JUP-f168",
+    "full": {
+      "label": "full",
+      "oos_sharpe": -0.4723200559900417,
+      "gross": -0.1143625201500595,
+      "trades": 252,
+      "turnover": 26.3,
+      "ret_pct": -5.4,
+      "maxdd_pct": -15.6,
+      "period": {
+        "start": "2024-01-31",
+        "end": "2026-03-28"
+      }
+    },
+    "IS": {
+      "label": "IS",
+      "oos_sharpe": -0.43734755320931845,
+      "gross": -0.10045560275695874,
+      "trades": 132,
+      "turnover": 25.1,
+      "ret_pct": -2.8,
+      "maxdd_pct": -13.9,
+      "period": {
+        "start": "2024-01-31",
+        "end": "2025-03-01"
+      }
+    },
+    "OOS": {
+      "label": "OOS",
+      "oos_sharpe": -0.37727477980163693,
+      "gross": 0.019108546142222068,
+      "trades": 124,
+      "turnover": 28.1,
+      "ret_pct": -0.6,
+      "maxdd_pct": -12.4,
+      "period": {
+        "start": "2025-03-01",
+        "end": "2026-03-28"
+      }
+    }
+  }
+]

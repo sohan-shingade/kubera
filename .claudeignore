@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+firm/ledger.db
+firm/signals/*/backtests/
+firm/signals/*/__pycache__/
+.env
+.env.*
+*.db-journal
+.pytest_cache/
+.mypy_cache/

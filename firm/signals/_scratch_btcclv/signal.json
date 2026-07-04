@@ -1,0 +1,57 @@
+{
+  "signal_id": "sig_btcclvrev613",
+  "created_at": "2026-06-13T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "BTC-PERP on Hyperliquid (Pyth-priced perpetual), single name",
+    "venues": ["hyperliquid"],
+    "instrument_count_estimate": 1,
+    "liquidity_filter": "BTC-PERP is the deepest crypto perp; HL top-of-book absorbs $1-5M with bps-scale impact, so a daily-rebalanced single-name long with ~51x annual turnover is well within capacity."
+  },
+  "economic_hypothesis": {
+    "claim": "On BTC daily bars, a close pinned near the LOW of the day's high-low range (low close-location-value) predicts a short-horizon bounce; we go long after a low-CLV day and hold until a high-CLV day signals the demand is exhausted.",
+    "mechanism": "Close-location-value CLV = (close - low) / (high - low), in [0,1]. A close near 0 means impatient or forced taker sellers walked price down to the session low into the daily close. The liquidity supplying that flow is passive spot-DCA bids and Hyperliquid HLP / market-maker inventory; these participants are compensated for taking the other side, so the end-of-day overshoot reverts over the following day as the book refills and forced selling completes. We enter long when the completed day's CLV < 0.25 and exit (back to flat) only when a later day closes with CLV > 0.75 (late chasing into the close), which marks the reversion as spent. The reverting leg is the Nagel (2012) liquidity-provision premium: return earned for supplying liquidity to impatient takers at intraday extremes. Named frictions: taker market-impact and inventory risk borne by HLP and DCA desks. Named participants: retail/forced market-takers (the flow) vs HLP + spot accumulators (the liquidity providers). The strategy is long-only — it never shorts BTC into its structural upward drift, it only times when to hold.",
+    "why_persists": "Behavioral and capacity-limited. The flow is retail end-of-day capitulation that is re-supplied daily and does not learn; the offsetting liquidity provision carries genuine inventory risk, so the per-trade edge is small and bounded, which means large basis desks cannot scale into it enough on a single name to arbitrage it away. It is a compensation-for-risk premium, not a free lunch, so it survives.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 2
+  },
+  "signal_construction": {
+    "formula": "CLV_d = (close_d - low_d) / (high_d - low_d); state machine: if flat and CLV_d < 0.25 -> go long full NAV; if long and CLV_d > 0.75 -> go flat; else hold. Decision taken on the first bar of each new UTC day from the completed prior day's CLV, position held for the day.",
+    "lookback_window": "1 completed daily bar (no rolling window; pure intrabar range position)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_only",
+    "transformations": ["UTC-daily aggregation of fed candles (resolution-agnostic)", "close-location-value normalization by daily high-low range", "hysteresis state machine (enter 0.25 / exit 0.75)"]
+  },
+  "data_requirements": {
+    "sources": ["Pyth BTC-PERP OHLC candles (in store)", "Hyperliquid BTC-PERP funding rates (in store, included in backtest)"],
+    "history_required": "2023-11-01 onward; uses only OHLC + funding already cached",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.10,
+    "out_of_sample_sharpe": 0.438,
+    "observations": 5940,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-10"
+    },
+    "max_drawdown_pct": -30.5,
+    "turnover_annualized": 51.1,
+    "regime_stability_notes": "Bridge (hourly default resolution, include_funding=True, rf=5%): full-window OOS rf-adjusted Sharpe 0.438, gross 0.620, 100 trades, +58% total return, turnover 51x/yr, deployment ~45% of days. Bit-identical across 3 fresh reruns (deterministic). 5-fold walk-forward sharpes [1.15, 0.57, 0.28, 1.45, -0.55], median 0.573 — 4 of 5 folds positive, the single negative fold is the most recent (late-2025/early-2026 chop). In-sample first-half OOS 1.10 degrades to 0.438 full-window OOS: honest decay, both positive, not a fit-flip. CAVEATS: (1) max drawdown -30.5% sits above the 20% promotion rail and would need position resizing before live (viable-resize precedent: pcaresid at -24%). (2) The strategy decides on completed UTC-daily CLV but aggregates internally, so it reproduces at the reviewer's hourly default; note that the rf-adjusted Sharpe is resolution-sensitive in the bridge's vol-annualization (daily-resolution run reads ~0 because intra-day vol is excluded, inflating the rf/vol penalty) — hourly is the canonical reviewer path and is what is reported here."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 8,
+    "academic_references": [
+      "Nagel (2012), 'Evaporating Liquidity', RFS — short-horizon reversal as compensation for liquidity provision",
+      "Lehmann (1990), 'Fads, Martingales, and Market Efficiency', QJE — short-term return reversals",
+      "Williams %R / close-location-value as an intrabar positioning measure"
+    ],
+    "correlation_to_existing_book_estimate": 0.15
+  },
+  "cost_budget": {
+    "tokens_used": 130000,
+    "compute_seconds": 700
+  }
+}

@@ -1,0 +1,159 @@
+[
+  {
+    "mkt": "ETH-PERP",
+    "full": {
+      "net": -0.779,
+      "gross": -0.59,
+      "trades": 481,
+      "turn": 169.4,
+      "dd": -62.0,
+      "ret": -48.8
+    },
+    "is": {
+      "net": -1.522,
+      "gross": -1.366,
+      "trades": 386,
+      "turn": 350.5,
+      "dd": -61.8,
+      "ret": -59.3
+    },
+    "oos": {
+      "net": 0.571,
+      "gross": 0.848,
+      "trades": 95,
+      "turn": 50.1,
+      "dd": -13.2,
+      "ret": 25.8
+    }
+  },
+  {
+    "mkt": "BNB-PERP",
+    "full": {
+      "net": -1.876,
+      "gross": -1.697,
+      "trades": 520,
+      "turn": 343.5,
+      "dd": -77.2,
+      "ret": -70.4
+    },
+    "is": {
+      "net": -2.356,
+      "gross": -2.178,
+      "trades": 404,
+      "turn": 373.8,
+      "dd": -70.2,
+      "ret": -69.5
+    },
+    "oos": {
+      "net": -0.033,
+      "gross": 0.145,
+      "trades": 117,
+      "turn": 204.4,
+      "dd": -24.4,
+      "ret": 0.1
+    }
+  },
+  {
+    "mkt": "ARB-PERP",
+    "full": {
+      "net": 0.15,
+      "gross": 0.256,
+      "trades": 442,
+      "turn": 146.4,
+      "dd": -51.3,
+      "ret": 2.3
+    },
+    "is": {
+      "net": -0.468,
+      "gross": -0.364,
+      "trades": 354,
+      "turn": 266.9,
+      "dd": -51.3,
+      "ret": -41.4
+    },
+    "oos": {
+      "net": 2.577,
+      "gross": 2.693,
+      "trades": 89,
+      "turn": 126.1,
+      "dd": -12.4,
+      "ret": 76.9
+    }
+  },
+  {
+    "mkt": "LINK-PERP",
+    "full": {
+      "net": -0.584,
+      "gross": -0.469,
+      "trades": 443,
+      "turn": 239.3,
+      "dd": -67.1,
+      "ret": -50.7
+    },
+    "is": {
+      "net": -1.104,
+      "gross": -0.993,
+      "trades": 356,
+      "turn": 362.8,
+      "dd": -67.1,
+      "ret": -63.6
+    },
+    "oos": {
+      "net": 1.619,
+      "gross": 1.753,
+      "trades": 88,
+      "turn": 142.3,
+      "dd": -11.8,
+      "ret": 36.4
+    }
+  },
+  {
+    "mkt": "DOGE-PERP",
+    "full": {
+      "net": -0.833,
+      "gross": -0.727,
+      "trades": 463,
+      "turn": 282.7,
+      "dd": -77.6,
+      "ret": -66.1
+    },
+    "is": {
+      "net": -1.285,
+      "gross": -1.184,
+      "trades": 385,
+      "turn": 413.9,
+      "dd": -75.5,
+      "ret": -73.0
+    },
+    "oos": {
+      "net": 1.142,
+      "gross": 1.276,
+      "trades": 78,
+      "turn": 123.6,
+      "dd": -16.8,
+      "ret": 24.3
+    }
+  },
+  {
+    "mkt": "SOL-PERP",
+    "full": {
+      "net": 1.668,
+      "gross": 1.809,
+      "trades": 58,
+      "turn": 140.5,
+      "dd": -12.1,
+      "ret": 24.7
+    },
+    "is": {
+      "err": "OOS window too short: got 0 candles in [2023-11-01, 2025-08-31] for SOL-PERP@3600s; need >=60 to satisfy strategy.schema"
+    },
+    "oos": {
+      "net": 1.668,
+      "gross": 1.809,
+      "trades": 58,
+      "turn": 140.5,
+      "dd": -12.1,
+      "ret": 24.7
+    }
+  }
+]

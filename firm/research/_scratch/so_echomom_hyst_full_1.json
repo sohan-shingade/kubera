@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.24808208704953288,
+  "oos_sharpe_gross": 0.5935434203097413,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -10.650532043984734,
+  "turnover_annualized": 2.9652445288714104,
+  "total_return_pct": 19.510993014331635,
+  "trades_count": 59,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2023-11-01",
+    "end": "2026-03-13"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/so_echomom_hyst_raw/backtest_raw_1781267862.json"
+}

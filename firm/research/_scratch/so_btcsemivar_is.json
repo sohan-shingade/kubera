@@ -1,0 +1,50 @@
+{
+ "v1": {
+  "oos_sharpe": -0.7907781320508354,
+  "oos_sharpe_gross": -0.6603221641917425,
+  "trades_count": 75,
+  "max_drawdown_pct": -45.246761922655345,
+  "turnover_annualized": 179.88743665005055,
+  "total_return_pct": -27.645858401872204
+ },
+ "v2": {
+  "oos_sharpe": -0.2587921533087405,
+  "oos_sharpe_gross": -0.090073962430156,
+  "trades_count": 40,
+  "max_drawdown_pct": -31.140679562139557,
+  "turnover_annualized": 79.74447435771054,
+  "total_return_pct": -6.754115876947875
+ },
+ "v3": {
+  "oos_sharpe": -0.6805578403757699,
+  "oos_sharpe_gross": -0.5502512360362456,
+  "trades_count": 78,
+  "max_drawdown_pct": -42.008050425959055,
+  "turnover_annualized": 165.49351408117693,
+  "total_return_pct": -24.59302483238519
+ },
+ "v4": {
+  "oos_sharpe": -0.35691047658959674,
+  "oos_sharpe_gross": -0.24966883068529308,
+  "trades_count": 94,
+  "max_drawdown_pct": -45.098714139520204,
+  "turnover_annualized": 195.671608731135,
+  "total_return_pct": -19.99424569981526
+ },
+ "v5": {
+  "oos_sharpe": -0.9512134081080884,
+  "oos_sharpe_gross": -0.8766441292058115,
+  "trades_count": 36,
+  "max_drawdown_pct": -74.92797179092963,
+  "turnover_annualized": 127.8239769523467,
+  "total_return_pct": -55.28821763429478
+ },
+ "v6": {
+  "oos_sharpe": 0.8209712964787991,
+  "oos_sharpe_gross": 1.057420611686157,
+  "trades_count": 19,
+  "max_drawdown_pct": -20.177631616286597,
+  "turnover_annualized": 35.88516290510404,
+  "total_return_pct": 22.075612777129084
+ }
+}

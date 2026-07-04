@@ -1,0 +1,69 @@
+{
+  "signal_id": "sig_dogewkcal618",
+  "created_at": "2026-06-18T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "DOGE-PERP on Hyperliquid (Pyth-priced perpetual), single market",
+    "venues": [
+      "hyperliquid"
+    ],
+    "instrument_count_estimate": 1,
+    "liquidity_filter": "DOGE-PERP is a top-10 Hyperliquid perp by volume; at the proposed $3M capacity (sized to a 0.25x notional book) no additional depth filter is needed"
+  },
+  "economic_hypothesis": {
+    "claim": "DOGE-PERP carries a persistent intra-week seasonal drift — positive Friday and Saturday, negative Thursday and Sunday — that a fixed calendar rule (long Fri+Sat, short Thu+Sun, flat Mon-Wed) harvests at OOS rf-adjusted net Sharpe ~1.3, both halves consistent.",
+    "mechanism": "The drift is operational, not informational, driven by the weekly options-expiry plus weekend-liquidity cycle. Weekly crypto options (Deribit and major CEX) settle Friday 08:00 UTC; into expiry on Thursday the dealers who are net short gamma de-risk and hedge, pressuring spot lower, and mandate-driven desks de-gross ahead of the weekend. Once the expiry clamp releases on Friday the gamma hedge unwinds and pre-weekend short-covering bids price up through Friday and Saturday. Then weekend order-book thinness — market-maker inventory pulled, CEX desks staffed down — plus anticipation of the Monday gap drags Sunday lower. Every leg is scheduled by the settlement and staffing calendar, not by the perp price, so a desk cannot pull its Friday roll into Tuesday without warehousing the basis risk it is trying to shed; the flow recurs on the clock instead of being arbitraged into the prior session. DOGE is the cleanest expression because it is the most retail-flow-dominated of the liquid alts, so the weekend-liquidity component is largest. The cells deliberately avoid the Monday-long and Wednesday-long cells already booked by the firm (BtcMonday / BtcMidWeekBid / EthWedBid) — a distinct, orthogonal slice of the weekly clock, not a mechanism dup.",
+    "why_persists": "Behavioral/structural and capacity-limited. The flow comes from fixed weekly operating plumbing — options settlement timing, dealer gamma hedging, weekend desk staffing, retail weekend liquidity — that is set by mandate and settlement schedules, not by the perp price. The marginal arbitrageur who would flatten the drift has to carry inventory across the very thin weekend that creates the premium; the residual is the compensation a liquidity provider earns for absorbing predictable, calendar-scheduled demand and warehousing weekend risk.",
+    "expected_capacity_usd": 3000000,
+    "expected_half_life_days": 365
+  },
+  "signal_construction": {
+    "formula": "On each hourly bar compute UTC weekday = (ts//86400 + 3) % 7 and UTC hour = (ts//3600) % 24. Rebalance once per day at hour==0: desired position = +1 if weekday in {Fri(4),Sat(5)}, -1 if weekday in {Thu(3),Sun(6)}, else 0. If desired != current, close_position then market_order the new side at gross_frac=0.25 of equity. Held 24h until the next 00:00 UTC rebalance. No price, funding, or rank input — deterministic clock rule.",
+    "lookback_window": "0 (stateless clock rule; 24h fixed hold, daily 00:00 UTC rebalance)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_short",
+    "transformations": [
+      "unix-ts -> UTC weekday and hour via integer arithmetic",
+      "calendar map: long {Fri,Sat}, short {Thu,Sun}, flat {Mon,Tue,Wed}",
+      "fixed 0.25x notional sizing to hold max-drawdown near the 20% rail"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly candles, DOGE-PERP, 2023-11-01 to 2026-03-15 (in store)",
+      "Hyperliquid funding rates, DOGE-PERP (applied by bridge, include_funding=True)"
+    ],
+    "history_required": "2023-11-01 to 2026-03-15 (hourly)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.354,
+    "out_of_sample_sharpe": 1.29,
+    "observations": 20760,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-15"
+    },
+    "max_drawdown_pct": -21.6,
+    "turnover_annualized": 54.0,
+    "regime_stability_notes": "Pre-registered (prereg: firm/research/_scratch/_dogewkcal/PREREG.md), frozen before the bridge run. Mechanism-first: the long/short cells (long pre-weekend Fri+Sat, short into/after weekend Thu+Sun) were dictated by the options-expiry/weekend-liquidity hypothesis, NOT optimized. Cell structure was identified from a 7-weekday x 9-market day-of-week scan (IS only): Wed and Fri are positive on every market and Thu and Sun are negative on every market; the booked Mon/Wed long cells were excluded to avoid mechanism dup, leaving the fixed long{Fri,Sat}/short{Thu,Sun} rule. That fixed rule was then confirmed positive in BOTH halves on 7/7 liquid alts (XRP/SUI/TIA/OP/INJ/SEI and DOGE) — this cross-market replication (binomial 7/7 same-sign-both-halves, p<0.01) is the multiple-testing defense, not a single-market t-stat. DOGE selected as the cleanest both-halves instance (most retail-driven, largest weekend component). Bridge date-split at 2025-06-01: IS(2023-11-01..2025-06-01) net rf-adj 1.354 / 249 trades; OOS(2025-06-01..2026-03-15) net rf-adj 1.290 / 124 trades / dd -15.1%. Headline = full-window bridge run, net rf-adj 1.333 / gross IR 1.617 / 372 trades / turnover 54x / dd -21.6% / +89% total. gross_frac=0.25 was set purely as a risk-rail sizing knob (does not change the signal): at 1.0x notional the same rule is net 1.487 with dd -64.9%; sized to 0.25x to hold dd near the firm's ~20% rail (precedents -24%/-26% accepted with viable-resize). Strengths: deployment ~0.57 of bars (well above 30% guidance), turnover 54x (mid 20-500x band), funding-neutral by construction (2 long + 2 short days/week) so the alt long-funding tax that kills directional alt strategies does not apply here (gross 1.617 -> net 1.333, the 5bp fee is the only material cost). Reproducibility: 3 fresh-process bridge re-runs bit-identical (oos_sharpe 1.3326272..., 372 trades, turnover 54, dd -21.6) — deterministic calendar rule, no rank churn. Weaknesses, disclosed: (1) DOGE is high-vol; even at 0.25x notional the dd is -21.6%, just over the 20% rail. (2) Single-market calendar strategies can decay if the options-settlement microstructure shifts; half-life pegged conservatively at 365d. (3) Some weekend timing overlap with the booked SolWeekendLongMom, but different market, different direction (this shorts Sunday), and a fixed-calendar rather than momentum-conditioned rule — correlation estimated low.",
+    "deployment_fraction": 0.57
+  },
+  "prior_art_check": {
+    "related_signals_tried": 7,
+    "academic_references": [
+      "Cross, F. (1973). The Behavior of Stock Prices on Fridays and Mondays. Financial Analysts Journal 29(6).",
+      "French, K.R. (1980). Stock Returns and the Weekend Effect. Journal of Financial Economics 8(1).",
+      "Aharon, D.Y., Qadan, M. (2019). Bitcoin and the day-of-the-week effect. Finance Research Letters 31.",
+      "Ni, S.X., Pearson, N.D., Poteshman, A.M. (2005). Stock price clustering on option expiration dates. Journal of Financial Economics 78(1)."
+    ],
+    "correlation_to_existing_book_estimate": 0.3
+  },
+  "cost_budget": {
+    "tokens_used": 85000,
+    "compute_seconds": 540
+  },
+  "status": "submitted"
+}

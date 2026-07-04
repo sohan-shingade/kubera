@@ -1,0 +1,57 @@
+{
+  "signal_id": "sig_seihvrev0629",
+  "created_at": "2026-06-29T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "SEI-PERP on Hyperliquid (Pyth-priced perpetual), hourly bars",
+    "instrument_count_estimate": 1,
+    "venues": ["hyperliquid"],
+    "liquidity_filter": "single thin L1 perp; cap at $1-2M to avoid moving the book during the high-vol episodes we trade"
+  },
+  "economic_hypothesis": {
+    "claim": "On SEI-PERP, short-horizon (6h) price moves mean-revert over the following ~12h, but ONLY in the high-realized-vol regime; in calm regimes SEI trends and fading loses, so the edge is conditional on the vol regime.",
+    "mechanism": "SEI is a thin, heavily-levered retail-dominated L1 perp. During high-vol episodes (liquidation cascades, stop runs) forced-flow market orders sweep an already-thin book and push price past fair value. The marginal liquidity provider that would fade the overshoot must carry perp inventory and pay wide funding against the crowd, and its balance-sheet capacity to do so is lumpy and constrained, so it steps in only at a discount and slowly. The result is a transient overshoot that reverts over the next ~12h as passive liquidity refills and the forced-flow cohort completes. In calm regimes the marginal flow is informed/trend-following rather than forced, so the same fade loses money -- which is exactly why ungated single-name alt reversion (SEI/OP/INJ/ARB) has repeatedly tested dead. The vol-regime gate (trade only when trailing realized vol is in the top ~30% of its own trailing 720h distribution) selects the regime in which the liquidity-provision premium is actually being paid.",
+    "why_persists": "Behavioral + capacity. Retail keeps over-levering into thin alt perps, so forced-flow overshoots keep being generated. The capacity of relative-value/market-making desks to absorb that flow is structurally limited (lumpy borrow, funding carry against the crowd, inventory risk in a violent tape), so the premium is compensation for bearing that constraint, not a free lunch. It shows up only in stress -- which is why it is not competed away in the calm periods that dominate the sample.",
+    "expected_capacity_usd": 1500000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "rets = diff(log(close)); cur_vol = std(rets[-168:]); gate = cur_vol >= quantile(rolling_std_168(rets) over trailing 720h, 0.70); z = sum(rets[-6:]) / (cur_vol * sqrt(6)); if gate and z > 1.0 -> SHORT; if gate and z < -1.0 -> LONG; hold 12h then flatten; size = 0.30 * cash / price",
+    "lookback_window": "6h move, 168h vol, 720h vol-gate",
+    "rebalance_frequency": "event_driven",
+    "signal_direction": "long_short",
+    "transformations": [
+      "log returns",
+      "z-score of 6h move normalized by 168h realized vol",
+      "trailing-only vol-percentile regime gate (no look-ahead; current vol compared to its own trailing 720h distribution, current bar excluded)"
+    ]
+  },
+  "data_requirements": {
+    "sources": ["Pyth SEI-PERP hourly candles (data/flint.duckdb)"],
+    "history_required": "2.4y hourly (2023-11-01 -> 2026-03-31)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.351,
+    "out_of_sample_sharpe": 0.498,
+    "observations": 302,
+    "sample_period": {"start": "2023-11-01", "end": "2026-03-31"},
+    "max_drawdown_pct": -15.5,
+    "turnover_annualized": 64.0,
+    "regime_stability_notes": "Headline 0.498 is the bridge full-window rf-adjusted Sharpe (gross IR 0.765, rf=5%). BORDERLINE -- a hair under the 0.5 accept guideline, and it is the best of 8 pre-registered variants (selection caveat). The robustness case is the date-split: bridge re-run on the IS half (2023-11-01 -> 2025-01-15) gives rf 0.351 / gross 0.585 / 160 trades, and on the OOS half (2025-01-16 -> 2026-03-31) gives rf 0.385 / gross 0.749 / 123 trades. BOTH halves positive and consistent -- no regime flip, which is the dominant failure mode for alt strategies. Edge concentrates in the short lookback + short hold corner (z_lb=6, hold=12); z_lb=12 and hold=24 variants degrade to ~0 or negative, so this is a fragile-but-real conditional effect, not a robust plateau. Turnover 64x and deployment is intermittent (only fires in the top-vol regime), so trade count over any single OOS window is in the low hundreds, not thousands. in_sample_sharpe reported = IS-half rf-adj."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 8,
+    "academic_references": [
+      "Nagel (2012) Evaporating Liquidity -- short-term reversal as compensation for liquidity provision, strongest when volatility/VIX is high",
+      "Kubera book: ungated single-name alt z-reversion (SEI/OP/INJ/ARB) tested dead 2026-06-28; InjOverreactionReversion approved 2026-06-28 (vol-normalized thrust fade, but NOT vol-regime-gated)"
+    ],
+    "correlation_to_existing_book_estimate": 0.25
+  },
+  "cost_budget": {
+    "tokens_used": 60000,
+    "compute_seconds": 220
+  }
+}

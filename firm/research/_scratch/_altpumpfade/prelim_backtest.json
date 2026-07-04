@@ -1,0 +1,27 @@
+{
+  "oos_sharpe": 0.7678480572800936,
+  "oos_sharpe_gross": 0.8499682300848298,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -35.30985735726252,
+  "turnover_annualized": 65.25441299171649,
+  "total_return_pct": 50.162193138412036,
+  "trades_count": 44,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2025-01-01",
+    "end": "2026-03-25"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_altpumpfade/raw_oos/backtest_raw_1782222113.json",
+  "_config": {
+    "start_date": "2025-01-01",
+    "end_date": "2026-03-25",
+    "initial_capital": 10000.0,
+    "universe": "SEI-PERP on Hyperliquid",
+    "store_path": "data/flint.duckdb",
+    "raw_output_dir": "firm/research/_scratch/_altpumpfade/raw_oos",
+    "include_funding": false
+  }
+}

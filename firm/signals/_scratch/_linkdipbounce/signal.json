@@ -1,0 +1,53 @@
+{
+  "signal_id": "sig_linkdlbounce",
+  "created_at": "2026-06-18T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "LINK-PERP on Hyperliquid (Pyth-priced perpetual), single market",
+    "instrument_count_estimate": 1,
+    "venues": ["hyperliquid"],
+    "liquidity_filter": "LINK-PERP is a top-tier Hyperliquid alt perp; 24h notional comfortably > $50M, supports the modest sizing below"
+  },
+  "economic_hypothesis": {
+    "claim": "After three consecutive daily declines in LINK-PERP, the next two days carry a positive risk-adjusted drift, because the cluster of down-closes is a forced-de-leveraging footprint that overshoots and mean-reverts.",
+    "mechanism": "A run of consecutive daily losses on a mid-cap alt perp is the signature of forced de-leveraging, not fresh information: trailing-stop and maintenance-margin liquidations of levered longs cascade into Hyperliquid's relatively thin alt book, and each forced taker sell prints lower, tripping the next stop. This makes price fall further than fundamentals warrant (the cascade is mechanical, driven by margin engines and the HLP backstop absorbing flow at a discount). Once the levered-long cohort is flushed, the forced selling stops; spot accumulators (DCA bid) and HLP inventory rebalancing re-supply liquidity at the depressed level, repricing the post-cascade discount over roughly the next 48 hours. We capture that short-lived liquidity-replenishment premium with a long-only entry after the third down-day and a fixed 2-day exit, so we are paid for providing the liquidity the forced sellers demanded.",
+    "why_persists": "Behavioral + capacity. The premium exists because liquidity provision into a falling alt is balance-sheet-intensive and psychologically hard (catching a knife), so few desks scale it; the capacity is bounded by alt-book depth, which keeps large arbitrage capital out and prevents the discount from being competed away. It is a payment for warehousing inventory risk during the flush, which does not disappear as long as crypto perps remain levered and retail-net-long.",
+    "expected_capacity_usd": 3000000,
+    "expected_half_life_days": 540
+  },
+  "signal_construction": {
+    "formula": "Aggregate hourly closes into completed UTC daily bars. Let dc[t] be the daily close. run = number of consecutive days ending at t with dc[i] < dc[i-1]. If flat and run >= 3: go long full notional, hold exactly 2 daily bars, then exit flat. Re-arm immediately after exit. Long-only; no shorts.",
+    "lookback_window": "3d (consecutive-down trigger), 2d (holding period)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_only",
+    "transformations": ["hourly->daily close aggregation by UTC day boundary"]
+  },
+  "data_requirements": {
+    "sources": ["Pyth candles (LINK-PERP hourly + daily) via Flint store", "Hyperliquid funding rates (LINK-PERP) for net-of-funding accounting"],
+    "history_required": "2.4y hourly (2023-11-01 -> 2026-03-15)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.337,
+    "out_of_sample_sharpe": 1.272,
+    "observations": 20761,
+    "sample_period": {"start": "2023-11-01", "end": "2026-03-15"},
+    "max_drawdown_pct": -21.30,
+    "turnover_annualized": 31.70,
+    "regime_stability_notes": "Bridge net-of-fees-and-funding Sharpe is 1.272 over the full window (gross 1.411), 63 trades, turnover 31.7x, dd -21.3%. Honest date-split: IS half 2023-11-01..2025-05-01 net 1.337 (37 trades), OOS half 2025-05-01..2026-03-15 net 1.157 (26 trades) -- both halves clearly positive and balanced, OOS-half dd only -19.7%. Reproducibility: three fresh bridge processes return bit-identical 1.2716 (deterministic state machine, no cross-sectional ranks). MULTIPLE-TESTING DISCLOSURE: this mechanism (consecutive-down bounce) was screened across 6 alt markets (BTC, LINK, SUI, INJ, AVAX, XRP) at a small param grid; most markets sign-flipped between halves (XRP/AVAX flip hard), LINK was the cleanest both-halves survivor -- so the edge is LINK-concentrated, analogous to the ARB-concentrated asym-short precedent. On LINK I evaluated 6 param combos (k in {3,4} x H in {2,3,5}); k=3/H=2 chosen as the balanced both-halves point, not the max. dd is right at the 20% rail (full window) but the OOS half is under it; viable-resize precedent (alpcaresid -24%) applies if the promoter wants tighter sizing. Caveat: full-window t-stat ~1.96 is single-test significant but not Bonferroni-strong; the both-halves consistency, not the headline t, is the robustness claim."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 6,
+    "academic_references": [
+      "Nagel (2012) 'Evaporating Liquidity' -- reversal returns as compensation for liquidity provision after forced selling",
+      "Firm precedent: sig_btcsemivarl6 (BTC de-leveraging/semivariance bounce) and sig_btcclvrev613 (BTC close-location-value reversion) establish the de-leveraging premium on BTC; this is the run-length expression on a mid-cap alt"
+    ],
+    "correlation_to_existing_book_estimate": 0.2
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 0
+  }
+}

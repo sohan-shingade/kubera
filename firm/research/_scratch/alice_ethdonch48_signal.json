@@ -1,0 +1,59 @@
+{
+  "signal_id": "sig_alethdonch64",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "ETH-PERP on Hyperliquid (Pyth-priced perpetual)",
+    "venues": [
+      "hyperliquid"
+    ],
+    "instrument_count_estimate": 1,
+    "liquidity_filter": "ETH-PERP is the second-deepest perp book on Hyperliquid; strategy notional is 0.90x equity on a $10k book, far inside top-of-book depth"
+  },
+  "economic_hypothesis": {
+    "claim": "A close beyond the trailing 168h Donchian channel on ETH-PERP continues for roughly 48h; going long upper breaks and short lower breaks with a fixed 48h timed hold earns net-of-fees rf-adjusted Sharpe above 1 at weekly-horizon turnover.",
+    "mechanism": "Trend-following CTAs and momentum funds rebalance into weekly-horizon breakouts on staggered daily/weekly schedules, so their flow arrives over 1-2 days rather than instantly. The counterparty warehousing the initial breakout flow is Hyperliquid's HLP market-making vault, whose inventory rails are capacity-bounded: it cannot absorb sustained one-sided CTA inflow and must shed directional exposure progressively into the move. That forced progressive unwind, colliding with the staggered CTA arrival, produces continuation over the ~48h after the break instead of immediate full repricing.",
+    "why_persists": "Capacity friction: HLP inventory limits are fixed and CTA rebalance cadences are structural (daily/weekly mandates cannot front-load). The edge only clears the 5bp taker fee at weekly-horizon turnover (~110x annualized), so faster arbitrageurs cannot profitably compete it away, and it is too slow/low-capacity to attract large stat-arb desks.",
+    "expected_capacity_usd": 2000000
+  },
+  "signal_construction": {
+    "formula": "upper = max(close[t-168:t]); lower = min(close[t-168:t]) (current bar excluded). If flat and close > upper: LONG 0.90*equity/close. If flat and close < lower: SHORT 0.90*equity/close. Fixed timed exit after 48h; one position at a time; no stop, no mid-hold re-evaluation.",
+    "lookback_window": "168 hourly bars (7 days)",
+    "rebalance_frequency": "event_driven",
+    "signal_direction": "long_short"
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly OHLCV candles for ETH-PERP (cached in data/flint.duckdb, 2023-11-01 onward)",
+      "Hyperliquid hourly funding rates for ETH-PERP (cached; funding is a net COST to this strategy and is included in the backtest)"
+    ],
+    "history_required": "2023-11-01 to 2025-10-26 hourly",
+    "point_in_time": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.91,
+    "out_of_sample_sharpe": 1.11,
+    "observations": 17424,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2025-10-26"
+    },
+    "max_drawdown_pct": -30.79,
+    "turnover_annualized": 113.74,
+    "regime_stability_notes": "All numbers are orchestrator.flint_bridge.run_backtest output (rf=5%, 5bp taker, include_funding=True), deterministic across re-runs (diff 0.0). Full frozen window 2023-11-01->2025-10-26: rf-adj 1.114 / gross IR 1.229 / 163 trades / turnover 113.7x / maxDD -30.8% / +139.0%. Halves run separately: H1 2023-11-01->2024-10-26 rf-adj 1.905 (81 trades, dd -16.6%), H2 2024-10-27->2025-10-26 rf-adj 0.561 (81 trades, dd -30.8%) - edge decays in 2025 but stays positive in both halves; in_sample_sharpe above is the H1 figure, out_of_sample_sharpe is the full-window bridge headline the reviewer will reproduce. WINDOW CONSTRAINT: hourly ETH candles are single-venue pure-Pyth only through 2025-10-26; later hourly rows are 4x-duplicated multi-venue artifacts, so any re-run MUST use sample_period verbatim (the Gate B default hourly resolution is then clean). Reviewer re-run config: universe.specification verbatim, include_funding=True. DRAWDOWN: -30.8% breaches the 20% rail; Sharpe is sizing-invariant, so a rail-compliant resize (size_frac 0.90 -> ~0.55) keeps rf-adj ~1.1 with proportionally smaller dd (PCA-residual approval precedent: marginal dd breach + viable resize + honest disclosure). RESUBMISSION NOTE: this is a reconstruction of sig_alethdonch48 (researched + submitted 2026-05-31, lost in the 2026-06-11 ledger snapshot restore); parameters were frozen before this session's single bridge run.",
+    "deployment_fraction": 0.31
+  },
+  "prior_art_check": {
+    "related_signals_tried": 6,
+    "academic_references": [
+      "Moskowitz, Ooi, Pedersen (2012), Time Series Momentum, JFE",
+      "Hurst, Ooi, Pedersen (2017), A Century of Evidence on Trend-Following Investing",
+      "Donchian channel breakout (classic CTA construct)"
+    ],
+    "notes": "6 variants swept in the original 2026-05-31 pre-registered session (W in {120,168} x H in {24,48,72}); W=168/H=48 selected there. This session: 0 new variants - parameters frozen, one bridge run on the frozen spec (see firm/research/_scratch/alice_2026-06-11_ethdonch48_resub_prereg.md). Nearest paper-book neighbor is EthLowVolBreakoutCont (48h breakout window, 12h hold, low-vol gate): different horizon (~4x), opposite gating, estimated return correlation ~0.4, below the 0.7 dup threshold. Distinct from the dead ETH reversion/funding families (this is continuation)."
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 30
+  }
+}

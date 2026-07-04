@@ -1,0 +1,67 @@
+{
+  "signal_id": "sig_avaxfslp0618",
+  "created_at": "2026-06-18T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "AVAX-PERP on Hyperliquid (Pyth-priced perpetual). Single-market, both-sides.",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "HL AVAX-PERP carries deep top-of-book; a sub-$10k notional fills in one tick and the 0.45x-equity position is tiny against book depth. Capacity scales to ~$3-5M before competing with the basis-arb cohort that closes the residual."
+  },
+  "economic_hypothesis": {
+    "claim": "On AVAX-PERP, when the trailing 48h mean of Hyperliquid hourly funding rises materially above its trailing 168h mean (a long-crowding spike in the funding term-structure slope), subsequent returns mean-revert; fade the slope (short the crowded side), symmetric on the downside. This is the funding term-structure reversion mechanism that survives on SOL, shown here to ALSO survive on a second liquid mid-cap rather than being SOL-specific.",
+    "mechanism": "Hyperliquid funding settles hourly. AVAX-PERP is a high-beta retail leverage vehicle; after a directional move leveraged longs pile in over a multi-day window, pushing the short-window (48h) funding mean above its 168h baseline so the term-structure slope steepens. Delta-neutral basis-arb desks (Wintermute, Cumberland, GSR, Galaxy) that hold AVAX-PERP inventory harvest the rich carry by expanding the short-perp leg at the following hourly funding settlements; that hedging flow mechanically pressures AVAX-PERP back down over the next ~day. Symmetric on the downside: a sharply negative slope means shorts are crowded and the cohort buys perp on the next cycle. The named friction is HL's hourly funding cadence combined with per-desk AVAX inventory caps, which (like SOL and unlike BTC/ETH) are SMALL relative to the crowding flow, so the reversion flow is slow and the predictive content persists for hours. The 48h short window (not 24h) is required: a 24h window is too noisy to define a positioning regime and the edge is negative there, whereas the edge is positive and stable across the full 36h-60h short-window plateau.",
+    "why_persists": "Behavioral plus capacity. Behavioral: AVAX retail leverage clusters after momentum moves and repeatedly over-crowds funding, a sticky participant habit. Capacity: the AVAX-specific basis-arb cohort is thin and inventory-bound, so a sub-$5M footprint sits inside the residual the cohort cannot flatten instantly. The slope (not the level) is a higher-order term-structure term only funding-curve desks price; the deeper BTC/ETH books are documented mined-out / sign-flipping on the same construction, while the thinner AVAX/SOL books retain it.",
+    "expected_capacity_usd": 4000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "fund_short = mean(HL_hourly_funding[-48:]); fund_long = mean(HL_hourly_funding[-168:]); slope = fund_short - fund_long; z = slope / trailing_std(slope, 168). If z > +1.5 -> target SHORT (fade crowded longs). If z < -1.5 -> target LONG. Else stay flat. When flat with a target, enter at a FIXED 0.45x equity notional; exit on a 24h max-hold timer, then re-evaluate. Fixed fractional sizing (not vol-targeting) is used to keep drawdown on the -20% rail without cutting size in the high-vol windows where the edge concentrates.",
+    "lookback_window": "48h vs 168h funding-rate term-structure slope, z-scored over trailing 168h",
+    "rebalance_frequency": "intraday",
+    "signal_direction": "long_short",
+    "transformations": [
+      "48h/168h trailing funding means -> slope",
+      "z-score of slope over trailing 168h",
+      "fixed 0.45x equity notional sizing",
+      "24h max-hold forced exit"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth AVAX-PERP OHLCV candles (hourly), 2023-11-01 -> present (~22.8k rows cached)",
+      "funding rates Hyperliquid AVAX-PERP (hourly), full history cached"
+    ],
+    "history_required": "AVAX-PERP hourly candles + HL AVAX funding, 2023-11-01 -> 2026-03-10 (~2.4yr, fully cached). No external data needed; cross-venue/OKX funding is NOT used (only ~2-3 days cached and not required).",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.66,
+    "out_of_sample_sharpe": 1.03,
+    "observations": 20641,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-10"
+    },
+    "max_drawdown_pct": -19.35,
+    "turnover_annualized": 73.7,
+    "regime_stability_notes": "Headline out_of_sample_sharpe (1.03) is the bridge FULL-WINDOW rf-adjusted Sharpe on 2023-11-01..2026-03-10 (= prelim_backtest.json oos_sharpe; reproduced BIT-IDENTICAL across two fresh processes: 1.0290710827, 261 trades, deterministic hysteresis state machine, no fill-order dependence). Honesty check via a manual true date-split: IS half 2023-11-01..2025-01-15 -> rf-adj Sharpe +0.66 (120 trades); OOS half 2025-01-16..2026-03-10 -> rf-adj Sharpe +1.29 (116 trades). POSITIVE IN BOTH HALVES. Gross Sharpe 1.23 vs net 1.03 = 0.20 fee drag at 5bp taker, so not a pre-cost mirage. Turnover 74x/yr sits in the 20-500x band; drawdown -19.4% sits on the -20% rail. SEARCH DISCLOSURE (multiple-testing): the funding term-structure SLOPE family was screened across ~15 liquid alt perps with a fixed numpy grid to SELECT the market (AVAX, like solfundslp selected SOL); within AVAX I evaluated short_w in {24,36,42,48,54,60} on the bridge at fixed long_w=168, z=1.5, hold=24 -> the edge is a robust PLATEAU (s36-60 all full-window AND both-halves positive; only s<=24 fails, which is mechanistically expected). short_w=48 is near the plateau centre, not a knife-edge peak. Leverage 0.45 was chosen purely to bring drawdown onto the -20% rail (fixed scaling does not change Sharpe). RELATIONSHIP TO BOOK: this is the same construction as the approved SOL strategy sig_solfundslp01 applied to a different market; it is a deliberate cross-market replication, not an independent mechanism, and return correlation to that strategy is non-trivial (see prior_art_check). Caveat: AVAX is high-beta; the edge concentrates in higher-vol windows, hence fixed (not vol-target) sizing."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 8,
+    "academic_references": [
+      "Funding-rate term-structure / carry-curve literature (perp funding as a financing proxy)",
+      "Internal: sig_solfundslp01 SolFundingSlopeReversion (same 24/168-style slope construction on SOL, approved, OOS ~1.45) and the BtcFundingSlopeReversion BTC variant (~0.50) plus documented BTC/ETH funding term-structure dead-cells. This AVAX variant is a second cross-market survivor of that family; the prior LINK port failed (bridge ~0.21, dd -53%), so transfer is market-specific, not automatic."
+    ],
+    "correlation_to_existing_book_estimate": 0.25
+  },
+  "cost_budget": {
+    "tokens_used": 95000,
+    "compute_seconds": 220
+  },
+  "status": "submitted"
+}

@@ -1,0 +1,117 @@
+{
+  "SEI-PERP": {
+    "FULL": {
+      "oos_sharpe": 1.109,
+      "trades": 372,
+      "turn": 58.9,
+      "dd": -21.5,
+      "ret": 86.3
+    },
+    "IS": {
+      "oos_sharpe": 1.155,
+      "trades": 249,
+      "turn": 61.8,
+      "dd": -21.5,
+      "ret": 57.5
+    },
+    "OOS": {
+      "oos_sharpe": 1.013,
+      "trades": 124,
+      "turn": 72.7,
+      "dd": -16.9,
+      "ret": 18.2
+    }
+  },
+  "OP-PERP": {
+    "FULL": {
+      "oos_sharpe": 0.757,
+      "trades": 372,
+      "turn": 55.1,
+      "dd": -27.1,
+      "ret": 52.5
+    },
+    "IS": {
+      "oos_sharpe": 0.501,
+      "trades": 249,
+      "turn": 61.9,
+      "dd": -27.1,
+      "ret": 22.7
+    },
+    "OOS": {
+      "oos_sharpe": 1.29,
+      "trades": 124,
+      "turn": 66.2,
+      "dd": -14.0,
+      "ret": 24.2
+    }
+  },
+  "TIA-PERP": {
+    "FULL": {
+      "oos_sharpe": 1.136,
+      "trades": 372,
+      "turn": 55.5,
+      "dd": -19.1,
+      "ret": 98.8
+    },
+    "IS": {
+      "oos_sharpe": 0.986,
+      "trades": 249,
+      "turn": 66.6,
+      "dd": -19.1,
+      "ret": 52.1
+    },
+    "OOS": {
+      "oos_sharpe": 1.513,
+      "trades": 124,
+      "turn": 65.1,
+      "dd": -14.8,
+      "ret": 30.7
+    }
+  },
+  "INJ-PERP": {
+    "FULL": {
+      "oos_sharpe": 0.527,
+      "trades": 372,
+      "turn": 64.5,
+      "dd": -21.8,
+      "ret": 38.9
+    },
+    "IS": {
+      "oos_sharpe": 0.458,
+      "trades": 249,
+      "turn": 71.2,
+      "dd": -21.8,
+      "ret": 21.8
+    },
+    "OOS": {
+      "oos_sharpe": 0.671,
+      "trades": 124,
+      "turn": 69.2,
+      "dd": -21.5,
+      "ret": 13.9
+    }
+  },
+  "SUI-PERP": {
+    "FULL": {
+      "oos_sharpe": 0.759,
+      "trades": 372,
+      "turn": 62.3,
+      "dd": -23.4,
+      "ret": 55.1
+    },
+    "IS": {
+      "oos_sharpe": 0.618,
+      "trades": 249,
+      "turn": 71.5,
+      "dd": -23.4,
+      "ret": 29.3
+    },
+    "OOS": {
+      "oos_sharpe": 1.144,
+      "trades": 124,
+      "turn": 68.2,
+      "dd": -14.2,
+      "ret": 19.8
+    }
+  }
+}

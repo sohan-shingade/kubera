@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.4037401970587781,
+  "oos_sharpe_gross": 0.6905192869445306,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -15.822433705416497,
+  "turnover_annualized": 75.83391325848248,
+  "total_return_pct": 23.221092395280806,
+  "trades_count": 176,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2023-11-01",
+    "end": "2025-10-26"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/alice_btctgff_raw_g05/backtest_raw_1781258252.json"
+}

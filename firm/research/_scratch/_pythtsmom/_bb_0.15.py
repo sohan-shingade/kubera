@@ -1,0 +1,103 @@
+"""Volatility-scaled 2-week time-series momentum on PYTH-PERP (Hyperliquid).
+
+Hypothesis: PYTH-PERP is a small-cap, retail-dominated Solana-ecosystem oracle
+token. The large basis desks that arb trend out of BTC/ETH are capacity-
+constrained here, so directional moves persist over a ~2-week horizon before
+mean-reverting. We go long when the trailing 336h log return is positive, short
+otherwise, sizing the position inversely to realized volatility (target 50%
+annualized) so capital stays deployed and drawdown is bounded. A no-trade band
+on target leverage keeps turnover in the honest 20-500x/yr range.
+"""
+
+from typing import List, Optional
+import math
+import numpy as np
+
+from flint.strategy.base import Strategy
+from flint.models import Candle, Signal, Side
+
+
+class PythVolScaledTSMOM(Strategy):
+    """Long/short 2-week TSMOM on PYTH-PERP, inverse-vol sized."""
+
+    def __init__(
+        self,
+        market: str = "BONK-PERP",
+        lookback: int = 336,      # trailing-return horizon (hours)
+        vol_window: int = 168,    # realized-vol estimation window (hours)
+        target_vol: float = 0.15, # annualized vol target
+        lev_cap: float = 2.0,     # max gross leverage
+        band: float = 0.03,       # no-trade band on target leverage
+    ):
+        self.market = market
+        self.lookback = lookback
+        self.vol_window = vol_window
+        self.target_vol = target_vol
+        self.lev_cap = lev_cap
+        self.band = band
+        self._cur_lev = 0.0
+        self._hours_per_year = 365.25 * 24.0
+
+    @property
+    def name(self) -> str:
+        return f"PythVolScaledTSMOM({self.lookback}h,tv{self.target_vol},cap{self.lev_cap})"
+
+    def reset(self) -> None:
+        self._cur_lev = 0.0
+
+    def _signed_exposure_units(self, ctx) -> float:
+        """Net signed position size in contracts for this market."""
+        units = 0.0
+        for p in ctx.positions:
+            if p.market != self.market:
+                continue
+            s = p.size if p.side == Side.LONG else -p.size
+            units += s
+        return units
+
+    def on_candle(
+        self, candle: Candle, history: List[Candle], ctx: Optional[object] = None
+    ) -> Signal:
+        warmup = max(self.lookback, self.vol_window) + 1
+        if ctx is None or len(history) < warmup:
+            return Signal.HOLD
+
+        # history[-1] IS the current candle (Flint convention).
+        closes = np.array([c.close for c in history[-(self.lookback + 1):]], dtype=float)
+        if closes[0] <= 0.0 or closes[-1] <= 0.0:
+            return Signal.HOLD
+
+        # Trailing N-hour log return (info known at this bar's close).
+        trail = math.log(closes[-1] / closes[0])
+
+        # Realized vol from the last vol_window hourly log returns.
+        vc = np.array([c.close for c in history[-(self.vol_window + 1):]], dtype=float)
+        logret = np.diff(np.log(vc))
+        rv = float(np.std(logret)) * math.sqrt(self._hours_per_year)
+        if rv < 1e-9:
+            return Signal.HOLD
+
+        sign = 1.0 if trail > 0 else -1.0
+        desired_lev = sign * min(self.lev_cap, self.target_vol / rv)
+
+        # No-trade band: only rebalance when target leverage moves materially.
+        if abs(desired_lev - self._cur_lev) <= self.band:
+            return Signal.HOLD
+        self._cur_lev = desired_lev
+
+        equity = float(ctx.account.equity)
+        price = float(candle.close)
+        if equity <= 0.0 or price <= 0.0:
+            return Signal.HOLD
+
+        target_units = desired_lev * equity / price
+        cur_units = self._signed_exposure_units(ctx)
+        delta = target_units - cur_units
+        if abs(delta) * price < 1e-6 * max(equity, 1.0):
+            return Signal.HOLD
+
+        if delta > 0:
+            ctx.market_order(self.market, Side.LONG, abs(delta))
+        else:
+            ctx.market_order(self.market, Side.SHORT, abs(delta))
+        return Signal.HOLD

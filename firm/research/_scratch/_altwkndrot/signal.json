@@ -1,0 +1,64 @@
+{
+  "signal_id": "sig_altwkndrot02",
+  "created_at": "2026-06-21T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "Dollar-neutral: LONG BTC-PERP vs SHORT equal-weight basket {ARB,BNB,DOGE,LINK,XRP}-PERP on Hyperliquid (Pyth-priced perps), hourly bars",
+    "instrument_count_estimate": 6,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "All six are top-tier Hyperliquid perps with continuous 24/7 depth; alt legs are equal-weight to diversify single-name idiosyncrasy"
+  },
+  "economic_hypothesis": {
+    "claim": "The liquid Hyperliquid alt-perp complex idiosyncratically UNDERPERFORMS BTC over the Sunday (UTC) session as weekend balance-sheet and liquidity constraints force de-grossing of thin alt books while BTC keeps its macro bid.",
+    "mechanism": "Over the weekend CEX/OTC market-maker and basis-desk balance sheets shrink (weekend VaR limits, no Monday collateral wires) and leverage-seeking retail de-grosses the highest-beta legs first. Alt perp order books are structurally thinner than BTC's deep book, so the marginal weekend seller walks down the alt books harder, while BTC retains its store-of-value/macro bid. Measured dollar-neutral (alt-basket return minus BTC return) the Sunday 00->24h UTC window averages ~ -0.55%/week with t ~ -2.3 over 2023-11..2026-03, and the sign holds in BOTH halves (H1 -0.24% / H2 -0.86%). BTC's own Sunday drift is ~0, so the effect is relative-value, not market beta \u2014 it survives hedging out BTC, which is why we capture it long-BTC / short-alt-basket with equal notional per side (no net crypto-beta).",
+    "why_persists": "Capacity- and behavior-limited. Flattening a few-tens-of-bp weekly dislocation requires a relative-value desk to warehouse a dollar-neutral short-alt/long-BTC basket across the thinnest books of the week and pay alt borrow/funding; the edge is too small per turn to justify the weekend basket risk at size, so it is not competed away. The driver (retail weekend de-risking + weekend balance-sheet shrinkage) recurs on a fixed weekly clock.",
+    "expected_capacity_usd": 3000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "Each Sunday 00:00 UTC: open LONG BTC-PERP notional = gross_frac*equity and SHORT each of {ARB,BNB,DOGE,LINK,XRP}-PERP notional = gross_frac*equity/n_alts (total short == long => dollar-neutral). Hold 24h, flatten Monday 00:00 UTC, flat Tue-Sat. gross_frac=0.50 per side. Deterministic weekly clock from candle.ts; venue=='pyth' price filter; one decision per UTC hour.",
+    "lookback_window": "weekly clock (no estimation window); 24h hold",
+    "rebalance_frequency": "weekly",
+    "signal_direction": "market_neutral",
+    "transformations": [
+      "BTC-beta neutralization via equal long-BTC vs short-alt-basket notional",
+      "equal-weight alt basket to diversify single-name idiosyncrasy"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth perp candles (Hyperliquid) BTC/ARB/BNB/DOGE/LINK/XRP-PERP hourly",
+      "Hyperliquid funding rates (hourly)"
+    ],
+    "history_required": "2.4y hourly (2023-11-01 -> 2026-03-23)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.79,
+    "out_of_sample_sharpe": null,
+    "observations": 20952,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-23"
+    },
+    "max_drawdown_pct": -15.0,
+    "turnover_annualized": 104.0,
+    "regime_stability_notes": "EXECUTION-TEMPLATE REQUEST (per researcher protocol: 'if your formula doesn't fit what Flint can execute, submit anyway'). The edge is a genuine market-neutral relative-value effect. Independent numpy backtest (funding-included, rf=5% adjusted) of the dollar-neutral strategy: FULL rf-adj Sharpe 0.79, H1 0.42 / H2 1.10 (BOTH halves positive), ann-vol 16.7%, deploy 14% (Sunday only), ~125 weekly Sunday windows (observations field reports the 20952 hourly bars in the sample per firm convention). out_of_sample_sharpe is reported NULL because flint_bridge cannot execute a dollar-neutral multi-leg (6-market) order set: the multi-market engine fails to net notionals and returns a DEGENERATE equity path (see prelim_backtest.json: oos_sharpe 1.298 but max_drawdown -3087% and total_return ~ -1e68 -- a numerical blow-up, NOT a real result; it does reproduce bit-identically across fresh runs, so this is an execution-infeasibility, not a repro failure). MULTIPLE-TESTING DISCLOSURE: selection followed a day-of-week x market grid scan; the Sunday alt-underperformance is not one lucky cell -- it appears consistently across SEI/ARB/OP/INJ/TIA/DOGE in the BTC-hedged residual (Sunday t-stats -1.6 to -3.4, both halves), which is what motivates the pooled dollar-neutral basket expression rather than a single-name pick. NOT a duplicate of the directional alt-weekly-calendar book: that book is net-short alt-beta on weekend days; this is BTC-hedged (zero net beta), a different risk factor. Requesting a dollar-neutral / market-neutral multi-leg execution template."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 14,
+    "academic_references": [
+      "Crypto weekend-seasonality / weekend-effect literature (thin-book de-risking)",
+      "Internal firm finding: directional alt-weekly-calendar (Thu+Sun short / Fri+Sat long) already booked; this isolates the BTC-hedged idiosyncratic component"
+    ],
+    "correlation_to_existing_book_estimate": 0.2
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 0.0
+  }
+}

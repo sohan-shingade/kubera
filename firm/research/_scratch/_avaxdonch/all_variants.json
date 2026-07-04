@@ -1,0 +1,110 @@
+{
+ "168_0.009": {
+  "oos_sharpe": 0.13410861483010278,
+  "oos_sharpe_gross": 0.4008097044896633,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -20.362571968594604,
+  "turnover_annualized": 16.63743713801468,
+  "total_return_pct": 14.754560597174017,
+  "trades_count": 1313,
+  "correlation_to_live_book": null,
+  "oos_period": {
+   "start": "2023-11-01",
+   "end": "2026-03-23"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_avaxdonch/raw/backtest_raw_1782203029.json"
+ },
+ "168_0.012": {
+  "oos_sharpe": 0.19987392835694542,
+  "oos_sharpe_gross": 0.4024059021369889,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -26.454949798495658,
+  "turnover_annualized": 22.86905593547476,
+  "total_return_pct": 17.899916098327616,
+  "trades_count": 1313,
+  "correlation_to_live_book": null,
+  "oos_period": {
+   "start": "2023-11-01",
+   "end": "2026-03-23"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_avaxdonch/raw/backtest_raw_1782203029.json"
+ },
+ "240_0.009": {
+  "oos_sharpe": -0.0439831285656522,
+  "oos_sharpe_gross": 0.22393184826765897,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -23.294011756392155,
+  "turnover_annualized": 12.717771839401088,
+  "total_return_pct": 6.002126022041243,
+  "trades_count": 1300,
+  "correlation_to_live_book": null,
+  "oos_period": {
+   "start": "2023-11-01",
+   "end": "2026-03-23"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_avaxdonch/raw/backtest_raw_1782203030.json"
+ },
+ "240_0.012": {
+  "oos_sharpe": 0.021950808099805624,
+  "oos_sharpe_gross": 0.22537141137924627,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -29.783509533176865,
+  "turnover_annualized": 17.33731149254723,
+  "total_return_pct": 6.21055016829426,
+  "trades_count": 1300,
+  "correlation_to_live_book": null,
+  "oos_period": {
+   "start": "2023-11-01",
+   "end": "2026-03-23"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_avaxdonch/raw/backtest_raw_1782203031.json"
+ },
+ "336_0.009": {
+  "oos_sharpe": -0.0669240965652601,
+  "oos_sharpe_gross": 0.20448960970626978,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -31.35476652093056,
+  "turnover_annualized": 8.204263989853764,
+  "total_return_pct": 5.075004192867394,
+  "trades_count": 1296,
+  "correlation_to_live_book": null,
+  "oos_period": {
+   "start": "2023-11-01",
+   "end": "2026-03-23"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_avaxdonch/raw/backtest_raw_1782203031.json"
+ },
+ "336_0.012": {
+  "oos_sharpe": 0.0029354286135297725,
+  "oos_sharpe_gross": 0.2093010129433832,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -39.57485992754507,
+  "turnover_annualized": 10.765274034818681,
+  "total_return_pct": 5.24263354178216,
+  "trades_count": 1296,
+  "correlation_to_live_book": null,
+  "oos_period": {
+   "start": "2023-11-01",
+   "end": "2026-03-23"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_avaxdonch/raw/backtest_raw_1782203032.json"
+ }
+}

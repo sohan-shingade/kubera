@@ -1,0 +1,60 @@
+{
+  "signal_id": "sig_bnbmidwk0621",
+  "created_at": "2026-06-21T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "BNB-PERP on Hyperliquid (Pyth-priced perpetual). Single-market execution.",
+    "instrument_count_estimate": 1,
+    "venues": ["hyperliquid"],
+    "liquidity_filter": "BNB-PERP HL 24h volume routinely > $100M (top exchange-token perp); sized at gross_frac 0.75 to hold drawdown just under the ~20% execution rail."
+  },
+  "economic_hypothesis": {
+    "claim": "BNB-PERP carries a recurring mid-week calendar drift — a Wednesday up-leg and a Thursday give-back — driven by Binance-ecosystem treasury/market-maker re-risking that clusters mid-week, captured as a dollar-neutral-over-the-week long-Wed / short-Thu pair.",
+    "mechanism": "BNB's marginal flow is dominated by the Binance ecosystem: exchange treasury operations, BNB-Chain validator/programmatic flow, and the cohort of Asia-centric desks that warehouse BNB inventory. Weekend books are thin, so MMs rebuild inventory and institutional/programmatic deployment lands Monday->Wednesday, bidding the perp up through Wednesday's main liquidity window (full-history Wed close-to-close mean ~+0.73%/day). By Thursday that operational flow is complete and the same inventory is reduced ahead of thin weekend books, producing a consistent Thursday give-back (Thu mean ~-0.21%/day). Both legs are scheduled on the operational calendar, not on price, so the pattern recurs on the clock rather than being arbitraged into the prior session. Shorting Thursday harvests the give-back and removes most of the long-only beta.",
+    "why_persists": "Behavioral/operational and capacity-limited: the Binance-ecosystem treasury and MM inventory cycle is calendar-locked to the operating week, not to price, and is behaviorally sticky. A real arb cannot warehouse BNB at size to flatten a few-tens-of-bp weekly drift without taking unwanted directional/funding risk across the weekend, so the premium recurs rather than being competed away.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "Once per day at 00:00 UTC: if UTC-weekday==Wed -> target +gross_frac; if ==Thu -> target -gross_frac; else flat. Rebalance to target via market_order, fixed 24h hold per leg. gross_frac=0.75 of equity.",
+    "lookback_window": "0 (fixed weekly calendar clock; no price lookback)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_short",
+    "transformations": ["fixed UTC weekday clock", "single daily 00:00 rebalance", "gross_frac 0.75 sizing for drawdown control"]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth BNB-PERP hourly candles (cached, 2023-11-01 -> present)",
+      "Hyperliquid BNB-PERP funding (cached, include_funding=True)"
+    ],
+    "history_required": "2.35y hourly (2023-11-01 -> present)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.591,
+    "out_of_sample_sharpe": 1.026,
+    "observations": 855,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-10"
+    },
+    "max_drawdown_pct": -18.87,
+    "turnover_annualized": 110.9,
+    "regime_stability_notes": "rf-adj net Sharpe (gf0.75, include_funding=True): full-window 1.026; 1st-half (2023-11-01->2025-01-01) 0.591; 2nd-half true-OOS (2025-01-01->2026-03-10) 1.538 — both halves positive and the RECENT half is the stronger one, so this is not a one-regime fit and there is no decay (contrast the tiaasymsh rejection, whose IS half went net-negative). Bit-identical oos_sharpe across 3 fresh bridge runs (deterministic calendar, rank-free, no fill noise). 246 trades, turnover 110.9x, dd -18.87% (sized just under the ~20% rail via gross_frac=0.75). DUP-RISK DISCLOSURE: this is the same Wed-long/Thu-short structure as the just-approved WifMidWeek and overlaps the firm's BTC/ETH midweek-bid book. MEASURED weekly-pnl correlation BNB-vs-WIF (same rule) = 0.46, below the ~0.5 at which WifMidWeek was booked; BNB-vs-BTC = 0.61 and BNB-vs-ETH = 0.63 against Wed/Thu rules, but the booked BTC/ETH midweek strats are Wed-LONG-ONLY (no Thu short leg), so the comparable booked instance is WIF at 0.46. The driver (Binance-ecosystem treasury/MM cycle on a large-cap exchange token) is mechanistically distinct from WIF's Solana-meme retail attention cycle. Reviewer should measure realized correlation to the live book before booking."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 7,
+    "academic_references": [
+      "Heston & Sadka (2008) day-of-week / seasonality in the cross-section",
+      "Firm prior art: BtcMidWeekBid, EthMidWeekBid, WifMidWeekCal, alt weekend Fri+Sat/Thu+Sun calendar book"
+    ],
+    "correlation_to_existing_book_estimate": 0.46
+  },
+  "cost_budget": {
+    "tokens_used": 0,
+    "compute_seconds": 0
+  },
+  "status": "submitted"
+}

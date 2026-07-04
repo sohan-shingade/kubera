@@ -1,0 +1,44 @@
+{
+  "folds": [
+    {
+      "start": "2023-11-01",
+      "end": "2024-04-22",
+      "sharpe": 0.9168292445593331,
+      "trades_count": 64,
+      "max_drawdown_pct": -25.945164781734377
+    },
+    {
+      "start": "2024-04-22",
+      "end": "2024-10-12",
+      "sharpe": 0.17361786856736175,
+      "trades_count": 73,
+      "max_drawdown_pct": -45.281488747465815
+    },
+    {
+      "start": "2024-10-12",
+      "end": "2025-04-03",
+      "sharpe": 1.6678293938604751,
+      "trades_count": 77,
+      "max_drawdown_pct": -34.31130210256582
+    },
+    {
+      "start": "2025-04-03",
+      "end": "2025-09-23",
+      "sharpe": 2.016515217400986,
+      "trades_count": 40,
+      "max_drawdown_pct": -17.667623619561386
+    },
+    {
+      "start": "2025-09-23",
+      "end": "2026-03-15",
+      "sharpe": 1.8148143223988882,
+      "trades_count": 70,
+      "max_drawdown_pct": -45.57590980023294
+    }
+  ],
+  "median_sharpe": 1.6678293938604751,
+  "min_sharpe": 0.17361786856736175,
+  "mean_sharpe": 1.3179212093574089,
+  "n_folds": 5,
+  "windows_with_zero_trades": 0
+}

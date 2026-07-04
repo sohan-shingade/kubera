@@ -1,0 +1,66 @@
+{
+  "signal_id": "sig_btcsemivarl6",
+  "created_at": "2026-06-12T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "BTC-PERP on Hyperliquid (Pyth-priced perpetual), single market",
+    "venues": ["hyperliquid"],
+    "instrument_count_estimate": 1,
+    "liquidity_filter": "BTC-PERP is the deepest perp on Hyperliquid; no filter needed at proposed capacity"
+  },
+  "economic_hypothesis": {
+    "claim": "When BTC's trailing realized variance is dominated by DOWN-moves (downside semivariance share > 0.60 over 336h), forward multi-day returns are positive: a post-capitulation risk premium accrues to whoever holds long through and after liquidation-cascade regimes.",
+    "mechanism": "Forced de-leveraging concentrates variance in down bars: Hyperliquid's liquidation engine market-sells into declines, so during levered-long flushes the downside share of realized variance spikes while long inventory is cleared. Once the cascade has run, the marginal forced seller is gone and market makers (HLP vault and Wintermute-class firms) re-price the inventory risk premium upward, producing positive drift over the following days-to-weeks. The signal is the COMPOSITION of variance (share from down moves), not its level and not the return itself, so it is orthogonal to the vol-level and momentum/reversal conditioning families already tested dead on BTC. The symmetric short leg (upside-dominated melt-up froth) was pre-registered and is empirically DEAD on this store; only the long post-capitulation leg pays.",
+    "why_persists": "Capital constraints bind hardest exactly when the signal fires: buying after a liquidation cascade means posting margin into a margin spiral, prop desks cut gross at that moment, and fear keeps retail out until the rebound is visible. The premium is compensation for catching the falling-knife regime.",
+    "expected_capacity_usd": 5000000,
+    "expected_half_life_days": 365
+  },
+  "signal_construction": {
+    "formula": "r_t = hourly log close returns of BTC-PERP; RSV_t = sum(r^2 | r<0) / sum(r^2) over trailing 336 hours (downside share of realized variance). LONG 1.0x equity while RSV > 0.60; flat otherwise. Minimum hold 24h. No smoothing, no z-scoring, no short leg (pre-registered LS variants all IS-dead; long-leg-only is variant 6 of 6).",
+    "lookback_window": "336 hours (realized semivariance window)",
+    "rebalance_frequency": "continuous",
+    "signal_direction": "long_only",
+    "transformations": [
+      "hourly log returns",
+      "rolling downside semivariance share (336h)",
+      "threshold gate at 0.60 with 24h min-hold"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly candles, BTC-PERP, 2023-11-01 to 2025-10-26 (in store)",
+      "Hyperliquid funding rates, BTC-PERP (applied by bridge, include_funding=True)"
+    ],
+    "history_required": "2023-11-01 to 2025-10-26 (hourly)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.821,
+    "out_of_sample_sharpe": 0.793,
+    "observations": 17401,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2025-10-26"
+    },
+    "max_drawdown_pct": -20.18,
+    "turnover_annualized": 31.18,
+    "regime_stability_notes": "Pre-registered family (prereg: firm/research/_scratch/so_2026-06-12_btcsemivar_prereg.md): 6 variants frozen before data contact, IS screen confined to 2023-11-01..2024-10-28. All five long/short variants IS-dead (-0.26 to -0.95 net); only the pre-registered long-only variant 6 survived (IS net 0.821 / gross 1.057). Headline = ONE full-window bridge run 2023-11-01..2025-10-26 (clean pre-venue-dup window): net rf-adj 0.793 / gross 1.047 / 37 trades / dd -20.18% / +44.8% total / win rate 73% / PF 2.28. CRITICAL DISCLOSURE - the full window overlaps the IS screen, so I also ran the TRUE post-IS holdout 2024-10-28..2025-10-26 (zero overlap, run once, after variant selection was frozen): net 0.765 / gross 1.043 / 18 trades / dd -17.1% / +18.6%. IS 0.82 vs true-OOS 0.77 - balanced, no sign flip, no decay. Direction was pre-registered and not flipped. Known weaknesses, disclosed not hidden: (1) deployment ~6% of bars - far below the 30% guidance; the rf/vol penalty for sparse strategies is already applied in the 0.793 net (gross 1.047 -> net 0.793) and the strategy still clears, because in-market periods are high-vol regimes (annualized vol 19.6%); (2) trades 37 full-window / 18 true-OOS - below the 50-trade comfort floor (turnover 31x is above the 20x floor, so the joint hard floor does not fire), Sharpe CI is wide; (3) dd -20.18% sits exactly at the rail (precedents -24%/-26% accepted with viable-resize). Costs: fees+funding = 13% of gross pnl. Reproducibility: 3 fresh-process bridge re-runs bit-identical (0.792809448260304, 37 trades). Same session, separate family: alt-funding-breadth BTC timing (own prereg, 6 variants) was killed at its IS gate with no OOS touched and is NOT part of this signal's variant count.",
+    "deployment_fraction": 0.06
+  },
+  "prior_art_check": {
+    "related_signals_tried": 6,
+    "academic_references": [
+      "Barndorff-Nielsen, O.E., Kinnebrock, S., Shephard, N. (2010). Measuring downside risk - realised semivariance. In Volatility and Time Series Econometrics.",
+      "Bollerslev, T., Li, S.Z., Zhao, B. (2020). Good Volatility, Bad Volatility, and the Cross Section of Stock Returns. JFQA 55(3).",
+      "Feunou, B., Jahan-Parvar, M.R., Tedongap, R. (2016). Which parametric model for conditional skewness? The Downside Risk Premium. European Journal of Finance."
+    ],
+    "correlation_to_existing_book_estimate": 0.25
+  },
+  "cost_budget": {
+    "tokens_used": 120000,
+    "compute_seconds": 900
+  },
+  "status": "submitted"
+}

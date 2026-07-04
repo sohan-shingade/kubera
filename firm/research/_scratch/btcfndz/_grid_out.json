@@ -1,0 +1,56 @@
+[
+  {
+    "w": 168,
+    "ez": 1.5,
+    "oos": -1.9811221657367921,
+    "is_": null,
+    "sharpe": null,
+    "trades": 634,
+    "ret": null
+  },
+  {
+    "w": 168,
+    "ez": 2.0,
+    "oos": -1.3421518682127174,
+    "is_": null,
+    "sharpe": null,
+    "trades": 446,
+    "ret": null
+  },
+  {
+    "w": 336,
+    "ez": 1.5,
+    "oos": -1.6693166447794305,
+    "is_": null,
+    "sharpe": null,
+    "trades": 553,
+    "ret": null
+  },
+  {
+    "w": 336,
+    "ez": 2.0,
+    "oos": -1.3622176885448334,
+    "is_": null,
+    "sharpe": null,
+    "trades": 382,
+    "ret": null
+  },
+  {
+    "w": 720,
+    "ez": 1.5,
+    "oos": -1.6515505503122963,
+    "is_": null,
+    "sharpe": null,
+    "trades": 458,
+    "ret": null
+  },
+  {
+    "w": 720,
+    "ez": 2.0,
+    "oos": -0.7961432607559988,
+    "is_": null,
+    "sharpe": null,
+    "trades": 327,
+    "ret": null
+  }
+]

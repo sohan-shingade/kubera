@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.5101808310573553,
+  "oos_sharpe_gross": 0.6068547617369204,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -53.88644189122998,
+  "turnover_annualized": 106.5989628829385,
+  "total_return_pct": 53.78338342883355,
+  "trades_count": 246,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2023-11-01",
+    "end": "2026-03-22"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_avaxtrend/raw/backtest_raw_1781989924.json"
+}

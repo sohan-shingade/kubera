@@ -1,0 +1,224 @@
+{
+  "main": {
+    "id": "ca1810bccbc7db36",
+    "type": "split",
+    "children": [
+      {
+        "id": "95bf3247fc7bdf88",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "2e68a227241f0b72",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "KUBERA_V2_AUDIT.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "KUBERA_V2_AUDIT"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "3e81f209c0f5a370",
+    "type": "split",
+    "children": [
+      {
+        "id": "ef11cc758c38a954",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "4d026060563f9924",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "2e0d2f292802ca05",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "8b718da20244698b",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {},
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "06f7187e988cc87c",
+    "type": "split",
+    "children": [
+      {
+        "id": "a31b8974a0740950",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "60fb738793c382e9",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "KUBERA_V2_AUDIT.md",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks for KUBERA_V2_AUDIT"
+            }
+          },
+          {
+            "id": "e60b1f87d8e2e238",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "KUBERA_V2_AUDIT.md",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links from KUBERA_V2_AUDIT"
+            }
+          },
+          {
+            "id": "dba0ae3f07d9f758",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "84549875b6f6e124",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "76e7b23fc1ec7d63",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "KUBERA_V2_AUDIT.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline of KUBERA_V2_AUDIT"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "2e68a227241f0b72",
+  "lastOpenFiles": [
+    "firm/ledger.db-shm",
+    "firm/ledger.db-wal",
+    "firm/research/_scratch/alice_2026-06-13_session_escalation.md",
+    "firm/research/_scratch/alice_2026-06-13_ethfundslope_prereg.md",
+    "scripts/__pycache__/progress.cpython-311.pyc",
+    "tests/__pycache__/test_progress.cpython-311-pytest-9.0.3.pyc",
+    "tests/test_progress.py",
+    "scripts/progress.py.tmp.97556.970ccff26871",
+    "docs/PHASE0_EXIT.md",
+    "docs/ROADMAP.md",
+    "scripts/progress.py",
+    "firm/research/_scratch/alice_rsvxs_oos.json",
+    "firm/research/_scratch/alice_rsvxs_raw/backtest_raw_1781304666.json",
+    "firm/research/_scratch/alice_rsvxs_is.json",
+    "firm/research/_scratch/alice_2026-06-12_rsvxsect_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_clvxsect_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_session2_escalation.md",
+    "firm/research/_scratch/alice_2026-06-12_btcfundvolregime_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_altsysflush_kill_and_short_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_altsysflush_prereg.md",
+    "firm/research/_scratch/so_2026-06-12_btcsemivar_prereg.md",
+    "firm/research/_scratch/so_2026-06-12_fundbreadth_prereg.md",
+    "firm/research/_scratch/so_2026-06-12_session_escalation.md",
+    "firm/research/_scratch/so_2026-06-12_echomom_prereg.md",
+    "firm/research/_scratch/so_2026-06-12_volcomp_prereg.md",
+    "firm/research/_scratch/so_2026-06-12_ltrev_prereg.md",
+    "firm/research/_scratch/so_2026-06-12_rotcasc_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_resmomslow_prereg.md",
+    "firm/research/gauntlet_calibration_v1.md",
+    "firm/research/_scratch/alice_2026-06-12_btctgff_recon_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_session_escalation.md",
+    "firm/research/_scratch/alice_2026-06-12_btcoverfade_recon_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_btcfundfade_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_altpcaresid_resub2_prereg.md",
+    "firm/research/_scratch/alice_2026-06-12_fundstab_prereg.md"
+  ]
+}

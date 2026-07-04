@@ -1,0 +1,67 @@
+{
+  "signal_id": "sig_seiflush0623",
+  "created_at": "2026-06-23T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "SEI-PERP on Hyperliquid (Pyth-priced perpetual), hourly candles, single market",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "SEI-PERP is a continuously-traded Hyperliquid alt perp; this is a long-only flush-buyer that deploys <=0.95x equity per entry and holds 72h, so a $1-2M book sits inside the visible Hyperliquid depth. Sizing is intentionally modest because the thesis is precisely that the book is thin during the flush itself."
+  },
+  "economic_hypothesis": {
+    "claim": "On SEI-PERP, a >10% drop over 48h (a liquidation flush) overshoots fair value and partially mean-reverts; buying the flush and holding ~72h earns a positive net-of-fees, rf-adjusted return on a held-out window, distinct from the trend and calendar books.",
+    "mechanism": "SEI-PERP runs on a thin Hyperliquid order book relative to the large-cap perps. When price falls fast, the move triggers a self-reinforcing cascade: leveraged longs hit maintenance margin, the venue force-liquidates them as market sells, those sells push price lower and trip the next tier of liquidations. The marginal seller mid-cascade is not an informed value trader, it is the liquidation engine and panic-stopped retail. The cohort that would absorb this (basis desks, patient value buyers) is risk-budget-constrained and structurally slow: they will not catch a falling knife into a thin book until the forced-selling intensity visibly exhausts, because stepping in early means warehousing inventory through the remainder of the cascade. That delay lets price overshoot below fair value. Once the forced-seller cohort is cleared, the absence of continued supply lets price snap back toward the pre-flush level over the following 1-3 days. The 48h/-10% trigger is deliberately deep so it fires on genuine de-leveraging events rather than ordinary drift, and the 72h hold spans the typical reabsorption window.",
+    "why_persists": "Capacity / limits-to-arbitrage: the liquidity that would instantly absorb a flush is structurally thin on an alt perp like SEI. Market makers widen or pull during cascades exactly when inventory risk is highest, and the desks with the balance sheet to fade are slow and risk-limited, so the overshoot clears gradually rather than instantly. This is a structural microstructure friction of a thin perp, reinforced by behavioral panic-selling at the lows, so it is sticky across regimes rather than a transient mispricing that disappears once observed.",
+    "expected_capacity_usd": 2000000,
+    "expected_half_life_days": 3
+  },
+  "signal_construction": {
+    "formula": "r48 = close_t / close_{t-48h} - 1; if flat and r48 < -0.10: enter LONG at 0.95x equity; exit (close) 72h after entry; re-arm on next flush. Long-only, no short leg.",
+    "lookback_window": "48h flush-return window; 72h fixed hold",
+    "rebalance_frequency": "continuous",
+    "signal_direction": "long_only",
+    "transformations": [
+      "48h simple return -> flush trigger when < -10%",
+      "single long entry at 0.95x equity while flat",
+      "time-stop exit 72h after entry",
+      "re-arm on the next qualifying flush"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth (SEI-PERP OHLCV hourly candles)"
+    ],
+    "history_required": "2023-11-01 to 2026-03-25 (~2.4y hourly)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.359,
+    "out_of_sample_sharpe": 0.768,
+    "observations": 10753,
+    "sample_period": {
+      "start": "2025-01-01",
+      "end": "2026-03-25"
+    },
+    "max_drawdown_pct": -35.31,
+    "turnover_annualized": 65.25,
+    "regime_stability_notes": "TRUE held-out split. Parameters were selected only on IS = 2023-11-01 -> 2024-12-31; the reported out_of_sample_sharpe is a single bridge run on the disjoint OOS = 2025-01-01 -> 2026-03-25 (no overlap with IS). Bridge OOS rf-adj Sharpe (net of 5bp fees) = 0.768, gross IR 0.850, 44 trades, turnover 65.3x, total return +50.2%, max drawdown -35.3%. IS rf-adj Sharpe on the selection window was 1.359 (52 trades); the 1.36 -> 0.77 decay is a believable out-of-sample haircut, not a flat-line fit. Price-only, deterministic (time-based exit, no ranks, no randomness): verified BIT-IDENTICAL across 3 fresh processes (0.767848 / 44 trades each time). SELECTION DISCLOSURE: SEI was chosen from a pre-registered 8-cell scan = markets {ARB, AVAX, SEI, INJ} x flush threshold {-0.10, -0.15} at fixed LB=48h / HOLD=72h. On IS, SEI thr-0.10 was the clear winner (1.359, 52 trades); AVAX thr-0.10 was second (0.985, 33 trades); ARB/INJ were marginal and the -0.15 threshold starved trade count everywhere. Per-test t-stat threshold raised for n=8 (Bonferroni). CAVEATS, disclosed honestly: (1) the -35% max drawdown BREACHES a 20% drawdown rail that other book strategies sit inside -- this long-only flush-buyer takes real heat catching knives, and a risk overlay / smaller size would be needed before promotion; (2) 44 OOS trades is slightly under a 50-trade ideal, so the headline Sharpe has a non-trivial CI; (3) the mechanism+params are identical to the existing paper-book SolFlushReversion(lb48,thr-0.10,hold72) applied to a DIFFERENT market (SEI vs SOL), consistent with this desk's practice of booking single-market flushes per ticker (SOL, LINK, DOGE, WIF), but the SEI return stream will co-fire with SOL flushes during broad alt selloffs -- treat as additive breadth on SEI-idiosyncratic flushes, not an orthogonal edge."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 8,
+    "academic_references": [
+      "Coval, Stafford (2007), Asset Fire Sales (and Purchases) in Equity Markets, JFE",
+      "Nagel (2012), Evaporating Liquidity, RFS",
+      "Easley, Lopez de Prado, O'Hara (2012), Flow Toxicity and Liquidation"
+    ],
+    "correlation_to_existing_book_estimate": 0.45
+  },
+  "cost_budget": {
+    "tokens_used": 90000,
+    "compute_seconds": 240
+  },
+  "status": "submitted"
+}

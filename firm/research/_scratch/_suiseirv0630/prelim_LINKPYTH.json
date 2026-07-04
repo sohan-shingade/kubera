@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 1.97450958987079,
+  "oos_sharpe_gross": 2.3854950101570633,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -5.313515123686127,
+  "turnover_annualized": 66.69099403012133,
+  "total_return_pct": 60.12924277702982,
+  "trades_count": 646,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2024-08-01",
+    "end": "2026-04-01"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/_suiseirv0630/raw/backtest_raw_1782861505.json"
+}

@@ -1,0 +1,53 @@
+{
+  "signal_id": "sig_bonkwkcal630",
+  "created_at": "2026-06-30T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "BONK-PERP on Hyperliquid (Pyth-priced perpetual)",
+    "instrument_count_estimate": 1,
+    "venues": ["hyperliquid"],
+    "liquidity_filter": "BONK-PERP 24h volume > $50M on Hyperliquid; among the deepest Solana-memecoin perps"
+  },
+  "economic_hypothesis": {
+    "claim": "BONK-PERP carries the same weekly options-expiry/weekend-liquidity drift already booked on DOGE (sig_dogewkcal618): a pre-weekend bid on Fri+Sat and a pre-/post-weekend fade on Thu+Sun, set by the calendar not by price.",
+    "mechanism": "Weekly crypto options (Deribit + major CEX) expire Friday 08:00 UTC. Into Thursday's expiry, options dealers run short gamma and de-risk inventory, pressuring spot lower; once the expiry gamma-clamp releases, pre-weekend short-covering plus weekend retail inflows bid price up through Friday and Saturday. Order-book depth thins over the weekend and desks anticipate Monday gap-downs, dragging Sunday. The driver is operational: settlement and dealer hedging run on a fixed weekly clock, so the flow recurs on the calendar rather than being arbitraged into the prior session. BONK is the highest-retail Solana memecoin, so the weekend-retail leg of this cycle is amplified relative to majors.",
+    "why_persists": "Capacity-constrained. The compensating friction is that a marginal arbitrageur cannot warehouse weekend memecoin-perp risk at size — weekend liquidity is thin, funding/borrow on BONK is punitive, and gap risk over the low-liquidity weekend is exactly what the de-risking dealers are paying to avoid. So the premium is left on the calendar for those willing to hold the un-hedgeable weekend tail.",
+    "expected_capacity_usd": 2000000,
+    "expected_half_life_days": 365
+  },
+  "signal_construction": {
+    "formula": "pos(t) = +1 if weekday(t) in {Fri,Sat}; -1 if weekday(t) in {Thu,Sun}; 0 otherwise. Position set once/day at 00:00 UTC on BONK-PERP, held 24h, sized to gross_frac=0.25 of equity. Deterministic weekly clock, no price input, rank-free.",
+    "lookback_window": "0h (calendar-deterministic; no estimation window)",
+    "rebalance_frequency": "daily",
+    "signal_direction": "long_short",
+    "transformations": ["fixed gross_frac=0.25 notional sizing", "daily 00:00 UTC rebalance"]
+  },
+  "data_requirements": {
+    "sources": ["Pyth BONK-PERP hourly candles (data/flint.duckdb)"],
+    "history_required": "2.4y hourly (2024-01-25 -> present)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.844,
+    "out_of_sample_sharpe": 0.987,
+    "observations": 6553,
+    "sample_period": {"start": "2025-07-01", "end": "2026-03-31"},
+    "max_drawdown_pct": -14.3,
+    "turnover_annualized": 70.0,
+    "regime_stability_notes": "Headline is the FROZEN out-of-sample window 2025-07-01 -> 2026-03-31 (rf-adjusted Sharpe 0.987, gross 1.218, 117 trades, turnover 70x, dd -14.3%, deployment 4/7 days). Hypothesis was formed on the IS window 2024-02-01 -> 2025-06-30 (rf-adj Sharpe 0.844, gross 1.025, 222 trades). OOS Sharpe EXCEEDS IS Sharpe -> no IS->OOS decay, consistent with a real recurring seasonal rather than a fit. The Fri+Sat-bid / Thu+Sun-fade pattern was confirmed cross-sectionally on three memecoins (IS weekday means, bps/day): DOGE Fri +85 Sat +75 Thu -50 Sun -13; WIF Fri +60 Sat +62 Thu -131 Sun +21; BONK Fri +88 Sat +30 Thu -61 Sun -27. This is a clean market-transfer of an APPROVED mechanism (dogewkcal618) to BONK, which has zero booked Kubera strategies; the firm already books the same mechanism on two markets (BtcMidWeekBid + EthWedBid), so a market-transfer of a calendar cell is precedented and non-duplicative. Strategy is calendar-deterministic and rank-free -> fills reproduce bar-for-bar on the bridge (Gate B re-run will match exactly)."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 3,
+    "academic_references": [
+      "Moskowitz, Ooi, Pedersen (2012) Time Series Momentum (calendar/holding-period structure)",
+      "Kubera internal sig_dogewkcal618 (approved) — DOGE weekly options-expiry/weekend calendar; this is the BONK market-transfer"
+    ],
+    "correlation_to_existing_book_estimate": 0.35
+  },
+  "cost_budget": {
+    "tokens_used": 60000,
+    "compute_seconds": 90.0
+  }
+}

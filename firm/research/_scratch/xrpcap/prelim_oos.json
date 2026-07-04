@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.5152625066268334,
+  "oos_sharpe_gross": 0.638447940587268,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -37.49055793494026,
+  "turnover_annualized": 31.69883093267013,
+  "total_return_pct": 19.393423039634563,
+  "trades_count": 14,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2025-03-15",
+    "end": "2026-03-15"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/xrpcap/raw_oos_final/backtest_raw_1781379562.json"
+}

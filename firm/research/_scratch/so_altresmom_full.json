@@ -1,0 +1,18 @@
+{
+  "oos_sharpe": 0.94016828965488,
+  "oos_sharpe_gross": 1.2182649406671988,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -14.921871724572567,
+  "turnover_annualized": 12.79436358664398,
+  "total_return_pct": 61.504920014285716,
+  "trades_count": 182,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2023-11-01",
+    "end": "2026-03-13"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/research/_scratch/so_altresmom_raw/backtest_raw_1781248551.json"
+}

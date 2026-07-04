@@ -1,0 +1,67 @@
+{
+  "signal_id": "sig_soaltresmom1",
+  "created_at": "2026-06-12T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "9-name alt perp panel (ARB-PERP, AVAX-PERP, BNB-PERP, DOGE-PERP, LINK-PERP, SUI-PERP, TIA-PERP, WIF-PERP, XRP-PERP), Pyth-priced, executed on Hyperliquid",
+    "venues": ["hyperliquid"],
+    "instrument_count_estimate": 9,
+    "liquidity_filter": "Names missing any day of the trailing 91-day daily-close grid are excluded from ranking at that rebalance (WIF history starts 2024-01); minimum panel breadth 6 names to trade"
+  },
+  "economic_hypothesis": {
+    "claim": "Within an alt-perp panel, names with the highest market-residualized 30d returns (skipping the most recent 5d) outperform the lowest, dollar-neutral, over the following 4 days.",
+    "mechanism": "Idiosyncratic news in thin alt perp books (protocol upgrades, unlock schedules, ecosystem flows) diffuses slowly: the marginal buyers are narrative-following retail traders who arrive over weeks, while the arbitrage capital that would impound asset-specific information immediately concentrates in BTC/ETH basis instead. Residualizing each name's daily return against the equal-weight panel factor (rolling 60d OLS beta) strips the common-beta whipsaw that crashes raw alt momentum; skipping the most recent 5 days side-steps the short-horizon idiosyncratic reversal that the firm's approved AltPcaResidualReversion strategy separately harvests. This is residual momentum in the Blitz-Huij-Martens construction: the momentum premium carried by the idiosyncratic component at roughly half the volatility of raw momentum.",
+    "why_persists": "Informational: slow diffusion of asset-specific news through a retail-dominated holder base; the few desks able to arb single-alt idio drift are capacity-constrained by thin books and margin on both legs.",
+    "expected_capacity_usd": 2000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "Daily closes aggregated in-strategy from hourly feed; beta_i = OLS slope of r_i on r_idx (equal-weight panel mean daily log return) over the 60d window ending before the formation window; score_i = sum over formation window [t-30d, t-5d) of (r_i - beta_i * r_idx); rank scores; LONG top-2, SHORT bottom-2, equal-dollar legs at gross 0.40 of equity; rebalance every 96h",
+    "lookback_window": "91 days (60d beta + 30d formation + 1), daily grid from hourly candles",
+    "rebalance_frequency": "daily",
+    "signal_direction": "market_neutral",
+    "transformations": [
+      "hourly-to-daily close aggregation",
+      "log returns",
+      "rolling OLS beta vs equal-weight panel factor",
+      "residual cumulation over 30d-skip-5d formation window",
+      "cross-sectional rank"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly candles (9 alt perps, 2023-11-01 to present; WIF from 2024-01-24)",
+      "Hyperliquid funding rates (applied by bridge, include_funding=True)"
+    ],
+    "history_required": "2023-11-01 to 2026-03-13 (hourly)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.158,
+    "out_of_sample_sharpe": 0.94,
+    "observations": 20705,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-13"
+    },
+    "max_drawdown_pct": -14.92,
+    "turnover_annualized": 12.79,
+    "regime_stability_notes": "Full disclosure. Headline = bridge full-window run 2023-11-01..2026-03-13 (hourly, include_funding=True): net rf-adj 0.940, gross 1.218, 182 trades, dd -14.9%, +61.5% total, turnover 12.8x. Pre-registered 4 variants (formation 30/60d x hold 96/168h), screened IS-only 2023-11-01..2025-05-31: net 1.16 / 0.82 / 0.17 / 1.08 - the formation-60d+hold-96h cell is the one weak spot; both hold axes positive at formation 30d. Date-split check: OOS-only run (start 2025-03-01, 92d warmup so trades begin ~2025-06-01, to 2026-03-13) net 0.229 / gross 0.699, +7.4%, dd -10.0%, 64 trades - positive both halves gross AND net, no sign-flip; the net decay in the split window is largely the rf/vol adjustment on a lower-vol sub-window (same shape as the approved alt PCA-residual and BAB precedents). Turnover 12.8x is below the 20x guidance; it is intrinsic to 96h rebalancing with sticky 30d ranks. Separately this session, an unrelated pre-registered hypothesis (xsect funding-slope follow, 4 variants) screened IS gross-negative and was abandoned without submission; it shares no construction with this signal.",
+    "deployment_notes": "Positions open essentially every bar after the 91d warmup (4 legs continuously deployed, gross 0.40)."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 4,
+    "academic_references": [
+      "Blitz, D., Huij, J., Martens, M. (2011). Residual Momentum. Journal of Empirical Finance 18(3).",
+      "Gutierrez, R., Pirinsky, C. (2007). Momentum, reversal, and the trading behaviors of institutions. Journal of Financial Markets 10(1)."
+    ],
+    "correlation_to_existing_book_estimate": 0.1
+  },
+  "cost_budget": {
+    "tokens_used": 110000,
+    "compute_seconds": 1500
+  },
+  "status": "submitted"
+}

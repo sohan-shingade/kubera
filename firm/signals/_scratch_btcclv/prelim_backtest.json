@@ -1,0 +1,72 @@
+{
+  "oos_sharpe": 0.4377857720427642,
+  "oos_sharpe_gross": 0.6202153916748157,
+  "risk_free_rate_annual": 0.05,
+  "walk_forward_sharpe": null,
+  "max_drawdown_pct": -30.4664140258546,
+  "turnover_annualized": 51.10370744262569,
+  "total_return_pct": 58.0174241876237,
+  "trades_count": 100,
+  "correlation_to_live_book": null,
+  "oos_period": {
+    "start": "2023-11-01",
+    "end": "2026-03-10"
+  },
+  "transaction_costs_bps": 5.0,
+  "slippage_model": "FillPipeline (latency + impact + partial)",
+  "raw_flint_output_path": "firm/signals/_scratch_btcclv/raw/backtest_raw_1781396630.json",
+  "walk_forward_folds": [
+    {
+      "start": "2023-11-01",
+      "end": "2024-04-21",
+      "sharpe": 1.1534379623287065,
+      "trades_count": 14,
+      "max_drawdown_pct": -16.865166317903554
+    },
+    {
+      "start": "2024-04-21",
+      "end": "2024-10-10",
+      "sharpe": 0.5727889569228405,
+      "trades_count": 23,
+      "max_drawdown_pct": -25.746064907252425
+    },
+    {
+      "start": "2024-10-10",
+      "end": "2025-03-31",
+      "sharpe": 0.283524672579347,
+      "trades_count": 19,
+      "max_drawdown_pct": -18.79097910780196
+    },
+    {
+      "start": "2025-03-31",
+      "end": "2025-09-19",
+      "sharpe": 1.4539133889736253,
+      "trades_count": 22,
+      "max_drawdown_pct": -11.71602913856376
+    },
+    {
+      "start": "2025-09-19",
+      "end": "2026-03-10",
+      "sharpe": -0.55083637002115,
+      "trades_count": 22,
+      "max_drawdown_pct": -30.33490527665294
+    }
+  ],
+  "walk_forward_sharpe_median": 0.573,
+  "in_sample_era_sharpe_firsthalf": 1.1031,
+  "reproducibility_runs": [
+    0.4378,
+    0.4378,
+    0.4378
+  ],
+  "config_used": {
+    "start_date": "2023-11-01",
+    "end_date": "2026-03-10",
+    "initial_capital": 10000.0,
+    "universe": "BTC-PERP on Hyperliquid",
+    "store_path": "data/flint.duckdb",
+    "raw_output_dir": "firm/signals/_scratch_btcclv/raw",
+    "include_funding": true
+  },
+  "note": "Hourly default resolution (reviewer Gate B default, no resolution_s). strategy.py aggregates fed candles to UTC daily internally so result is resolution-stable for the decision logic. oos_sharpe is rf-adjusted (rf=5%). Bit-identical across 3 reruns."
+}

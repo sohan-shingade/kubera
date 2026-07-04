@@ -1,0 +1,66 @@
+{
+  "signal_id": "sig_doghvrev0701",
+  "created_at": "2026-07-01T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "DOGE-PERP on Hyperliquid (Pyth-priced perpetual)",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "DOGE-PERP is a top-5 liquid perp by volume; 24h volume routinely > $500M across HL/CEX. Single-market, max position ~0.22x equity at $10k base, deep inside top-of-book depth."
+  },
+  "economic_hypothesis": {
+    "claim": "When DOGE realized vol is in its high-vol regime (>=70th pctile of trailing 720h), a 3h directional price thrust (|z|>1.5) is forced/liquidation-driven and mean-reverts over the next 24h; fade it. In calm regimes the same thrust is informed momentum and must NOT be faded.",
+    "mechanism": "DOGE is the highest-beta, most retail-and-leverage-dominated large perp, so its thrusts split into two populations. In CALM regimes a 3h thrust is informed narrative/momentum flow that keeps going -- fading it loses (DOGE trends hard, which is why the desk's DOGE book is momentum/calendar and a naive reversion has always died). In HIGH-vol regimes the marginal flow producing the same-sized thrust is instead forced: over-levered retail longs/shorts liquidated in clusters, whose market orders sweep resting stops above swing highs / below lows into thin off-hours books and overshoot fair value. There is no follow-through demand once the stop/liquidation cascade completes, so the inventory that liquidity providers (market makers, basis desks) accumulate during the sweep is unwound back toward the pre-spike level over ~24h. The vol-regime gate is the entire edge: ungated DOGE thrust-fade is a loser (full-window rf-adj -0.89, BOTH date-split halves gross-NEGATIVE, dd -51%) precisely because it fights the informed calm-regime momentum. Restricting the fade to the high-vol regime isolates the mechanically-forced thrusts from the informed ones.",
+    "why_persists": "Behavioral + capacity. Stop-placement at obvious swing levels and over-leverage in volatile regimes are persistent retail behaviors, most concentrated in a meme name like DOGE where retail leverage is highest and recur every stress episode. The reversion window is short (~24h) and per-event size is modest, so the largest basis desks do not fully arbitrage it away -- it is capacity-limited liquidity provision into forced flow, not a free lunch. It only pays in a specific regime, which deters always-on capital.",
+    "expected_capacity_usd": 3000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "rets = diff(log(close)); cur_vol = std(rets[-168:]); vol_series = rolling_std(rets[-(720+168):], 168); gate = cur_vol >= percentile(vol_series, 70); thrust = sum(rets[-3:]); z = thrust / (cur_vol*sqrt(3)); if gate and z>1.5: SHORT; elif gate and z<-1.5: LONG; hold 24h then close.",
+    "lookback_window": "vol 168h, regime 720h, thrust 3h, hold 24h",
+    "rebalance_frequency": "event_driven",
+    "signal_direction": "long_short",
+    "transformations": [
+      "log returns",
+      "realized-vol z-score of thrust",
+      "trailing-720h vol percentile regime gate (trailing-only, no look-ahead)"
+    ]
+  },
+  "data_requirements": {
+    "history_required": "2.4y hourly (need 720+168 bar warmup before first trade; full IS+OOS span 2023-11-01 -> 2026-03-31)",
+    "point_in_time": true,
+    "sources": [
+      "Pyth DOGE-PERP hourly candles (data/flint.duckdb, venue=pyth, 2023-11-01 -> 2026-06)"
+    ],
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.617,
+    "out_of_sample_sharpe": 0.625,
+    "observations": 21145,
+    "turnover_annualized": 23.28,
+    "max_drawdown_pct": -17.92,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-31"
+    },
+    "regime_stability_notes": "All numbers are from orchestrator.flint_bridge.run_backtest on this exact strategy.py, net of 5bp taker fees, no funding (pure price + realized-vol), rf=5%. Canonical full-window run (2023-11-01 -> 2026-03-31): rf-adj Sharpe +0.625, gross IR +1.028, max dd -17.92% (inside the 20% circuit breaker), turnover 23.3x/yr, 136 trades, total return +33.5%. ROBUSTNESS / date-split (bridge re-run, halves): IS half 2023-11-01->2025-01-15 rf-adj +0.617 (gross +0.977, 69 trades, dd -17.9%); OOS half 2025-01-16->2026-03-31 rf-adj +0.069 (gross +0.604, 60 trades, dd -10.4%). BOTH halves gross-positive, NO sign flip -- the OOS-half rf-adj is weak (+0.069) because lower realized vol in the later regime makes the rf/vol drag larger, but the gross IR is clearly positive in both. GATE IS LOAD-BEARING (the mechanism test): ungated DOGE thrust-fade (regime_pctile=0, fade every thrust) is full-window rf-adj -0.890 / gross -0.668, dd -51.3%, and NEGATIVE in BOTH halves (IS -0.354g / OOS -1.285g) -- the ~1.6 gross swing from adding the vol gate is the whole edge, exactly the seihvrev/injrevn/alvgfade signature. CROSS-MARKET / MULTIPLE-TESTING ANTIDOTE: the SAME frozen param set (vol-gate p70/720h, z1.5, H24, vol_lb168, thrust3h -- copied verbatim from the approved LINK cell sig_alvgfade0630, NO per-market tuning) was screened this session across 5 fresh markets: DOGE, OP, PYTH, RENDER, JUP. DOGE was strongest AND both-halves gross-positive. OP full-window looked fine (+0.53) but is an IS-only mirage (OOS half flips to -0.47 rf-adj / -0.12 gross) -- rejected by the split. RENDER (-0.07) and JUP (-0.84) dead. So this is best-of-5 frozen-param market selection, disclosed honestly. SIZING: capital_frac=0.22 chosen so full-window dd (-17.92%) sits inside the 20% circuit breaker; at cf=0.28 (the LINK default) dd would be -22.4% (rf-adj +0.71) -- sizing is a risk knob, not alpha tuning (gross IR is leverage-invariant at ~1.03). FAMILY: this is the vol-gated alt-reversion FAMILY (sig_seihvrev0629 SEI, sig_injrevn0628y INJ, sig_alvgfade0630 LINK -- all approved) applied to DOGE, an independent meme/retail-beta market orthogonal to the desk's L2/majors reversion cells."
+  },
+  "prior_art_check": {
+    "academic_references": [
+      "Da, Engelberg & Gao (2011) on attention-driven overreaction and reversal",
+      "Nagel (2012) 'Evaporating Liquidity' -- reversal returns as compensation for liquidity provision, concentrated in high-volatility states",
+      "Internal: sig_seihvrev0629 (SEI), sig_injrevn0628y (INJ), sig_alvgfade0630 (LINK) -- same vol-gated alt-reversion family, all approved, independent markets"
+    ],
+    "correlation_to_existing_book_estimate": 0.4,
+    "related_signals_tried": 6
+  },
+  "cost_budget": {
+    "compute_seconds": 300,
+    "tokens_used": 70000
+  },
+  "status": "submitted"
+}

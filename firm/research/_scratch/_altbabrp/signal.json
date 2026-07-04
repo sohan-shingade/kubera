@@ -1,0 +1,69 @@
+{
+  "signal_id": "sig_altbabrp0620",
+  "created_at": "2026-06-20T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "16-name alt perp panel: ARB-PERP, AVAX-PERP, BNB-PERP, BONK-PERP, DOGE-PERP, INJ-PERP, JUP-PERP, LINK-PERP, OP-PERP, PYTH-PERP, RENDER-PERP, SEI-PERP, SUI-PERP, TIA-PERP, WIF-PERP, XRP-PERP; Pyth-priced, dollar-neutral cross-sectional, executed on Hyperliquid",
+    "venues": [
+      "hyperliquid"
+    ],
+    "instrument_count_estimate": 16,
+    "liquidity_filter": "Names missing any day of the trailing (beta_window+1)-day daily-close grid are excluded from ranking at that rebalance; minimum panel breadth 8 names to trade"
+  },
+  "economic_hypothesis": {
+    "claim": "Within an alt-perp panel, longing the lowest-beta names and shorting the highest-beta names dollar-neutral pays a betting-against-beta premium; weighting each leg by inverse realized volatility (risk parity) instead of equal dollars raises the realized Sharpe by stopping one high-vol meme name from dominating the short leg's PnL.",
+    "mechanism": "Crypto perp buyers are leverage-seekers: retail flow concentrates in the highest-beta alts because the perp itself is the leverage vehicle, and these crowded longs pay taker fees plus persistently positive funding. Market makers and basis desks warehousing the other side demand compensation, leaving high-beta alts structurally over-priced versus low-beta alts (Frazzini-Pedersen leverage-constraint friction, observable in perps as funding). Plain equal-dollar BAB books equal notional per name, so a single ultra-high-vol short (BONK/WIF) drives most of the leg's variance and the realized Sharpe is dominated by that name's idiosyncratic path rather than the beta premium. This variant scales each name's notional inside its leg by 1/realized-vol so the book is risk-balanced: every name contributes comparable risk, the beta-premium signal is harvested cleanly, and noise from the meme tail is suppressed. Long the 3 lowest-beta names, short the 3 highest-beta names, weekly rebalance.",
+    "why_persists": "Behavioral + structural: lottery preference for high-beta alts is persistent retail behavior, and the offsetting arb (levered long low-beta, short high-beta) requires shorting illiquid alt perps and posting margin on both legs, capacity-constrained for the few desks able to run it. The risk-parity weighting is a construction choice, not a new source of edge, so it does not change the persistence argument of the underlying BAB premium.",
+    "expected_capacity_usd": 2000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "beta_i = cov(r_i, r_idx)/var(r_idx) on trailing 90 daily log returns, r_idx = equal-weight mean daily log return of the available panel; vol_i = std of those daily log returns; rank betas; LONG 3 lowest-beta names, SHORT 3 highest-beta names; within each leg weight name i by (1/vol_i) normalized to sum to 1; total per-leg notional = gross_frac/2 * equity with gross_frac=0.40; rebalance every 168h, resizing all legs to current inverse-vol weights; daily closes aggregated in-strategy from the hourly feed",
+    "lookback_window": "90 days (beta and vol estimation), 91-day daily-close grid",
+    "rebalance_frequency": "weekly",
+    "signal_direction": "market_neutral",
+    "transformations": [
+      "hourly-to-daily close aggregation",
+      "log returns",
+      "OLS beta vs equal-weight panel factor",
+      "realized volatility per name",
+      "cross-sectional rank",
+      "inverse-volatility leg weighting"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly candles (16 alt perps, 2023-11-01 to present)",
+      "Hyperliquid funding rates (applied by bridge, include_funding=True)"
+    ],
+    "history_required": "2023-11-01 to 2026-03-13 (hourly)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.475,
+    "out_of_sample_sharpe": 1.262,
+    "observations": 20713,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-13"
+    },
+    "max_drawdown_pct": -20.99,
+    "turnover_annualized": 13.18,
+    "regime_stability_notes": "HONEST OVERREACH SWING - read the split before trusting the headline. Bridge full-window 2023-11-01..2026-03-13 (include_funding=True, py3.14): net rf-adj 1.262, gross 1.480, 243 trades, turnover 13.2x, dd -21.0%, +109.1% total. Reproducibility: bit-identical across 3 fresh processes (1.2617 each) - slow daily beta/vol ranks plus deterministic inverse-vol weights give deterministic fills. THE PROBLEM: date-split is NOT durable. IS-half 2023-11-01..2025-01-15 net 1.475 / gross 1.664 (109 trades); OOS-half 2025-01-15..2026-03-13 net 0.065 / gross 0.409 (104 trades). The GROSS edge collapses 1.66 -> 0.41 across halves, so this is genuine IS overfit, not an rf/vol artifact. For contrast I re-ran the approved plain equal-dollar BAB (sig_soaltbab0612) on the same split: IS-half net 0.666/gross 0.838, OOS-half net 0.103/gross 0.372 - the equal-dollar version is also decayed in the recent alt regime (full-window now 0.277, down from its approved 0.592 after backfill drift). Interpretation: inverse-vol weighting roughly doubles the IS gross (1.66 vs 0.84) but adds almost nothing out-of-sample (0.41 vs 0.37) - the weighting captured IS-specific structure (which meme names to underweight) that did not persist. The alt-BAB FACTOR itself has decayed post-2025. I am submitting because (a) the prelim reproduces exactly, the firm's stated #1 failure mode, and (b) the agenda invites overreach swings for the firm's read; I am NOT claiming a durable forward edge. If the desk wants durable, the equal-dollar BAB is the more honest construct; risk-parity should be treated as overfit until the alt-BAB factor re-strengthens. Variants tested: 1 (this K3/w90/rb168 config); plus the approved equal-dollar BAB used only as a baseline contrast. dd -21.0% sits right on the 20% rail (viable-resize precedent: approved alt PCA-residual at -24%, equal-dollar BAB at -26%)."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 1,
+    "academic_references": [
+      "Frazzini, A., Pedersen, L.H. (2014). Betting Against Beta. JFE 111(1).",
+      "Black, F. (1972). Capital Market Equilibrium with Restricted Borrowing. Journal of Business 45(3)."
+    ],
+    "correlation_to_existing_book_estimate": 0.15
+  },
+  "cost_budget": {
+    "tokens_used": 140000,
+    "compute_seconds": 1100
+  },
+  "status": "submitted"
+}

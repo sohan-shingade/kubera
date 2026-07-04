@@ -1,0 +1,69 @@
+{
+  "signal_id": "sig_arbasymshort",
+  "created_at": "2026-06-14T00:00:00Z",
+  "researcher_id": "researcher_alice",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "ARB-PERP on Hyperliquid (Pyth-priced perpetual), single market",
+    "venues": [
+      "hyperliquid"
+    ],
+    "instrument_count_estimate": 1,
+    "liquidity_filter": "ARB-PERP is a top-tier Hyperliquid alt perp (24h notional comfortably >$50M); short side liquid; no filter needed at proposed $3M capacity"
+  },
+  "economic_hypothesis": {
+    "claim": "Time-series trend in alt perps is one-sided: shorting an alt while it is in a multi-week downtrend (close below its close 336h ago) earns persistent downside drift, but the mirror long-trend leg is net-negative after funding, so only the conditional SHORT leg is traded.",
+    "mechanism": "Alt perp funding is structurally positive (annualized +14% mean on ARB over the sample) because the perp IS the retail/treasury leverage vehicle and longs persistently crowd it. This makes the long-trend leg pay carry INTO crowded, mean-reverting rallies, which is why long-only-when-uptrend is empirically net-negative on this store (ARB LO net -0.24 full-window). The short leg has the mirror frictions working for it: an alt in a downtrend faces ongoing token-unlock supply hitting the market (ARB had heavy scheduled unlock cliffs across 2024-2025), forced de-leveraging of the same crowded longs as price falls, and slow diffusion of the de-rating-vs-BTC information, all of which keep the downward drift going; and the short COLLECTS the positive funding instead of paying it (funding is a small but sign-correct tailwind, ~2% of pnl, not the driver). So the edge is asymmetric trend, not carry: trend persistence plus a funding sign that punishes the long leg and rewards the short leg. We short only while in the downtrend, vol-scale the size at entry, and stay flat (never long) otherwise.",
+    "why_persists": "Behavioral and structural short-side under-supply: most crypto participants are long-only or structurally long (treasuries, retail, long-only mandates), so the short side of a declining alt is thin and the persistent positive funding is the premium paid to whoever provides it. Unlock-driven supply is a calendar-known but capital-constrained event — absorbing it requires balance sheet willing to be short a falling, high-borrow-cost alt, which most are not. The crowded-long de-leveraging is reflexive and slow.",
+    "expected_capacity_usd": 3000000,
+    "expected_half_life_days": 270
+  },
+  "signal_construction": {
+    "formula": "r_t = hourly log close returns of ARB-PERP. downtrend_t = (close_t < close_{t-336h}). ann_vol_t = stdev(r over trailing 168h) * sqrt(24*365). While downtrend_t: hold SHORT with notional = min(0.50/ann_vol_t, 2.0) * equity, sized at entry and held until the trend flips back up (close >= close_{t-336h}). Flat (never long) when not in downtrend. Minimum hold 24h before exiting a short.",
+    "lookback_window": "336h trend lookback; 168h realized-vol window",
+    "rebalance_frequency": "continuous",
+    "signal_direction": "short_only",
+    "transformations": [
+      "hourly log returns",
+      "336h trend sign (price vs 336h-ago close)",
+      "168h realized-vol position scaling, target 0.50 ann vol, cap 2.0x",
+      "24h minimum hold"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth hourly candles, ARB-PERP, 2023-11-01 to 2026-03-15 (in store, 22.8k hourly rows)",
+      "Hyperliquid funding rates, ARB-PERP (applied by bridge, include_funding=True)"
+    ],
+    "history_required": "2023-11-01 to 2026-03-15 (hourly)",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 1.281,
+    "out_of_sample_sharpe": 1.015,
+    "observations": 19704,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-15"
+    },
+    "max_drawdown_pct": -38.37,
+    "turnover_annualized": 33.3,
+    "regime_stability_notes": "Headline out_of_sample_sharpe 1.015 is the SINGLE full-window bridge run 2023-11-01..2026-03-15 (rf-adj net; gross IR 1.142; 100 trades; turnover 33x; dd -38.4%; +141.9% total). end held >=90d before today (2026-06-14). DISCOVERY: a pre-registered screen tested the same short-trend-down mechanism across 9 funding-history names {ETH,WIF,DOGE,LINK,SUI,ARB,AVAX,TIA,BNB} x {short-only, long-only, long/short} at trend=336h. The SHORT-ONLY leg is positive in BOTH 50/50 time-halves on 6 of 9 names (ARB, AVAX, TIA, DOGE, SUI, LINK), while the long-only leg is negative on most — a cross-name robustness that argues mechanism, not a single-market fit. ARB selected as the single executable instance (strongest balanced halves; unlock-overhang mechanism most directly applies). HONEST IS/OOS SPLIT (bridge, same strategy.py): in-sample 2023-11-01..2025-03-15 net 1.281 / gross 1.408 / 45 trades / dd -28.1%; TRUE post-IS holdout 2025-03-15..2026-03-15 (run once after market selection frozen) net 0.796 / gross 0.923 / 54 trades / dd -38.4%. No sign flip, modest decay (1.28 -> 0.80), short direction was pre-registered and never flipped. KNOWN WEAKNESSES, disclosed: (1) dd -38.4% exceeds the 20% rail; this is a sizing choice (target_vol 0.50, cap 2.0) not a mechanism flaw — viable-resize to the 20% rail roughly halves notional, and because gross IR is high (1.14) the rf-adjusted net only falls to ~0.89 (precedent: PCA-resid -24% and semivar -20% accepted with viable-resize). (2) The strategy is net-short the alt complex across a secular alt-vs-BTC de-rating; it would underperform sharply in an alt-season melt-up — this is a directional-regime risk, partially mitigated by the 336h trend gate (it flattens once an alt turns up). (3) Single-name concentration; capacity capped at $3M given ARB short borrow/funding depth. Costs: fees+funding ~11% of gross pnl (funding is a net tailwind on the short). REPRODUCIBILITY: 3 fresh-process bridge re-runs bit-identical (net 1.015092, gross 1.141851, 100 trades, dd -38.3701, turn 33.2980).",
+    "deployment_fraction": 0.60
+  },
+  "prior_art_check": {
+    "related_signals_tried": 9,
+    "academic_references": [
+      "Moskowitz, T., Ooi, Y.H., Pedersen, L.H. (2012). Time Series Momentum. Journal of Financial Economics 104(2).",
+      "Koijen, R., Moskowitz, T., Pedersen, L.H., Vrugt, E. (2018). Carry. Journal of Financial Economics 127(2).",
+      "Frazzini, A., Pedersen, L.H. (2014). Betting Against Beta. Journal of Financial Economics 111(1)."
+    ],
+    "correlation_to_existing_book_estimate": 0.15
+  },
+  "cost_budget": {
+    "tokens_used": 90000,
+    "compute_seconds": 700
+  },
+  "status": "submitted"
+}

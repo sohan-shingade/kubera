@@ -1,0 +1,68 @@
+{
+  "signal_id": "sig_linkflush622",
+  "created_at": "2026-06-22T00:00:00Z",
+  "researcher_id": "researcher_so",
+  "asset_class": "crypto_perps",
+  "universe": {
+    "specification": "LINK-PERP on Hyperliquid (Pyth-priced perpetual). Single-market, long-only execution on LINK-PERP. The strategy is clock-independent: it uses candle.ts only to gate one decision per UTC hour and a timestamp-gated hold, and computes the flush trigger from the primary `history` candle stream + the current candle (the single-market bridge path does not populate ctx.get_candles), so whichever market the engine selects as primary the LINK logic is identical. A defensive venue=='pyth' filter is applied to all closes.",
+    "instrument_count_estimate": 1,
+    "venues": [
+      "hyperliquid"
+    ],
+    "liquidity_filter": "HL LINK-PERP is a deep, liquid major-alt book; a sub-$10k 0.50x-equity notional fills in one tick with negligible impact. Capacity ~$3-5M before the entry would compete with the same dip-buying cohort that supplies the bounce. LINK is liquid enough to trade cleanly but its perp book is thin enough relative to a forced-liquidation tranche that a capitulation flush overshoots fair value rather than being absorbed in real time."
+  },
+  "economic_hypothesis": {
+    "claim": "On LINK-PERP, a 48h drawdown that exceeds 1.5x LINK's own trailing realized volatility (168h hourly std scaled to the 48h horizon) is followed by a mean-reverting bounce: go LONG at the close that confirms the vol-scaled flush and hold a fixed 48h. The threshold is volatility-normalized, not a fixed percent, so a single parameter applies across LINK's calm and turbulent regimes. This is a directional long after capitulation, not a two-sided edge and not a bet on LINK's drift.",
+    "mechanism": "A sharp LINK down-move trips maintenance margins on over-levered Hyperliquid longs and the liquidation engine market-sells the inventory at any price. That flow is forced and price-insensitive, and LINK's perp book is too thin to absorb a multi-tranche cascade inside the hour, so price overshoots below fair value. The cohort that would arbitrage the overshoot flat - HLP (Hyperliquid's passive vault) plus a small set of dip-buying MM/arb desks - has to warehouse unhedged inventory through a falling knife, which is precisely the risk they price most conservatively and are per-desk balance-sheet-capped on. Once the over-levered long cohort is fully flushed (margin calls stop firing), the marginal forced seller disappears and the warehoused inventory is unwound back up: the bounce is the liquidity-provision premium the absorber demanded for carrying the cascade. Named friction: forced-liquidation flow (price-insensitive) meeting capacity-limited, inventory-averse dip-buying in a thin alt book. The vol-scaling matters because the SAME percent move is a routine wiggle for a high-vol week and a genuine capitulation for a calm week - normalizing by trailing sigma isolates true forced-flow events from background noise.",
+    "why_persists": "Behavioral and capacity. Behavioral: perp leverage is continuously rebuilt after every flush because funding incentivizes carry longs, so the over-levered-long-then-flushed cycle recurs structurally rather than being learned away. Capacity: the balance sheet that backstops alt-perp cascades by warehousing inventory through the knife is finite and inventory-averse, and LINK is too small for the largest desks to fully arb the overshoot away within the bounce window. The edge is the premium paid to whoever provides liquidity at the worst moment - a premium that exists precisely because providing it is risky and capital-constrained.",
+    "expected_capacity_usd": 4000000,
+    "expected_half_life_days": 180
+  },
+  "signal_construction": {
+    "formula": "Hourly. One decision per UTC hour. Build hourly pyth closes over the last lookback+vol_window+1 = 217 completed hours (incl. current). logr = diff(log(close)). sigma_h = std(logr[-168:]); sigma_lb = sigma_h*sqrt(48). cum = log(close[now]/close[now-48]). FLUSH if cum <= -1.5*sigma_lb. On a flush, if flat, enter LONG at gross_frac=0.50 of equity notional (notional/price units) and set hold_until = now+47h. While now <= hold_until, keep the long. When the hold expires, flatten, then test for a fresh flush. gross_frac=0.50 is a risk-resize that sets full-window max drawdown at the ~20% rail; the Sharpe is leverage-invariant.",
+    "lookback_window": "48h flush-drawdown lookback; 168h trailing hourly-return std for the vol normalization; 48h timestamp-gated hold",
+    "rebalance_frequency": "event_driven",
+    "signal_direction": "long_only",
+    "transformations": [
+      "hourly pyth closes, venue=='pyth' deduped",
+      "168h trailing hourly-return std -> sigma scaled to the 48h horizon",
+      "48h cumulative log-return compared to -1.5*sigma_48h to flag a vol-scaled flush",
+      "fixed 0.50x equity notional long, 48h timestamp-gated hold, one decision per UTC hour"
+    ]
+  },
+  "data_requirements": {
+    "sources": [
+      "Pyth LINK-PERP OHLCV candles (hourly), 2023-11-01 -> present (~22.8k rows cached, single-venue pyth)",
+      "funding rates Hyperliquid LINK-PERP (hourly), full history cached (applied to the long position; headline Sharpe is net of funding)"
+    ],
+    "history_required": "LINK-PERP hourly candles + HL LINK funding, 2023-11-01 -> 2026-03-20 (~2.4yr, fully cached). No external data needed. No liquidation feed is required: the strategy proxies the cascade from the vol-scaled price drawdown itself (HL has no public liquidation feed; the `liquidations` store table is empty).",
+    "point_in_time": true,
+    "survivorship_bias_handled": true
+  },
+  "preliminary_stats": {
+    "in_sample_sharpe": 0.605,
+    "out_of_sample_sharpe": 0.72,
+    "observations": 20880,
+    "sample_period": {
+      "start": "2023-11-01",
+      "end": "2026-03-20"
+    },
+    "max_drawdown_pct": -20.1,
+    "turnover_annualized": 29.0,
+    "regime_stability_notes": "Bridge run via flint_bridge.run_backtest (include_funding=True, py3.14) over the FULL declared window 2023-11-01..2026-03-20: net rf-adj oos_sharpe 0.722, gross 0.942, 86 trades, turnover 29x/yr, dd -20.10%, total return +56%. REPRODUCIBILITY: two fresh py3.14 processes returned 0.72171 / gross 0.94248 / dd -20.101 / 86 trades BIT-IDENTICAL (deterministic hourly state machine, timestamp-gated hold => no fill-order or rank-churn dependence). BOTH-HALVES HONESTY CHECK via manual date-split bridge runs: IS half 2023-11-01..2025-06-01 -> net 0.605 (56 trades, dd -20.1%); OOS half 2025-06-01..2026-03-20 -> net 0.864 / gross 1.109 (29 trades, dd -11.0%). POSITIVE IN BOTH HALVES and STRONGER out-of-sample (no IS-fit; OOS dd is milder). Gross 0.942 vs net 0.722 = ~0.22 fee+funding drag at 5bp taker on a long-only alt, so the edge is not a pre-cost mirage. Turnover 29x sits in the 20-500x band; deployment ~20% of bars (86 entries x 48h / 20880h) - event-driven so below the 30% guideline, flagged honestly. dd -20.10% sits ON the -20% rail at gross_frac=0.50: that sizing was chosen FOR the rail, not searched for Sharpe (gross_frac 0.40->dd -16.2%/net 0.669, 0.60->dd -23.9%/net 0.756; lower leverage scales dd down but the rf penalty drags net Sharpe, so 0.50 is the rail-respecting pick). SEARCH DISCLOSURE (multiple-testing): the flush mechanism was first located across markets at a fixed-percent threshold to confirm it is market-wide, NOT LINK-only (BNB both-halves-positive but too sparse, DOGE/TIA/SEI/ARB/OP one-sided at fixed-% - those are SEPARATE candidate names, not submitted). LINK itself was then bridged across related_signals_tried=8 variants: fixed-pct {-0.10/H48, -0.07/H48} plus the principled vol-scaled grid k in {1.5,2.0,2.5} x hold in {36,48} at lookback=48h, vol_window=168h FIXED. Only k=1.5/hold=48 is both-halves positive net with >=50 full-window trades (the submitted cell); k=2.0 has a negative IS half, k=2.5 is too sparse (<=18 trades). I am DISCLOSING related_signals_tried=8 honestly. CAVEAT: long-only directional, so it carries LINK funding (already in the 0.722) and LINK beta-tail risk; the bounce concentrates around market-wide capitulation windows. RELATIONSHIP TO BOOK: the live book holds SOL flush-reversion strats (SolFlushReversion lb48/thr-0.10/H72, LiquidationFlushReversal thr-0.025/H18, SolSixHourThrustReversion). This is the SAME family (post-capitulation long bounce) on a DIFFERENT name (LINK, not SOL), a DIFFERENT trigger (vol-scaled k*sigma, not fixed-percent or 6h-thrust), and a DIFFERENT horizon (48h hold). Flush events partially co-occur in market-wide cascades, so realized-return correlation to the SOL flush book is estimated ~0.40 (under the 0.5 booked-dup threshold; a DOGE flush instance measured ~0.45 to SolFlush, and LINK is higher-cap / less meme-correlated to SOL than DOGE). Flagged for the reviewer to measure directly."
+  },
+  "prior_art_check": {
+    "related_signals_tried": 8,
+    "academic_references": [
+      "Liquidation-cascade / forced-deleveraging microstructure: forced, price-insensitive liquidation flow overshoots fair value in thin books and mean-reverts as inventory-averse liquidity providers are compensated for warehousing the cascade (the post-capitulation reversal / liquidity-provision-premium literature).",
+      "Internal: SOL flush-reversion strategies in the live book (SolFlushReversion lb48h/thr-0.10/H72, LiquidationFlushReversal thr-0.025/H18) establish that the post-capitulation long bounce pays in HL alt perps; this is the LINK instance with a volatility-normalized trigger (k*sigma) instead of a fixed-percent drawdown.",
+      "Internal: BTC overreaction-fade (sig_btcoverfade2, hours=revert) shows short-horizon reversion after extreme moves survives OOS on a deep name; alt single-name extremes more often CONTINUE (documented), so the LINK edge is specifically the forced-LIQUIDATION cascade overshoot, not a generic extreme-move fade."
+    ],
+    "correlation_to_existing_book_estimate": 0.4
+  },
+  "cost_budget": {
+    "tokens_used": 70000,
+    "compute_seconds": 150
+  },
+  "status": "submitted"
+}
